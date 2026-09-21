@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   RefreshCw,
   Plus,
@@ -10,12 +10,21 @@ import {
   MoreVertical,
   Search,
   ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   Edit,
   Trash2,
+  Copy,
   CheckCircle2,
-  Layers,
+  AlertCircle,
+  Filter,
+  X,
+  GripVertical,
+  ChevronDown,
+  FileText,
+  Check,
+  Building2,
   Tag,
-  Package,
 } from 'lucide-react';
 
 interface ItemGroup {
@@ -30,35 +39,77 @@ interface Item {
   id: string;
   item_code: string;
   name: string;
-  description?: string;
+  short_name?: string | null;
+  description?: string | null;
   item_group_id: string;
   item_group: ItemGroup;
-  site_id?: string;
-  site?: { id: string; name: string; code: string };
+  site_id?: string | null;
+  site?: { id: string; name: string; code: string } | null;
   attributes: Record<string, string>;
   unit: string;
+  alt_uom?: string | null;
   item_type: string;
-  purchase_category?: string;
-  sale_category?: string;
+  purchase_category?: string | null;
+  sale_category?: string | null;
+  inward_tolerance?: number | null;
+  hsn_sac_code?: string | null;
+  gst_rate?: number | null;
+  linked_partners?: string | null;
+  subcontracted: boolean;
+  created_by?: string;
+  updated_by?: string;
   created_at: string;
+  updated_at: string;
 }
 
+interface ColumnConfig {
+  key: string;
+  label: string;
+  visible: boolean;
+  canHide?: boolean;
+}
+
+const DEFAULT_COLUMNS: ColumnConfig[] = [
+  { key: 'item_details', label: 'Item Details', visible: true, canHide: false },
+  { key: 'short_name', label: 'Short Name', visible: true, canHide: true },
+  { key: 'item_group', label: 'Item Group', visible: true, canHide: true },
+  { key: 'attributes', label: 'Attributes', visible: true, canHide: true },
+  { key: 'units', label: 'Units', visible: true, canHide: true },
+  { key: 'alt_uom', label: 'Alt UOM (Purchase)', visible: false, canHide: true },
+  { key: 'hsn_sac_code', label: 'HSN/SAC Code', visible: false, canHide: true },
+  { key: 'gst_rate', label: 'GST Rate', visible: false, canHide: true },
+  { key: 'linked_partners', label: 'Linked Partners', visible: false, canHide: true },
+  { key: 'subcontracted', label: 'Subcontracted', visible: false, canHide: true },
+  { key: 'inward_tolerance', label: 'Inward Tolerance', visible: true, canHide: true },
+  { key: 'created', label: 'Created', visible: true, canHide: true },
+  { key: 'updated', label: 'Last Updated', visible: true, canHide: true },
+];
+
 export default function ItemsMasterPage() {
-  const [activeTab, setActiveTab] = useState<'SITE' | 'ALL'>('SITE');
   const [items, setItems] = useState<Item[]>([]);
   const [itemGroups, setItemGroups] = useState<ItemGroup[]>([]);
   const [sites, setSites] = useState<any[]>([]);
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('');
+  const [selectedTypeFilter, setSelectedTypeFilter] = useState('');
+  const [showFilterBar, setShowFilterBar] = useState(false);
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [sortColumn, setSortColumn] = useState<string>('created_at');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
-  // Per-column search terms
-  const [colSearch, setColSearch] = useState({
-    details: '',
-    group: '',
-    type: '',
-    unit: '',
-  });
+  // Customize Table View Drawer State
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [columns, setColumns] = useState<ColumnConfig[]>(DEFAULT_COLUMNS);
+  const [tempColumns, setTempColumns] = useState<ColumnConfig[]>(DEFAULT_COLUMNS);
+  const [resizeMode, setResizeMode] = useState(false);
+  const [editingColKey, setEditingColKey] = useState<string | null>(null);
+  const [editingColLabel, setEditingColLabel] = useState('');
+
+  // More Options Menu State
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   // Modal State for Add / Edit Item
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
@@ -66,13 +117,18 @@ export default function ItemsMasterPage() {
   const [itemFormData, setItemFormData] = useState({
     item_code: '',
     name: '',
+    short_name: '',
     description: '',
     item_group_id: '',
     site_id: '',
     unit: 'Pcs',
+    alt_uom: '',
     item_type: 'RAW_MATERIAL',
-    purchase_category: '',
-    sale_category: '',
+    inward_tolerance: 0,
+    hsn_sac_code: '',
+    gst_rate: 18,
+    linked_partners: '',
+    subcontracted: false,
     attributesList: [{ key: '', value: '' }],
   });
   const [itemFormErrors, setItemFormErrors] = useState<Record<string, string>>({});
@@ -83,6 +139,61 @@ export default function ItemsMasterPage() {
   const [groupFormData, setGroupFormData] = useState({ code: '', name: '', description: '' });
   const [groupFormErrors, setGroupFormErrors] = useState<Record<string, string>>({});
   const [submittingGroup, setSubmittingGroup] = useState(false);
+
+  // Modal State for CSV Import
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreviewData, setImportPreviewData] = useState<any[]>([]);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  // Delete Confirmation Modal State
+  const [deleteConfirmation, setDeleteConfirmation] = useState<{
+    isOpen: boolean;
+    ids: string[];
+    title: string;
+    message: string;
+  }>({
+    isOpen: false,
+    ids: [],
+    title: '',
+    message: '',
+  });
+
+  // Success / Alert banner
+  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  // Load saved column preferences from localStorage
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('mm_items_table_columns_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setColumns(parsed);
+          setTempColumns(parsed);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Close menus on click outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const fetchItemGroups = async () => {
     try {
@@ -112,21 +223,22 @@ export default function ItemsMasterPage() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (activeTab === 'SITE') {
-        const transmissionSite = sites.find(
-          (s) => s.code === 'STE-0001' || s.name.toLowerCase().includes('transmission')
-        );
-        if (transmissionSite) {
-          params.append('site_id', transmissionSite.id);
-        }
+      if (selectedSiteId && selectedSiteId !== 'ALL') {
+        params.append('site_id', selectedSiteId);
       }
       if (selectedGroupFilter) {
         params.append('item_group_id', selectedGroupFilter);
       }
-      if (colSearch.details) params.append('q_details', colSearch.details);
-      if (colSearch.group) params.append('q_group', colSearch.group);
-      if (colSearch.type) params.append('q_type', colSearch.type);
-      if (colSearch.unit) params.append('q_unit', colSearch.unit);
+      if (selectedTypeFilter) {
+        params.append('q_type', selectedTypeFilter);
+      }
+      if (searchQuery.trim()) {
+        params.append('q', searchQuery.trim());
+      }
+      if (sortColumn) {
+        params.append('sort_by', sortColumn);
+        params.append('sort_dir', sortDirection);
+      }
 
       const res = await fetch(`/api/v1/items?${params.toString()}`);
       if (res.ok) {
@@ -147,29 +259,397 @@ export default function ItemsMasterPage() {
 
   useEffect(() => {
     fetchItems();
-  }, [activeTab, selectedGroupFilter, sites]);
+  }, [selectedSiteId, selectedGroupFilter, selectedTypeFilter, sortColumn, sortDirection]);
 
-  const handleSearchSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    fetchItems();
+  // Debounced search query
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      fetchItems();
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [searchQuery]);
+
+  // Sorting Handler
+  const handleSort = (key: string) => {
+    if (sortColumn === key) {
+      if (sortDirection === 'asc') {
+        setSortDirection('desc');
+      } else {
+        setSortColumn('created_at');
+        setSortDirection('desc');
+      }
+    } else {
+      setSortColumn(key);
+      setSortDirection('asc');
+    }
   };
 
+  // Open Drawer and copy current columns to temporary edit state
+  const handleOpenDrawer = () => {
+    setTempColumns(JSON.parse(JSON.stringify(columns)));
+    setEditingColKey(null);
+    setIsDrawerOpen(true);
+  };
+
+  // Apply Changes from Drawer
+  const handleApplyDrawerChanges = () => {
+    setColumns(tempColumns);
+    localStorage.setItem('mm_items_table_columns_v2', JSON.stringify(tempColumns));
+    setIsDrawerOpen(false);
+    showNotification('Table view updated successfully');
+  };
+
+  // Reset Drawer Changes to Default
+  const handleResetDrawerChanges = () => {
+    setTempColumns(DEFAULT_COLUMNS);
+    setColumns(DEFAULT_COLUMNS);
+    localStorage.removeItem('mm_items_table_columns_v2');
+    setIsDrawerOpen(false);
+    showNotification('Table view reset to default');
+  };
+
+  // Reordering in drawer
+  const moveColumn = (index: number, direction: 'up' | 'down') => {
+    const newIdx = direction === 'up' ? index - 1 : index + 1;
+    if (newIdx < 0 || newIdx >= tempColumns.length) return;
+    const updated = [...tempColumns];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(newIdx, 0, moved);
+    setTempColumns(updated);
+  };
+
+  // Toggle visibility in drawer
+  const toggleColumnVisibility = (key: string) => {
+    setTempColumns((prev) =>
+      prev.map((c) => (c.key === key ? { ...c, visible: !c.visible } : c))
+    );
+  };
+
+  // Save renamed column label
+  const handleSaveRename = (key: string) => {
+    if (!editingColLabel.trim()) return;
+    setTempColumns((prev) =>
+      prev.map((c) => (c.key === key ? { ...c, label: editingColLabel.trim() } : c))
+    );
+    setEditingColKey(null);
+    setEditingColLabel('');
+  };
+
+  // Checkbox selection logic
+  const isAllSelected = items.length > 0 && selectedRowIds.length === items.length;
+  const handleSelectAll = () => {
+    if (isAllSelected) {
+      setSelectedRowIds([]);
+    } else {
+      setSelectedRowIds(items.map((i) => i.id));
+    }
+  };
+
+  const handleToggleRow = (id: string) => {
+    setSelectedRowIds((prev) =>
+      prev.includes(id) ? prev.filter((rowId) => rowId !== id) : [...prev, id]
+    );
+  };
+
+  // Format dates nicely
+  const formatDate = (isoStr: string) => {
+    if (!isoStr) return '-';
+    try {
+      const d = new Date(isoStr);
+      return (
+        d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) +
+        ', ' +
+        d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+      );
+    } catch {
+      return isoStr;
+    }
+  };
+
+  // 1. CSV EXPORT (Real dynamic browser download)
+  const handleExportCSV = () => {
+    const activeColumns = columns.filter((c) => c.visible);
+    const exportItems =
+      selectedRowIds.length > 0
+        ? items.filter((i) => selectedRowIds.includes(i.id))
+        : items;
+
+    if (exportItems.length === 0) {
+      showNotification('No items available to export', 'error');
+      return;
+    }
+
+    const headers = activeColumns.map((c) => `"${c.label.replace(/"/g, '""')}"`).join(',');
+
+    const rows = exportItems.map((item) => {
+      return activeColumns
+        .map((col) => {
+          let val = '';
+          switch (col.key) {
+            case 'item_details':
+              val = `${item.item_code} - ${item.name} (${item.item_type})`;
+              break;
+            case 'short_name':
+              val = item.short_name || '';
+              break;
+            case 'item_group':
+              val = item.item_group?.name || '';
+              break;
+            case 'attributes':
+              val = Object.entries(item.attributes || {})
+                .map(([k, v]) => `${k}:${v}`)
+                .join('; ');
+              break;
+            case 'units':
+              val = item.unit || '';
+              break;
+            case 'alt_uom':
+              val = item.alt_uom || '';
+              break;
+            case 'hsn_sac_code':
+              val = item.hsn_sac_code || '';
+              break;
+            case 'gst_rate':
+              val = item.gst_rate !== null && item.gst_rate !== undefined ? `${item.gst_rate}%` : '';
+              break;
+            case 'linked_partners':
+              val = item.linked_partners || '';
+              break;
+            case 'subcontracted':
+              val = item.subcontracted ? 'Yes' : 'No';
+              break;
+            case 'inward_tolerance':
+              val = item.inward_tolerance ? `±${item.inward_tolerance}%` : '0%';
+              break;
+            case 'created':
+              val = `${formatDate(item.created_at)} by ${item.created_by || 'Saurav Khari'}`;
+              break;
+            case 'updated':
+              val = `${formatDate(item.updated_at)} by ${item.updated_by || 'Saurav Khari'}`;
+              break;
+            default:
+              val = '';
+          }
+          return `"${val.replace(/"/g, '""')}"`;
+        })
+        .join(',');
+    });
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    const timestamp = new Date().toISOString().split('T')[0];
+    link.setAttribute('download', `items_export_${timestamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showNotification(`Exported ${exportItems.length} items to CSV`);
+  };
+
+  // Download Sample Template CSV
+  const handleDownloadTemplate = () => {
+    const headers = [
+      'Item Code',
+      'Item Name',
+      'Short Name',
+      'Item Group',
+      'Item Type',
+      'Units',
+      'Alt UOM (Purchase)',
+      'Inward Tolerance',
+      'HSN/SAC Code',
+      'GST Rate',
+      'Linked Partners',
+      'Subcontracted',
+      'Attributes',
+      'Description',
+    ].join(',');
+
+    const sampleRow = [
+      'ITM-9901',
+      'Hex Bolt M12 x 50mm',
+      'Hex Bolt M12',
+      'Fasteners',
+      'RAW_MATERIAL',
+      'Pcs',
+      'Box',
+      '5',
+      '7318',
+      '18',
+      'SUPP-001',
+      'No',
+      '{"Material":"SS 304","Finish":"Zinc"}',
+      'High tensile bolt',
+    ]
+      .map((val) => `"${val}"`)
+      .join(',');
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, sampleRow].join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csvContent));
+    link.setAttribute('download', 'items_import_template.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showNotification('Sample template downloaded');
+  };
+
+  // 2. CSV IMPORT HANDLERS
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFile(file);
+    setImportError(null);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const text = evt.target?.result as string;
+        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        if (lines.length < 2) {
+          setImportError('CSV must have a header row and at least 1 data row.');
+          return;
+        }
+
+        const parseLine = (line: string) => {
+          const result = [];
+          let current = '';
+          let inQuotes = false;
+          for (let i = 0; i < line.length; i++) {
+            const char = line[i];
+            if (char === '"' && line[i + 1] === '"') {
+              current += '"';
+              i++;
+            } else if (char === '"') {
+              inQuotes = !inQuotes;
+            } else if (char === ',' && !inQuotes) {
+              result.push(current.trim());
+              current = '';
+            } else {
+              current += char;
+            }
+          }
+          result.push(current.trim());
+          return result;
+        };
+
+        const headers = parseLine(lines[0]);
+        const parsedRows = [];
+        for (let i = 1; i < lines.length; i++) {
+          const vals = parseLine(lines[i]);
+          if (vals.length === 0 || vals.every((v) => !v)) continue;
+          const rowObj: any = {};
+          headers.forEach((h, idx) => {
+            rowObj[h] = vals[idx] || '';
+          });
+          parsedRows.push(rowObj);
+        }
+
+        setImportPreviewData(parsedRows);
+      } catch (err: any) {
+        setImportError(`Failed to parse CSV file: ${err.message}`);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmImport = async () => {
+    if (importPreviewData.length === 0) {
+      setImportError('No valid data rows found in CSV');
+      return;
+    }
+
+    setImporting(true);
+    setImportError(null);
+    try {
+      const res = await fetch('/api/v1/items/bulk-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: importPreviewData }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Import failed');
+      }
+
+      showNotification(`Successfully imported ${data.importedCount} items!`);
+      setIsImportModalOpen(false);
+      setImportFile(null);
+      setImportPreviewData([]);
+      fetchItems();
+    } catch (err: any) {
+      setImportError(err.message || 'Error importing CSV');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  // 3. BULK DELETE & SINGLE DELETE
+  const handleOpenBulkDelete = () => {
+    setIsMoreMenuOpen(false);
+    if (selectedRowIds.length === 0) {
+      showNotification('Please select items using the checkboxes first', 'error');
+      return;
+    }
+    setDeleteConfirmation({
+      isOpen: true,
+      ids: selectedRowIds,
+      title: `Delete ${selectedRowIds.length} Items`,
+      message: `Are you sure you want to delete these ${selectedRowIds.length} selected items? This action cannot be undone.`,
+    });
+  };
+
+  const handleOpenSingleDelete = (item: Item) => {
+    setDeleteConfirmation({
+      isOpen: true,
+      ids: [item.id],
+      title: `Delete Item: ${item.name}`,
+      message: `Are you sure you want to delete "${item.name}" (${item.item_code})?`,
+    });
+  };
+
+  const handleExecuteDelete = async () => {
+    try {
+      const res = await fetch('/api/v1/items/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: deleteConfirmation.ids }),
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to delete items');
+      }
+
+      showNotification(`Deleted ${deleteConfirmation.ids.length} item(s) successfully`);
+      setSelectedRowIds((prev) => prev.filter((id) => !deleteConfirmation.ids.includes(id)));
+      setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '' });
+      fetchItems();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  // 4. ADD / EDIT / DUPLICATE ITEM
   const handleOpenCreateItem = () => {
     setEditingItemId(null);
     setItemFormData({
       item_code: '',
       name: '',
+      short_name: '',
       description: '',
       item_group_id: itemGroups[0]?.id || '',
-      site_id: sites[0]?.id || '',
+      site_id: selectedSiteId !== 'ALL' ? selectedSiteId : sites[0]?.id || '',
       unit: 'Pcs',
+      alt_uom: '',
       item_type: 'RAW_MATERIAL',
-      purchase_category: 'Standard Purchase',
-      sale_category: 'Direct Sale',
-      attributesList: [
-        { key: 'Grade', value: 'IS 2062' },
-        { key: 'Dimension', value: '50x50x6 mm' },
-      ],
+      inward_tolerance: 0,
+      hsn_sac_code: '',
+      gst_rate: 18,
+      linked_partners: '',
+      subcontracted: false,
+      attributesList: [{ key: '', value: '' }],
     });
     setItemFormErrors({});
     setIsItemModalOpen(true);
@@ -177,55 +657,101 @@ export default function ItemsMasterPage() {
 
   const handleOpenEditItem = (item: Item) => {
     setEditingItemId(item.id);
-    const attrEntries = Object.entries(item.attributes || {}).map(([k, v]) => ({
-      key: k,
-      value: String(v),
+    const attrEntries = Object.entries(item.attributes || {}).map(([key, value]) => ({
+      key,
+      value: String(value),
     }));
     setItemFormData({
       item_code: item.item_code,
       name: item.name,
+      short_name: item.short_name || '',
       description: item.description || '',
       item_group_id: item.item_group_id,
       site_id: item.site_id || '',
       unit: item.unit,
+      alt_uom: item.alt_uom || '',
       item_type: item.item_type,
-      purchase_category: item.purchase_category || '',
-      sale_category: item.sale_category || '',
+      inward_tolerance: item.inward_tolerance || 0,
+      hsn_sac_code: item.hsn_sac_code || '',
+      gst_rate: item.gst_rate ?? 18,
+      linked_partners: item.linked_partners || '',
+      subcontracted: item.subcontracted,
       attributesList: attrEntries.length > 0 ? attrEntries : [{ key: '', value: '' }],
     });
     setItemFormErrors({});
     setIsItemModalOpen(true);
   };
 
-  const handleSaveItemSubmit = async (e: React.FormEvent) => {
+  const handleDuplicateItem = (item: Item) => {
+    setEditingItemId(null);
+    const attrEntries = Object.entries(item.attributes || {}).map(([key, value]) => ({
+      key,
+      value: String(value),
+    }));
+    setItemFormData({
+      item_code: `${item.item_code}-COPY`,
+      name: `${item.name} (Copy)`,
+      short_name: item.short_name ? `${item.short_name} Copy` : '',
+      description: item.description || '',
+      item_group_id: item.item_group_id,
+      site_id: item.site_id || '',
+      unit: item.unit,
+      alt_uom: item.alt_uom || '',
+      item_type: item.item_type,
+      inward_tolerance: item.inward_tolerance || 0,
+      hsn_sac_code: item.hsn_sac_code || '',
+      gst_rate: item.gst_rate ?? 18,
+      linked_partners: item.linked_partners || '',
+      subcontracted: item.subcontracted,
+      attributesList: attrEntries.length > 0 ? attrEntries : [{ key: '', value: '' }],
+    });
+    setItemFormErrors({});
+    setIsItemModalOpen(true);
+  };
+
+  const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     setItemFormErrors({});
-    setSubmittingItem(true);
 
-    const attributesObj: Record<string, string> = {};
-    itemFormData.attributesList.forEach((attr) => {
-      if (attr.key.trim() && attr.value.trim()) {
-        attributesObj[attr.key.trim()] = attr.value.trim();
+    const errors: Record<string, string> = {};
+    if (!itemFormData.name.trim()) errors.name = 'Item Name is required';
+    if (!itemFormData.item_group_id) errors.item_group_id = 'Item Group is required';
+    if (!itemFormData.unit.trim()) errors.unit = 'Unit is required';
+
+    if (Object.keys(errors).length > 0) {
+      setItemFormErrors(errors);
+      return;
+    }
+
+    const attrMap: Record<string, string> = {};
+    itemFormData.attributesList.forEach(({ key, value }) => {
+      if (key.trim() && value.trim()) {
+        attrMap[key.trim()] = value.trim();
       }
     });
 
-    const payload = {
-      item_code: itemFormData.item_code,
-      name: itemFormData.name,
-      description: itemFormData.description,
-      item_group_id: itemFormData.item_group_id,
-      site_id: itemFormData.site_id || null,
-      unit: itemFormData.unit,
-      item_type: itemFormData.item_type,
-      purchase_category: itemFormData.purchase_category,
-      sale_category: itemFormData.sale_category,
-      attributes: attributesObj,
-    };
-
+    setSubmittingItem(true);
     try {
-      const isEdit = !!editingItemId;
-      const url = isEdit ? `/api/v1/items/${editingItemId}` : '/api/v1/items';
-      const method = isEdit ? 'PUT' : 'POST';
+      const payload = {
+        item_code: itemFormData.item_code.trim(),
+        name: itemFormData.name.trim(),
+        short_name: itemFormData.short_name.trim() || null,
+        description: itemFormData.description.trim() || null,
+        item_group_id: itemFormData.item_group_id,
+        site_id: itemFormData.site_id || null,
+        attributes: attrMap,
+        unit: itemFormData.unit.trim(),
+        alt_uom: itemFormData.alt_uom.trim() || null,
+        item_type: itemFormData.item_type,
+        inward_tolerance: Number(itemFormData.inward_tolerance) || 0,
+        hsn_sac_code: itemFormData.hsn_sac_code.trim() || null,
+        gst_rate: Number(itemFormData.gst_rate) || 18,
+        linked_partners: itemFormData.linked_partners.trim() || null,
+        subcontracted: itemFormData.subcontracted,
+      };
+
+      const url = editingItemId ? `/api/v1/items/${editingItemId}` : '/api/v1/items';
+      const method = editingItemId ? 'PUT' : 'POST';
 
       const res = await fetch(url, {
         method,
@@ -233,41 +759,40 @@ export default function ItemsMasterPage() {
         body: JSON.stringify(payload),
       });
 
-      const result = await res.json();
-
+      const resData = await res.json();
       if (!res.ok) {
-        if (result.error?.fields) {
-          setItemFormErrors(result.error.fields);
-        } else if (result.error?.message) {
-          setItemFormErrors({ general: result.error.message });
+        if (resData.error?.fields) {
+          setItemFormErrors(resData.error.fields);
+        } else {
+          setItemFormErrors({ form: resData.error?.message || 'Failed to save item' });
         }
         return;
       }
 
       setIsItemModalOpen(false);
+      showNotification(editingItemId ? 'Item updated successfully' : 'Item created successfully');
       fetchItems();
     } catch (err: any) {
-      setItemFormErrors({ general: err.message });
+      setItemFormErrors({ form: err.message || 'Server error' });
     } finally {
       setSubmittingItem(false);
     }
   };
 
-  const handleDeleteItem = async (item: Item) => {
-    if (!confirm(`Are you sure you want to delete item "${item.name}" (${item.item_code})?`)) return;
-    try {
-      await fetch(`/api/v1/items/${item.id}`, { method: 'DELETE' });
-      fetchItems();
-    } catch (err) {
-      console.error('Delete item error:', err);
-    }
-  };
-
-  const handleSaveGroupSubmit = async (e: React.FormEvent) => {
+  // 5. ITEM GROUP CREATION
+  const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setGroupFormErrors({});
-    setSubmittingGroup(true);
+    if (!groupFormData.code.trim()) {
+      setGroupFormErrors({ code: 'Code is required' });
+      return;
+    }
+    if (!groupFormData.name.trim()) {
+      setGroupFormErrors({ name: 'Name is required' });
+      return;
+    }
 
+    setSubmittingGroup(true);
     try {
       const res = await fetch('/api/v1/item-groups', {
         method: 'POST',
@@ -275,503 +800,963 @@ export default function ItemsMasterPage() {
         body: JSON.stringify(groupFormData),
       });
 
-      const result = await res.json();
-
+      const resData = await res.json();
       if (!res.ok) {
-        if (result.error?.fields) {
-          setGroupFormErrors(result.error.fields);
-        } else if (result.error?.message) {
-          setGroupFormErrors({ general: result.error.message });
-        }
+        setGroupFormErrors({ form: resData.error?.message || 'Failed to save item group' });
         return;
       }
 
       setIsGroupModalOpen(false);
       setGroupFormData({ code: '', name: '', description: '' });
+      showNotification('Item Group created successfully');
       fetchItemGroups();
+      if (isItemModalOpen) {
+        setItemFormData((prev) => ({ ...prev, item_group_id: resData.id }));
+      }
     } catch (err: any) {
-      setGroupFormErrors({ general: err.message });
+      setGroupFormErrors({ form: err.message || 'Server error' });
     } finally {
       setSubmittingGroup(false);
     }
   };
 
-  const handleSelectAllRows = (checked: boolean) => {
-    if (checked) {
-      setSelectedRowIds(items.map((i) => i.id));
-    } else {
-      setSelectedRowIds([]);
-    }
-  };
-
-  const handleToggleRow = (id: string) => {
-    if (selectedRowIds.includes(id)) {
-      setSelectedRowIds(selectedRowIds.filter((rowId) => rowId !== id));
-    } else {
-      setSelectedRowIds([...selectedRowIds, id]);
-    }
-  };
+  const visibleColumns = columns.filter((c) => c.visible);
 
   return (
-    <div className="bg-white min-h-screen">
-      {/* Top Header matching reference screen */}
-      <div className="border-b border-[#E0E3E8] bg-white px-6 py-3">
-        <div className="flex items-center justify-between">
-          {/* Title with reload */}
-          <div className="flex items-center space-x-2">
-            <span className="text-xl font-bold text-slate-500">Item Group</span>
-            <span className="text-xl font-light text-slate-400">|</span>
-            <span className="text-xl font-bold text-slate-800">Items</span>
-            <button
-              onClick={fetchItems}
-              className="p-1 text-[#1E63C4] hover:bg-blue-50 rounded-full transition-colors ml-1"
-              title="Refresh Items"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
+    <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
+      {/* Toast Notification */}
+      {notification && (
+        <div
+          className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-medium transition-all ${
+            notification.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+              : 'bg-rose-50 border-rose-300 text-rose-800'
+          }`}
+        >
+          {notification.type === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+          )}
+          <span>{notification.message}</span>
+        </div>
+      )}
+
+      {/* Top Header / Breadcrumbs */}
+      <div className="bg-white border-b border-slate-200 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <span>Item Group</span>
+            <span>|</span>
+            <span className="text-blue-600">Items</span>
           </div>
-
-          {/* Action Toolbar */}
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setIsGroupModalOpen(true)}
-              className="px-3 py-1.5 border border-[#E0E3E8] hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-[4px] flex items-center space-x-1.5 transition-colors"
-            >
-              <Layers className="w-3.5 h-3.5 text-[#1E63C4]" />
-              <span>+ Item Group</span>
-            </button>
-
-            <button
-              onClick={handleOpenCreateItem}
-              className="px-4 py-1.5 bg-[#2E3A87] hover:bg-[#232d69] text-white text-xs font-bold rounded-[4px] flex items-center space-x-1.5 shadow-sm transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>+ NEW</span>
-            </button>
-
-            <div className="h-4 w-[1px] bg-slate-300 mx-1" />
-
-            <button className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-[4px]" title="Export">
-              <Download className="w-4 h-4" />
-            </button>
-            <button className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-[4px]" title="Import">
-              <Upload className="w-4 h-4" />
-            </button>
-            <button className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-[4px]" title="Grid settings">
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-[4px]" title="More actions">
-              <MoreVertical className="w-4 h-4" />
-            </button>
-          </div>
+          <h1 className="text-xl font-bold text-slate-900 mt-1">Item Group | Items</h1>
         </div>
 
-        {/* Sub-bar: Tabs & Filter matching reference screen */}
-        <div className="flex items-center justify-between mt-3 pt-2">
-          {/* Tabs */}
-          <div className="flex items-center space-x-6 text-sm">
-            <button
-              onClick={() => setActiveTab('SITE')}
-              className={`pb-2 font-semibold transition-colors relative ${
-                activeTab === 'SITE'
-                  ? 'text-[#1E63C4] border-b-2 border-[#1E63C4]'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
+        {/* Toolbar & Action Buttons */}
+        <div className="flex items-center flex-wrap gap-2.5">
+          {/* Site Selector Dropdown */}
+          <div className="relative">
+            <select
+              value={selectedSiteId}
+              onChange={(e) => setSelectedSiteId(e.target.value)}
+              className="h-9 pl-8 pr-8 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-sm"
             >
-              Transmission Tower Items
-            </button>
-
-            <button
-              onClick={() => setActiveTab('ALL')}
-              className={`pb-2 font-semibold transition-colors relative ${
-                activeTab === 'ALL'
-                  ? 'text-[#1E63C4] border-b-2 border-[#1E63C4]'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              All Items
-            </button>
+              <option value="ALL">All Sites</option>
+              {sites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {site.name} ({site.code})
+                </option>
+              ))}
+            </select>
+            <Building2 className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-3 pointer-events-none" />
           </div>
 
-          {/* Right: Search item group dropdown & parameter badge */}
-          <div className="flex items-center space-x-3 text-xs">
+          {/* Search Input */}
+          <div className="relative w-48 lg:w-64">
+            <input
+              type="text"
+              placeholder="Search..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-9 pl-8 pr-8 text-xs bg-white border border-slate-300 rounded-md text-slate-800 placeholder-slate-400 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-sm"
+            />
+            <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Filter Toggle Button */}
+          <button
+            onClick={() => setShowFilterBar(!showFilterBar)}
+            className={`h-9 px-3 text-xs font-medium border rounded-md flex items-center gap-1.5 transition-colors shadow-sm ${
+              showFilterBar || selectedGroupFilter || selectedTypeFilter
+                ? 'bg-blue-50 border-blue-300 text-blue-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>Filters</span>
+            {(selectedGroupFilter || selectedTypeFilter) && (
+              <span className="w-2 h-2 rounded-full bg-blue-600"></span>
+            )}
+          </button>
+
+          {/* Export CSV Button (⬇) */}
+          <button
+            onClick={handleExportCSV}
+            title="Export to CSV"
+            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+
+          {/* Import CSV Button (⬆) */}
+          <button
+            onClick={() => setIsImportModalOpen(true)}
+            title="Import from CSV"
+            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
+          >
+            <Upload className="w-4 h-4" />
+          </button>
+
+          {/* Customize Table View Button (⊞) */}
+          <button
+            onClick={handleOpenDrawer}
+            title="Customize Table View"
+            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
+          >
+            <LayoutGrid className="w-4 h-4" />
+          </button>
+
+          {/* More Options Menu (⋮) */}
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
+              title="More Options"
+              className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            {isMoreMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 z-40 text-xs text-slate-700">
+                <button
+                  onClick={handleOpenBulkDelete}
+                  disabled={selectedRowIds.length === 0}
+                  className={`w-full px-4 py-2 text-left flex items-center gap-2 ${
+                    selectedRowIds.length === 0
+                      ? 'text-slate-300 cursor-not-allowed'
+                      : 'text-rose-600 hover:bg-rose-50'
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Selected ({selectedRowIds.length})</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    handleDownloadTemplate();
+                  }}
+                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                >
+                  <FileText className="w-4 h-4 text-slate-500" />
+                  <span>Download CSV Template</span>
+                </button>
+                <div className="border-t border-slate-100 my-1"></div>
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    setIsGroupModalOpen(true);
+                  }}
+                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                >
+                  <Tag className="w-4 h-4 text-slate-500" />
+                  <span>Manage Item Groups</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Refresh Button (⟳) */}
+          <button
+            onClick={fetchItems}
+            disabled={loading}
+            title="Refresh"
+            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+          </button>
+
+          {/* New Item Button */}
+          <button
+            onClick={handleOpenCreateItem}
+            className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>NEW ITEM</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Bar (Collapsible) */}
+      {showFilterBar && (
+        <div className="bg-slate-100 border-b border-slate-200 px-6 py-3 flex flex-wrap items-center gap-4 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-slate-600">Item Group:</span>
             <select
               value={selectedGroupFilter}
               onChange={(e) => setSelectedGroupFilter(e.target.value)}
-              className="px-3 py-1.5 bg-white border border-[#E0E3E8] rounded-[4px] text-slate-700 text-xs focus:outline-none focus:border-[#1E63C4] w-52"
+              className="h-8 px-2.5 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
-              <option value="">Search item group...</option>
+              <option value="">All Groups</option>
               {itemGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name} ({g.code})
                 </option>
               ))}
             </select>
+          </div>
 
-            <div className="inline-flex items-center space-x-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full font-semibold text-xs">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>All Parameters are set</span>
-            </div>
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-slate-600">Type:</span>
+            <select
+              value={selectedTypeFilter}
+              onChange={(e) => setSelectedTypeFilter(e.target.value)}
+              className="h-8 px-2.5 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="">All Types</option>
+              <option value="RAW_MATERIAL">Raw Material</option>
+              <option value="MANUFACTURED">Manufactured</option>
+              <option value="TRADING">Trading</option>
+              <option value="SERVICE">Service</option>
+            </select>
+          </div>
+
+          {(selectedGroupFilter || selectedTypeFilter) && (
+            <button
+              onClick={() => {
+                setSelectedGroupFilter('');
+                setSelectedTypeFilter('');
+              }}
+              className="text-blue-600 hover:text-blue-800 font-medium underline"
+            >
+              Clear Filters
+            </button>
+          )}
+
+          <div className="ml-auto text-slate-500">
+            Showing <span className="font-semibold text-slate-700">{items.length}</span> items
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Main Table Container matching reference screen */}
-      <div className="p-6">
-        <div className="border border-[#E0E3E8] rounded-[6px] overflow-hidden bg-white shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs text-left">
+      {/* Main Table Area */}
+      <div className="flex-1 px-6 py-4 overflow-x-auto">
+        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
+          {loading ? (
+            <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
+              <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
+              <span className="text-sm font-medium">Loading items...</span>
+            </div>
+          ) : items.length === 0 ? (
+            /* Reference Pixel-Perfect Empty State */
+            <div className="py-24 flex flex-col items-center justify-center text-center px-4">
+              <div className="w-24 h-24 mb-4 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
+                <svg
+                  className="w-14 h-14 text-slate-300"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+                  <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+                </svg>
+              </div>
+              <h3 className="text-base font-semibold text-slate-700">No data</h3>
+              <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                No items found matching your filters. You can create a new item or import from CSV.
+              </p>
+              <div className="mt-5 flex items-center gap-3">
+                <button
+                  onClick={handleOpenCreateItem}
+                  className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-md hover:bg-blue-700 shadow-sm flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add First Item</span>
+                </button>
+                <button
+                  onClick={() => setIsImportModalOpen(true)}
+                  className="px-4 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-md hover:bg-slate-50 shadow-sm flex items-center gap-1.5"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Import from CSV</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Items Data Table */
+            <table className={`w-full text-left border-collapse text-xs ${resizeMode ? 'table-fixed' : ''}`}>
               <thead>
-                {/* Header Row */}
-                <tr className="bg-[#F8FAFC] border-b border-[#E0E3E8] text-slate-700 font-bold">
-                  <th className="px-3 py-3 w-10 text-center">
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                  {/* Checkbox column */}
+                  <th className="w-10 px-3 py-3 text-center border-r border-slate-200">
                     <input
                       type="checkbox"
-                      checked={items.length > 0 && selectedRowIds.length === items.length}
-                      onChange={(e) => handleSelectAllRows(e.target.checked)}
-                      className="rounded border-slate-300 text-[#1E63C4] focus:ring-0 cursor-pointer"
+                      checked={isAllSelected}
+                      onChange={handleSelectAll}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                     />
                   </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Item Details</span>
-                      <div className="flex items-center space-x-1 text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        <Search className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Item Group</span>
-                      <div className="flex items-center space-x-1 text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        <Search className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Attributes</span>
-                      <div className="flex items-center space-x-1 text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        <Search className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Units</span>
-                      <div className="flex items-center space-x-1 text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        <Search className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Item Type</span>
-                      <div className="flex items-center space-x-1 text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        <Search className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">
-                    <div className="flex items-center justify-between">
-                      <span>Purchase Category</span>
-                      <Search className="w-3 h-3 text-slate-400" />
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 border-r border-[#E0E3E8]">Sale Category</th>
-                  <th className="px-4 py-3 text-center whitespace-nowrap">Actions</th>
-                </tr>
 
-                {/* Per-Column Search Inputs Row */}
-                <tr className="bg-[#F5F7FB] border-b border-[#E0E3E8]">
-                  <td className="p-2"></td>
-                  <td className="p-2 border-r border-[#E0E3E8]">
-                    <input
-                      type="text"
-                      placeholder="Filter Item Details..."
-                      value={colSearch.details}
-                      onChange={(e) => setColSearch({ ...colSearch, details: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
-                      className="w-full px-2 py-1 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                  </td>
-                  <td className="p-2 border-r border-[#E0E3E8]">
-                    <input
-                      type="text"
-                      placeholder="Filter Item Group..."
-                      value={colSearch.group}
-                      onChange={(e) => setColSearch({ ...colSearch, group: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
-                      className="w-full px-2 py-1 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                  </td>
-                  <td className="p-2 border-r border-[#E0E3E8]"></td>
-                  <td className="p-2 border-r border-[#E0E3E8]">
-                    <input
-                      type="text"
-                      placeholder="Filter Unit..."
-                      value={colSearch.unit}
-                      onChange={(e) => setColSearch({ ...colSearch, unit: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
-                      className="w-full px-2 py-1 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                  </td>
-                  <td className="p-2 border-r border-[#E0E3E8]">
-                    <input
-                      type="text"
-                      placeholder="Filter Type..."
-                      value={colSearch.type}
-                      onChange={(e) => setColSearch({ ...colSearch, type: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
-                      className="w-full px-2 py-1 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                  </td>
-                  <td className="p-2 border-r border-[#E0E3E8]"></td>
-                  <td className="p-2 border-r border-[#E0E3E8]"></td>
-                  <td className="p-2 text-center">
-                    <button
-                      onClick={() => handleSearchSubmit()}
-                      className="px-2 py-1 bg-[#1E63C4] text-white rounded-[4px] text-[11px] font-semibold"
+                  {/* Dynamic Columns configured by Drawer */}
+                  {visibleColumns.map((col) => (
+                    <th
+                      key={col.key}
+                      onClick={() => handleSort(col.key)}
+                      className="px-3.5 py-3 border-r border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors group"
                     >
-                      Filter
-                    </button>
-                  </td>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate">{col.label}</span>
+                        <span className="text-slate-400 group-hover:text-slate-600">
+                          {sortColumn === col.key ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3.5 h-3.5 opacity-30 group-hover:opacity-100" />
+                          )}
+                        </span>
+                      </div>
+                    </th>
+                  ))}
+
+                  {/* Actions Column */}
+                  <th className="w-24 px-3 py-3 text-center text-slate-600">Actions</th>
                 </tr>
               </thead>
+              <tbody className="divide-y divide-slate-200 text-slate-700">
+                {items.map((item) => {
+                  const isSelected = selectedRowIds.includes(item.id);
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`hover:bg-blue-50/40 transition-colors ${
+                        isSelected ? 'bg-blue-50/70' : ''
+                      }`}
+                    >
+                      {/* Checkbox */}
+                      <td className="px-3 py-2.5 text-center border-r border-slate-100">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleRow(item.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
 
-              <tbody className="divide-y divide-[#E0E3E8]">
-                {loading ? (
-                  <tr>
-                    <td colSpan={9} className="py-16 text-center text-slate-400 italic">
-                      Loading Items data...
-                    </td>
-                  </tr>
-                ) : items.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-20 text-center">
-                      <div className="flex flex-col items-center justify-center space-y-3">
-                        <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center border border-slate-200 text-slate-300">
-                          <Package className="w-8 h-8" />
-                        </div>
-                        <p className="text-slate-500 font-semibold text-sm">No items found in this view</p>
-                        <p className="text-slate-400 text-xs max-w-sm">
-                          Click &quot;+ NEW&quot; to add your first manufactured part, assembly, or raw material item.
-                        </p>
-                        <button
-                          onClick={handleOpenCreateItem}
-                          className="px-4 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white font-bold rounded-[4px] text-xs transition-colors"
-                        >
-                          + Add First Item
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((item, idx) => {
-                    const isSelected = selectedRowIds.includes(item.id);
-                    return (
-                      <tr
-                        key={item.id}
-                        className={`hover:bg-blue-50/40 transition-colors ${
-                          isSelected ? 'bg-blue-50/70' : idx % 2 === 1 ? 'bg-[#F9FBFC]' : 'bg-white'
-                        }`}
-                      >
-                        <td className="px-3 py-3 text-center">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleToggleRow(item.id)}
-                            className="rounded border-slate-300 text-[#1E63C4] focus:ring-0 cursor-pointer"
-                          />
-                        </td>
-                        {/* Item Details */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60">
-                          <div className="space-y-0.5">
-                            <span className="font-bold text-[#2E3A87]">{item.name}</span>
-                            <div className="text-[11px] font-mono text-slate-500">Code: {item.item_code}</div>
-                            {item.description && (
-                              <div className="text-[11px] text-slate-400 truncate max-w-xs">
-                                {item.description}
+                      {/* Visible Columns */}
+                      {visibleColumns.map((col) => {
+                        return (
+                          <td key={col.key} className="px-3.5 py-2.5 border-r border-slate-100 align-top">
+                            {col.key === 'item_details' && (
+                              <div>
+                                <div className="font-semibold text-blue-600 hover:underline cursor-pointer">
+                                  {item.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                  <span className="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-600">
+                                    {item.item_code}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
+                                      item.item_type === 'RAW_MATERIAL'
+                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                        : item.item_type === 'MANUFACTURED'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                    }`}
+                                  >
+                                    {item.item_type.replace('_', ' ')}
+                                  </span>
+                                </div>
                               </div>
                             )}
-                          </div>
-                        </td>
 
-                        {/* Item Group */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60">
-                          <span className="font-semibold text-slate-800">{item.item_group?.name}</span>
-                          <span className="text-[10px] text-slate-400 block font-mono">
-                            {item.item_group?.code}
-                          </span>
-                        </td>
-
-                        {/* Attributes */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60">
-                          <div className="flex flex-wrap gap-1">
-                            {Object.entries(item.attributes || {}).map(([key, val]) => (
-                              <span
-                                key={key}
-                                className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 text-[10px] rounded font-medium"
-                              >
-                                {key}: <strong>{val}</strong>
+                            {col.key === 'short_name' && (
+                              <span className="text-slate-700 font-medium">
+                                {item.short_name || '-'}
                               </span>
-                            ))}
-                          </div>
-                        </td>
+                            )}
 
-                        {/* Units */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60 font-semibold text-slate-700">
-                          {item.unit}
-                        </td>
+                            {col.key === 'item_group' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium text-[11px]">
+                                {item.item_group?.name || '-'}
+                              </span>
+                            )}
 
-                        {/* Item Type */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60">
-                          <span className="px-2 py-0.5 bg-blue-50 border border-blue-200 text-[#1E63C4] text-[10px] font-bold rounded">
-                            {item.item_type}
-                          </span>
-                        </td>
+                            {col.key === 'attributes' && (
+                              <div className="flex flex-wrap gap-1">
+                                {Object.entries(item.attributes || {}).length > 0 ? (
+                                  Object.entries(item.attributes).map(([k, v]) => (
+                                    <span
+                                      key={k}
+                                      className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-[10px] text-slate-600"
+                                    >
+                                      <strong className="text-slate-700">{k}:</strong> {v}
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </div>
+                            )}
 
-                        {/* Purchase Category */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60 text-slate-600">
-                          {item.purchase_category || '—'}
-                        </td>
+                            {col.key === 'units' && (
+                              <span className="font-semibold text-slate-700">{item.unit}</span>
+                            )}
 
-                        {/* Sale Category */}
-                        <td className="px-4 py-3 border-r border-[#E0E3E8]/60 text-slate-600">
-                          {item.sale_category || '—'}
-                        </td>
+                            {col.key === 'alt_uom' && (
+                              <span className="text-slate-600">{item.alt_uom || '-'}</span>
+                            )}
 
-                        {/* Actions */}
-                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                            {col.key === 'hsn_sac_code' && (
+                              <span className="font-mono text-slate-600">{item.hsn_sac_code || '-'}</span>
+                            )}
+
+                            {col.key === 'gst_rate' && (
+                              <span className="font-medium text-slate-700">
+                                {item.gst_rate !== null && item.gst_rate !== undefined
+                                  ? `${item.gst_rate}%`
+                                  : '-'}
+                              </span>
+                            )}
+
+                            {col.key === 'linked_partners' && (
+                              <span className="text-slate-600">{item.linked_partners || '-'}</span>
+                            )}
+
+                            {col.key === 'subcontracted' && (
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  item.subcontracted
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {item.subcontracted ? 'Yes' : 'No'}
+                              </span>
+                            )}
+
+                            {col.key === 'inward_tolerance' && (
+                              <span className="font-mono text-slate-700 font-medium">
+                                {item.inward_tolerance ? `±${item.inward_tolerance}%` : '0%'}
+                              </span>
+                            )}
+
+                            {col.key === 'created' && (
+                              <div>
+                                <div className="text-[11px] text-slate-700 font-medium">
+                                  {formatDate(item.created_at)}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  by {item.created_by || 'Saurav Khari'}
+                                </div>
+                              </div>
+                            )}
+
+                            {col.key === 'updated' && (
+                              <div>
+                                <div className="text-[11px] text-slate-700 font-medium">
+                                  {formatDate(item.updated_at)}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  by {item.updated_by || 'Saurav Khari'}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+
+                      {/* Row Action Buttons */}
+                      <td className="px-2 py-2.5 text-center">
+                        <div className="flex items-center justify-center gap-1">
                           <button
                             onClick={() => handleOpenEditItem(item)}
-                            className="p-1 text-[#1E63C4] hover:bg-blue-100 rounded transition-colors mr-1.5"
                             title="Edit Item"
+                            className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50"
                           >
-                            <Edit className="w-4 h-4" />
+                            <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => handleDeleteItem(item)}
-                            className="p-1 text-[#D93025] hover:bg-red-100 rounded transition-colors"
-                            title="Delete Item"
+                            onClick={() => handleDuplicateItem(item)}
+                            title="Duplicate Item"
+                            className="p-1 rounded text-slate-500 hover:text-indigo-600 hover:bg-indigo-50"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Copy className="w-3.5 h-3.5" />
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
+                          <button
+                            onClick={() => handleOpenSingleDelete(item)}
+                            title="Delete Item"
+                            className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          </div>
-
-          {/* Footer Bar */}
-          <div className="flex items-center justify-between px-4 py-2.5 bg-[#F5F7FB] border-t border-[#E0E3E8] text-xs text-slate-500 font-medium">
-            <div>
-              Total Items: <span className="font-bold text-slate-800">{items.length}</span>
-              {selectedRowIds.length > 0 && (
-                <span className="ml-3 text-[#1E63C4] font-semibold">
-                  ({selectedRowIds.length} selected)
-                </span>
-              )}
-            </div>
-            <div className="flex items-center space-x-2">
-              <span>Scope:</span>
-              <strong className="text-slate-700">
-                {activeTab === 'SITE' ? 'Transmission Tower Plant' : 'All Enterprise Plants'}
-              </strong>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* Add / Edit Item Modal */}
-      {isItemModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-2xl shadow-2xl p-6 space-y-4 my-8 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between border-b border-[#E0E3E8] pb-3">
-              <h3 className="text-base font-bold text-[#2E3A87]">
-                {editingItemId ? 'Edit Item' : 'Add New Item'}
-              </h3>
-              <button onClick={() => setIsItemModalOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">
-                ✕
+      {/* ========================================================================= */}
+      {/* CUSTOMIZE TABLE VIEW SIDE DRAWER (Reference: media_1789984009416.png)     */}
+      {/* ========================================================================= */}
+      {isDrawerOpen && (
+        <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
+          {/* Dimmed backdrop */}
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px] transition-opacity"
+            onClick={() => setIsDrawerOpen(false)}
+          />
+
+          {/* Drawer container */}
+          <div className="relative w-full max-w-md bg-white shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
+            {/* Drawer Header */}
+            <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Customize Table View</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Rearrange and toggle columns to focus on what matters
+                </p>
+              </div>
+              <button
+                onClick={() => setIsDrawerOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {itemFormErrors.general && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px]">
-                {itemFormErrors.general}
+            {/* Column List */}
+            <div className="flex-1 overflow-y-auto px-6 py-3 divide-y divide-slate-100">
+              {tempColumns.map((col, idx) => (
+                <div
+                  key={col.key}
+                  className="py-3 flex items-center justify-between gap-3 group hover:bg-slate-50/80 px-2 rounded-md transition-colors"
+                >
+                  {/* Left: Drag Handle & Reorder arrows */}
+                  <div className="flex items-center gap-1.5 text-slate-400">
+                    <GripVertical className="w-4 h-4 cursor-grab active:cursor-grabbing text-slate-300 group-hover:text-slate-400" />
+                    <div className="flex flex-col">
+                      <button
+                        onClick={() => moveColumn(idx, 'up')}
+                        disabled={idx === 0}
+                        title="Move Up"
+                        className="text-slate-400 hover:text-blue-600 disabled:opacity-20 leading-none p-0.5"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        onClick={() => moveColumn(idx, 'down')}
+                        disabled={idx === tempColumns.length - 1}
+                        title="Move Down"
+                        className="text-slate-400 hover:text-blue-600 disabled:opacity-20 leading-none p-0.5"
+                      >
+                        ▼
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Middle: Pencil Icon & Column Name (with rename inline support) */}
+                  <div className="flex-1 flex items-center gap-2">
+                    {editingColKey === col.key ? (
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <input
+                          type="text"
+                          value={editingColLabel}
+                          onChange={(e) => setEditingColLabel(e.target.value)}
+                          className="h-7 text-xs px-2 border border-blue-400 rounded w-full focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveRename(col.key);
+                            if (e.key === 'Escape') setEditingColKey(null);
+                          }}
+                        />
+                        <button
+                          onClick={() => handleSaveRename(col.key)}
+                          className="p-1 text-blue-600 hover:bg-blue-50 rounded"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => {
+                            setEditingColKey(col.key);
+                            setEditingColLabel(col.label);
+                          }}
+                          title="Rename Column"
+                          className="text-slate-400 hover:text-slate-700"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                        </button>
+                        <span
+                          className={`text-xs font-medium select-none ${
+                            col.visible ? 'text-slate-800' : 'text-slate-400'
+                          }`}
+                        >
+                          {col.label}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Right: Checkbox */}
+                  <div>
+                    <input
+                      type="checkbox"
+                      checked={col.visible}
+                      disabled={col.canHide === false}
+                      onChange={() => toggleColumnVisibility(col.key)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Drawer Footer (Reference: media_1789984009416.png) */}
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              {/* Resize Columns Button */}
+              <button
+                type="button"
+                onClick={() => setResizeMode(!resizeMode)}
+                className={`text-xs font-medium px-3 py-2 rounded border flex items-center gap-1.5 transition-colors ${
+                  resizeMode
+                    ? 'bg-blue-50 border-blue-400 text-blue-700'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <span>&lt;&gt;</span>
+                <span>Resize Columns</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                {/* Reset Changes Button */}
+                <button
+                  type="button"
+                  onClick={handleResetDrawerChanges}
+                  className="px-3.5 py-2 text-xs font-semibold text-rose-600 border border-rose-300 rounded hover:bg-rose-50 transition-colors"
+                >
+                  Reset Changes
+                </button>
+
+                {/* Apply Changes Button */}
+                <button
+                  type="button"
+                  onClick={handleApplyDrawerChanges}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded shadow transition-colors"
+                >
+                  Apply Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* CSV IMPORT MODAL                                                          */}
+      {/* ========================================================================= */}
+      {isImportModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Import Items from CSV</h3>
+                <p className="text-xs text-slate-500">Upload a spreadsheet of items to import or update in bulk.</p>
+              </div>
+              <button
+                onClick={() => {
+                  setIsImportModalOpen(false);
+                  setImportFile(null);
+                  setImportPreviewData([]);
+                  setImportError(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {importError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-600" />
+                <span>{importError}</span>
               </div>
             )}
 
-            <form onSubmit={handleSaveItemSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Item Name <span className="text-[#D93025]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Structural Angle 50x50x5"
-                    value={itemFormData.name}
-                    onChange={(e) => setItemFormData({ ...itemFormData, name: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
-                  />
-                  {itemFormErrors.name && (
-                    <p className="text-[#D93025] text-[11px] mt-0.5">{itemFormErrors.name}</p>
-                  )}
-                </div>
+            {/* File Dropzone */}
+            <div className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-center hover:border-blue-400 transition-colors bg-slate-50/50 mb-4">
+              <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+              <p className="text-xs text-slate-600 font-medium mb-1">
+                {importFile ? importFile.name : 'Select a .csv file from your computer'}
+              </p>
+              <p className="text-[11px] text-slate-400 mb-3">Comma-separated values (.csv) format</p>
+              <input
+                type="file"
+                accept=".csv"
+                onChange={handleFileChange}
+                className="hidden"
+                id="csv-file-input"
+              />
+              <div className="flex items-center justify-center gap-3">
+                <label
+                  htmlFor="csv-file-input"
+                  className="px-3.5 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shadow-sm"
+                >
+                  Browse File
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-medium"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Sample Template</span>
+                </button>
+              </div>
+            </div>
 
+            {/* Preview of Parsed Rows */}
+            {importPreviewData.length > 0 && (
+              <div className="mb-4">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-2">
+                  <span>Previewing {Math.min(5, importPreviewData.length)} of {importPreviewData.length} records:</span>
+                  <span className="text-emerald-600 font-normal">Valid format detected</span>
+                </div>
+                <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-48 text-[11px]">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-100 text-slate-600 font-medium">
+                      <tr>
+                        {Object.keys(importPreviewData[0]).slice(0, 5).map((col) => (
+                          <th key={col} className="p-2 border-r border-slate-200 truncate">{col}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {importPreviewData.slice(0, 5).map((row, rIdx) => (
+                        <tr key={rIdx} className="hover:bg-slate-50">
+                          {Object.keys(importPreviewData[0]).slice(0, 5).map((col) => (
+                            <td key={col} className="p-2 border-r border-slate-100 truncate max-w-[120px]">
+                              {String(row[col] || '')}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsImportModalOpen(false);
+                  setImportFile(null);
+                  setImportPreviewData([]);
+                }}
+                className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                disabled={importPreviewData.length === 0 || importing}
+                className="px-5 py-2 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shadow"
+              >
+                {importing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Import {importPreviewData.length} Items</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* DELETE CONFIRMATION MODAL                                                 */}
+      {/* ========================================================================= */}
+      {deleteConfirmation.isOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center gap-3 text-rose-600 mb-3">
+              <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">{deleteConfirmation.title}</h3>
+            </div>
+            <p className="text-xs text-slate-600 mb-6">{deleteConfirmation.message}</p>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '' })}
+                className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteDelete}
+                className="px-5 py-2 bg-rose-600 text-white rounded text-xs font-semibold hover:bg-rose-700 shadow"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* CREATE / EDIT / DUPLICATE ITEM MODAL                                      */}
+      {/* ========================================================================= */}
+      {isItemModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {editingItemId ? 'Edit Item' : 'New Item'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Define specifications, categorization, attributes, and tax rules.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsItemModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {itemFormErrors.form && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">
+                {itemFormErrors.form}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveItem} className="space-y-4 text-xs">
+              {/* Row 1: Code & Name */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Item Code <span className="text-slate-400 text-[10px]">(Auto-generated if empty)</span>
-                  </label>
+                  <label className="block font-medium text-slate-700 mb-1">Item Code</label>
                   <input
                     type="text"
-                    placeholder="e.g. ITM-ANG-001"
+                    placeholder="Auto-generated if empty"
                     value={itemFormData.item_code}
                     onChange={(e) => setItemFormData({ ...itemFormData, item_code: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] uppercase font-mono focus:outline-none focus:border-[#1E63C4]"
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Item Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Hex Bolt M12 x 50"
+                    value={itemFormData.name}
+                    onChange={(e) => setItemFormData({ ...itemFormData, name: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                  {itemFormErrors.name && (
+                    <p className="text-rose-500 text-[11px] mt-0.5">{itemFormErrors.name}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Short Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Hex Bolt M12"
+                    value={itemFormData.short_name}
+                    onChange={(e) => setItemFormData({ ...itemFormData, short_name: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              {/* Row 2: Item Group, Type & Site */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Item Group <span className="text-[#D93025]">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-medium text-slate-700">
+                      Item Group <span className="text-rose-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsGroupModalOpen(true)}
+                      className="text-[11px] text-blue-600 hover:underline"
+                    >
+                      + Add Group
+                    </button>
+                  </div>
                   <select
                     value={itemFormData.item_group_id}
                     onChange={(e) => setItemFormData({ ...itemFormData, item_group_id: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="">Select Item Group...</option>
+                    <option value="">Select Item Group</option>
                     {itemGroups.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.name} ({g.code})
                       </option>
                     ))}
                   </select>
-                  {itemFormErrors.item_group_id && (
-                    <p className="text-[#D93025] text-[11px] mt-0.5">{itemFormErrors.item_group_id}</p>
-                  )}
                 </div>
-
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Target Plant Site</label>
+                  <label className="block font-medium text-slate-700 mb-1">Item Type</label>
+                  <select
+                    value={itemFormData.item_type}
+                    onChange={(e) => setItemFormData({ ...itemFormData, item_type: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="RAW_MATERIAL">Raw Material</option>
+                    <option value="MANUFACTURED">Manufactured</option>
+                    <option value="TRADING">Trading</option>
+                    <option value="SERVICE">Service</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Assigned Site</label>
                   <select
                     value={itemFormData.site_id}
                     onChange={(e) => setItemFormData({ ...itemFormData, site_id: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="">All Enterprise Sites (Global)</option>
+                    <option value="">All Sites (Global)</option>
                     {sites.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.code})
@@ -781,152 +1766,182 @@ export default function ItemsMasterPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              {/* Row 3: Units, Alt UOM, Tolerance */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Unit of Measurement (UOM) <span className="text-[#D93025]">*</span>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Units (Base UOM) <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={itemFormData.unit}
                     onChange={(e) => setItemFormData({ ...itemFormData, unit: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="Pcs">Pcs (Pieces)</option>
-                    <option value="Kg">Kg (Kilograms)</option>
-                    <option value="Ton">Ton (Metric Tons)</option>
-                    <option value="Meter">Meter (M)</option>
+                    <option value="Pcs">Pcs</option>
+                    <option value="Nos">Nos</option>
+                    <option value="Kg">Kg</option>
+                    <option value="Ton">Ton</option>
+                    <option value="Meter">Meter</option>
+                    <option value="Ltr">Ltr</option>
                     <option value="Set">Set</option>
-                    <option value="Litre">Litre</option>
-                    <option value="Box">Box</option>
                   </select>
                 </div>
-
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Item Type <span className="text-[#D93025]">*</span>
-                  </label>
-                  <select
-                    value={itemFormData.item_type}
-                    onChange={(e) => setItemFormData({ ...itemFormData, item_type: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
-                  >
-                    <option value="RAW_MATERIAL">RAW_MATERIAL</option>
-                    <option value="MANUFACTURED">MANUFACTURED</option>
-                    <option value="TRADING">TRADING</option>
-                    <option value="SERVICE">SERVICE</option>
-                    <option value="CONSUMABLE">CONSUMABLE</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Purchase Category</label>
+                  <label className="block font-medium text-slate-700 mb-1">Alt UOM (Purchase)</label>
                   <input
                     type="text"
-                    placeholder="e.g. Raw Steel"
-                    value={itemFormData.purchase_category}
-                    onChange={(e) => setItemFormData({ ...itemFormData, purchase_category: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                    placeholder="e.g. Box, Bundle, Pack"
+                    value={itemFormData.alt_uom}
+                    onChange={(e) => setItemFormData({ ...itemFormData, alt_uom: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Inward Tolerance (%)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    placeholder="e.g. 5 for ±5%"
+                    value={itemFormData.inward_tolerance}
+                    onChange={(e) =>
+                      setItemFormData({ ...itemFormData, inward_tolerance: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
 
+              {/* Row 4: HSN/SAC, GST Rate, Subcontracted */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">HSN/SAC Code</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 7318"
+                    value={itemFormData.hsn_sac_code}
+                    onChange={(e) => setItemFormData({ ...itemFormData, hsn_sac_code: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">GST Rate (%)</label>
+                  <select
+                    value={itemFormData.gst_rate}
+                    onChange={(e) =>
+                      setItemFormData({ ...itemFormData, gst_rate: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="0">0%</option>
+                    <option value="5">5%</option>
+                    <option value="12">12%</option>
+                    <option value="18">18%</option>
+                    <option value="28">28%</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 pt-6">
+                  <input
+                    type="checkbox"
+                    id="subcontracted-check"
+                    checked={itemFormData.subcontracted}
+                    onChange={(e) => setItemFormData({ ...itemFormData, subcontracted: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <label htmlFor="subcontracted-check" className="font-medium text-slate-700 cursor-pointer">
+                    Subcontracted (Job Work)
+                  </label>
+                </div>
+              </div>
+
+              {/* Linked Partners */}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Sale Category</label>
+                <label className="block font-medium text-slate-700 mb-1">Linked Partners / Suppliers</label>
                 <input
                   type="text"
-                  placeholder="e.g. Finished Tower Structural Part"
-                  value={itemFormData.sale_category}
-                  onChange={(e) => setItemFormData({ ...itemFormData, sale_category: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                  placeholder="e.g. SUPP-001, Tata Steel"
+                  value={itemFormData.linked_partners}
+                  onChange={(e) => setItemFormData({ ...itemFormData, linked_partners: e.target.value })}
+                  className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
-              {/* Attributes (Key-Value pairs) */}
-              <div className="p-3 bg-[#F5F7FB] border border-[#E0E3E8] rounded-[6px] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[#2E3A87] flex items-center space-x-1">
-                    <Tag className="w-3.5 h-3.5 text-[#1E63C4]" />
-                    <span>Item Attributes & Specifications</span>
-                  </span>
+              {/* Dynamic Attributes (Key-Value) */}
+              <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-semibold text-slate-700">Custom Attributes</span>
                   <button
                     type="button"
                     onClick={() =>
-                      setItemFormData({
-                        ...itemFormData,
-                        attributesList: [...itemFormData.attributesList, { key: '', value: '' }],
-                      })
+                      setItemFormData((prev) => ({
+                        ...prev,
+                        attributesList: [...prev.attributesList, { key: '', value: '' }],
+                      }))
                     }
-                    className="text-xs text-[#1E63C4] font-semibold hover:underline"
+                    className="text-[11px] text-blue-600 hover:underline font-medium"
                   >
                     + Add Attribute
                   </button>
                 </div>
-
-                {itemFormData.attributesList.map((attr, idx) => (
-                  <div key={idx} className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      placeholder="Attribute Name (e.g. Grade)"
-                      value={attr.key}
-                      onChange={(e) => {
-                        const updated = [...itemFormData.attributesList];
-                        updated[idx].key = e.target.value;
-                        setItemFormData({ ...itemFormData, attributesList: updated });
-                      }}
-                      className="flex-1 px-3 py-1.5 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Value (e.g. IS 2062)"
-                      value={attr.value}
-                      onChange={(e) => {
-                        const updated = [...itemFormData.attributesList];
-                        updated[idx].value = e.target.value;
-                        setItemFormData({ ...itemFormData, attributesList: updated });
-                      }}
-                      className="flex-1 px-3 py-1.5 bg-white border border-[#E0E3E8] rounded-[4px] text-xs"
-                    />
-                    {itemFormData.attributesList.length > 1 && (
+                <div className="space-y-2">
+                  {itemFormData.attributesList.map((attr, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Key (e.g. Material)"
+                        value={attr.key}
+                        onChange={(e) => {
+                          const updated = [...itemFormData.attributesList];
+                          updated[idx].key = e.target.value;
+                          setItemFormData({ ...itemFormData, attributesList: updated });
+                        }}
+                        className="w-1/2 h-7 px-2 border border-slate-300 rounded bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value (e.g. SS304)"
+                        value={attr.value}
+                        onChange={(e) => {
+                          const updated = [...itemFormData.attributesList];
+                          updated[idx].value = e.target.value;
+                          setItemFormData({ ...itemFormData, attributesList: updated });
+                        }}
+                        className="w-1/2 h-7 px-2 border border-slate-300 rounded bg-white"
+                      />
                       <button
                         type="button"
                         onClick={() => {
                           const updated = itemFormData.attributesList.filter((_, i) => i !== idx);
-                          setItemFormData({ ...itemFormData, attributesList: updated });
+                          setItemFormData({
+                            ...itemFormData,
+                            attributesList: updated.length > 0 ? updated : [{ key: '', value: '' }],
+                          });
                         }}
-                        className="p-1.5 text-red-500 hover:bg-red-50 rounded"
+                        className="p-1 text-slate-400 hover:text-rose-600"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  ))}
+                </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Item Description / Technical Notes</label>
-                <textarea
-                  rows={2}
-                  placeholder="Detailed item description, engineering specs, or usage..."
-                  value={itemFormData.description}
-                  onChange={(e) => setItemFormData({ ...itemFormData, description: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
+              {/* Modal Actions */}
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
                 <button
                   type="button"
                   onClick={() => setIsItemModalOpen(false)}
-                  className="px-4 py-2 border border-[#E0E3E8] text-slate-600 hover:bg-slate-100 rounded-[4px]"
+                  className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingItem}
-                  className="px-5 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white font-bold rounded-[4px]"
+                  className="px-5 py-2 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shadow"
                 >
-                  {submittingItem ? 'Saving...' : editingItemId ? 'Update Item' : 'Save Item'}
+                  {submittingItem && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Item</span>
                 </button>
               </div>
             </form>
@@ -934,76 +1949,92 @@ export default function ItemsMasterPage() {
         </div>
       )}
 
-      {/* Add Item Group Modal */}
+      {/* ========================================================================= */}
+      {/* CREATE ITEM GROUP MODAL                                                   */}
+      {/* ========================================================================= */}
       {isGroupModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-md shadow-2xl p-6 space-y-4 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between border-b border-[#E0E3E8] pb-3">
-              <h3 className="text-base font-bold text-[#2E3A87]">Add New Item Group</h3>
-              <button onClick={() => setIsGroupModalOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">
-                ✕
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">New Item Group</h3>
+                <p className="text-xs text-slate-500">Categorize items into logical groups.</p>
+              </div>
+              <button
+                onClick={() => setIsGroupModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {groupFormErrors.general && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px]">
-                {groupFormErrors.general}
+            {groupFormErrors.form && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded text-xs text-rose-700">
+                {groupFormErrors.form}
               </div>
             )}
 
-            <form onSubmit={handleSaveGroupSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveGroup} className="space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Item Group Name <span className="text-[#D93025]">*</span>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Group Code <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Steel Angles & Sections"
-                  value={groupFormData.name}
-                  onChange={(e) => setGroupFormData({ ...groupFormData, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                  required
+                  placeholder="e.g. RAW-MET"
+                  value={groupFormData.code}
+                  onChange={(e) => setGroupFormData({ ...groupFormData, code: e.target.value.toUpperCase() })}
+                  className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase"
                 />
-                {groupFormErrors.name && (
-                  <p className="text-[#D93025] text-[11px] mt-0.5">{groupFormErrors.name}</p>
+                {groupFormErrors.code && (
+                  <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.code}</p>
                 )}
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Group Code (Optional)</label>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Group Name <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
-                  placeholder="e.g. GRP-ANG"
-                  value={groupFormData.code}
-                  onChange={(e) => setGroupFormData({ ...groupFormData, code: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] uppercase font-mono focus:outline-none focus:border-[#1E63C4]"
+                  required
+                  placeholder="e.g. Raw Metals"
+                  value={groupFormData.name}
+                  onChange={(e) => setGroupFormData({ ...groupFormData, name: e.target.value })}
+                  className="w-full h-8 px-2.5 border border-slate-300 rounded"
                 />
+                {groupFormErrors.name && (
+                  <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.name}</p>
+                )}
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Description</label>
+                <label className="block font-medium text-slate-700 mb-1">Description</label>
                 <textarea
-                  rows={2}
-                  placeholder="Description of items classified in this group..."
+                  placeholder="Optional description"
                   value={groupFormData.description}
                   onChange={(e) => setGroupFormData({ ...groupFormData, description: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                  rows={2}
+                  className="w-full p-2 border border-slate-300 rounded"
                 />
               </div>
 
-              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
                 <button
                   type="button"
                   onClick={() => setIsGroupModalOpen(false)}
-                  className="px-4 py-2 border border-[#E0E3E8] text-slate-600 hover:bg-slate-100 rounded-[4px]"
+                  className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingGroup}
-                  className="px-5 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white font-bold rounded-[4px]"
+                  className="px-5 py-2 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shadow"
                 >
-                  {submittingGroup ? 'Saving...' : 'Save Group'}
+                  {submittingGroup && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Group</span>
                 </button>
               </div>
             </form>

@@ -266,14 +266,23 @@ model Item {
   id               String     @id @default(uuid())
   itemCode         String     @unique @map("item_code")
   name             String
+  shortName        String?    @map("short_name")
   description      String?
   itemGroupId      String     @map("item_group_id")
   siteId           String?    @map("site_id")
   attributes       String?    @default("{}") // JSON string e.g. {"Grade":"IS 2062", "Size":"50x50x5"}
   unit             String     @default("Pcs") // Pcs | Kg | Ton | Meter | Set
+  altUom           String?    @map("alt_uom") // e.g. Box, Bundle, Pack
   itemType         String     @default("RAW_MATERIAL") @map("item_type") // RAW_MATERIAL | MANUFACTURED | TRADING | SERVICE
   purchaseCategory String?    @map("purchase_category")
   saleCategory     String?    @map("sale_category")
+  inwardTolerance  Float?     @default(0) @map("inward_tolerance") // Percentage e.g. 5 for ±5%
+  hsnSacCode       String?    @map("hsn_sac_code")
+  gstRate          Float?     @default(18) @map("gst_rate") // e.g. 18 for 18%
+  linkedPartners   String?    @map("linked_partners") // Supplier / Partner references
+  subcontracted    Boolean    @default(false)
+  createdBy        String?    @default("Saurav Khari") @map("created_by")
+  updatedBy        String?    @default("Saurav Khari") @map("updated_by")
   isDeleted        Boolean    @default(false) @map("is_deleted")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at")

@@ -5,7 +5,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get('page') || '1', 10);
-    const pageSize = parseInt(searchParams.get('page_size') || '25', 10);
+    const pageSize = parseInt(searchParams.get('page_size') || '50', 10);
     const sortBy = searchParams.get('sort_by') || 'name';
     const sortDir = searchParams.get('sort_dir') === 'desc' ? 'desc' : 'asc';
 
@@ -16,25 +16,33 @@ export async function GET(request: NextRequest) {
     const qGroup = searchParams.get('q_group');
     const qType = searchParams.get('q_type');
     const qUnit = searchParams.get('q_unit');
+    const subcontracted = searchParams.get('subcontracted');
 
     const where: any = { isDeleted: false };
-    if (siteId) {
+    if (siteId && siteId !== 'ALL') {
       where.OR = [{ siteId }, { siteId: null }];
     }
-    if (itemGroupId) {
+    if (itemGroupId && itemGroupId !== 'ALL') {
       where.itemGroupId = itemGroupId;
     }
+    if (subcontracted !== null && subcontracted !== undefined && subcontracted !== '') {
+      where.subcontracted = subcontracted === 'true';
+    }
+
     if (q) {
       where.OR = [
         { itemCode: { contains: q } },
         { name: { contains: q } },
+        { shortName: { contains: q } },
         { description: { contains: q } },
+        { hsnSacCode: { contains: q } },
       ];
     }
     if (qDetails) {
       where.OR = [
         { itemCode: { contains: qDetails } },
         { name: { contains: qDetails } },
+        { shortName: { contains: qDetails } },
       ];
     }
     if (qGroup) {
@@ -47,12 +55,40 @@ export async function GET(request: NextRequest) {
       where.unit = { contains: qUnit };
     }
 
+    // Allowed sorting fields
+    let orderBy: any = { [sortBy]: sortDir };
+    if (sortBy === 'item_details' || sortBy === 'name') {
+      orderBy = { name: sortDir };
+    } else if (sortBy === 'item_code') {
+      orderBy = { itemCode: sortDir };
+    } else if (sortBy === 'short_name') {
+      orderBy = { shortName: sortDir };
+    } else if (sortBy === 'item_group') {
+      orderBy = { itemGroup: { name: sortDir } };
+    } else if (sortBy === 'unit' || sortBy === 'units') {
+      orderBy = { unit: sortDir };
+    } else if (sortBy === 'alt_uom') {
+      orderBy = { altUom: sortDir };
+    } else if (sortBy === 'hsn_sac_code') {
+      orderBy = { hsnSacCode: sortDir };
+    } else if (sortBy === 'gst_rate') {
+      orderBy = { gstRate: sortDir };
+    } else if (sortBy === 'inward_tolerance') {
+      orderBy = { inwardTolerance: sortDir };
+    } else if (sortBy === 'subcontracted') {
+      orderBy = { subcontracted: sortDir };
+    } else if (sortBy === 'created_at' || sortBy === 'created') {
+      orderBy = { createdAt: sortDir };
+    } else if (sortBy === 'updated_at' || sortBy === 'updated') {
+      orderBy = { updatedAt: sortDir };
+    }
+
     const total = await prisma.item.count({ where });
     const items = await prisma.item.findMany({
       where,
       skip: (page - 1) * pageSize,
       take: pageSize,
-      orderBy: { [sortBy]: sortDir },
+      orderBy,
       include: {
         itemGroup: true,
         site: true,
@@ -63,16 +99,25 @@ export async function GET(request: NextRequest) {
       id: item.id,
       item_code: item.itemCode,
       name: item.name,
+      short_name: item.shortName,
       description: item.description,
       item_group_id: item.itemGroupId,
       item_group: item.itemGroup,
       site_id: item.siteId,
       site: item.site,
-      attributes: item.attributes ? JSON.parse(item.attributes) : {},
+      attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
       unit: item.unit,
+      alt_uom: item.altUom,
       item_type: item.itemType,
       purchase_category: item.purchaseCategory,
       sale_category: item.saleCategory,
+      inward_tolerance: item.inwardTolerance,
+      hsn_sac_code: item.hsnSacCode,
+      gst_rate: item.gstRate,
+      linked_partners: item.linkedPartners,
+      subcontracted: item.subcontracted,
+      created_by: item.createdBy || 'Saurav Khari',
+      updated_by: item.updatedBy || 'Saurav Khari',
       created_at: item.createdAt,
       updated_at: item.updatedAt,
     }));
@@ -100,14 +145,23 @@ export async function POST(request: NextRequest) {
     const {
       item_code,
       name,
+      short_name,
       description,
       item_group_id,
       site_id,
       attributes = {},
       unit = 'Pcs',
+      alt_uom,
       item_type = 'RAW_MATERIAL',
       purchase_category,
       sale_category,
+      inward_tolerance = 0,
+      hsn_sac_code,
+      gst_rate = 18,
+      linked_partners,
+      subcontracted = false,
+      created_by = 'Saurav Khari',
+      updated_by = 'Saurav Khari',
     } = body;
 
     const fieldsErr: Record<string, string> = {};
@@ -144,7 +198,7 @@ export async function POST(request: NextRequest) {
         {
           error: {
             code: 'DUPLICATE',
-            message: 'An item with this item code already exists.',
+            message: `An item with code "${code}" already exists.`,
           },
         },
         { status: 409 }
@@ -155,14 +209,23 @@ export async function POST(request: NextRequest) {
       data: {
         itemCode: code,
         name: name.trim(),
+        shortName: short_name?.trim() || null,
         description: description?.trim() || null,
         itemGroupId: item_group_id,
         siteId: site_id || null,
         attributes: typeof attributes === 'string' ? attributes : JSON.stringify(attributes),
         unit,
+        altUom: alt_uom?.trim() || null,
         itemType: item_type,
         purchaseCategory: purchase_category?.trim() || null,
         saleCategory: sale_category?.trim() || null,
+        inwardTolerance: inward_tolerance !== undefined && inward_tolerance !== null ? parseFloat(inward_tolerance) : 0,
+        hsnSacCode: hsn_sac_code?.trim() || null,
+        gstRate: gst_rate !== undefined && gst_rate !== null ? parseFloat(gst_rate) : 18,
+        linkedPartners: linked_partners?.trim() || null,
+        subcontracted: Boolean(subcontracted),
+        createdBy: created_by || 'Saurav Khari',
+        updatedBy: updated_by || 'Saurav Khari',
       },
       include: {
         itemGroup: true,

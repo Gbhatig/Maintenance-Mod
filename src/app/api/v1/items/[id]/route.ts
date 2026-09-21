@@ -22,7 +22,16 @@ export async function GET(
     return NextResponse.json({
       data: {
         ...item,
-        attributes: item.attributes ? JSON.parse(item.attributes) : {},
+        short_name: item.shortName,
+        alt_uom: item.altUom,
+        hsn_sac_code: item.hsnSacCode,
+        gst_rate: item.gstRate,
+        inward_tolerance: item.inwardTolerance,
+        linked_partners: item.linkedPartners,
+        subcontracted: item.subcontracted,
+        created_by: item.createdBy || 'Saurav Khari',
+        updated_by: item.updatedBy || 'Saurav Khari',
+        attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
       },
     });
   } catch (error: any) {
@@ -43,14 +52,22 @@ export async function PUT(
     const {
       item_code,
       name,
+      short_name,
       description,
       item_group_id,
       site_id,
       attributes = {},
       unit = 'Pcs',
+      alt_uom,
       item_type = 'RAW_MATERIAL',
       purchase_category,
       sale_category,
+      inward_tolerance,
+      hsn_sac_code,
+      gst_rate,
+      linked_partners,
+      subcontracted,
+      updated_by = 'Saurav Khari',
     } = body;
 
     const fieldsErr: Record<string, string> = {};
@@ -76,14 +93,22 @@ export async function PUT(
       data: {
         itemCode: item_code ? item_code.trim().toUpperCase() : undefined,
         name: name.trim(),
+        shortName: short_name?.trim() || null,
         description: description?.trim() || null,
         itemGroupId: item_group_id,
         siteId: site_id || null,
         attributes: typeof attributes === 'string' ? attributes : JSON.stringify(attributes),
         unit,
+        altUom: alt_uom?.trim() || null,
         itemType: item_type,
         purchaseCategory: purchase_category?.trim() || null,
         saleCategory: sale_category?.trim() || null,
+        inwardTolerance: inward_tolerance !== undefined && inward_tolerance !== null ? parseFloat(inward_tolerance) : 0,
+        hsnSacCode: hsn_sac_code?.trim() || null,
+        gstRate: gst_rate !== undefined && gst_rate !== null ? parseFloat(gst_rate) : 18,
+        linkedPartners: linked_partners?.trim() || null,
+        subcontracted: subcontracted !== undefined ? Boolean(subcontracted) : undefined,
+        updatedBy: updated_by || 'Saurav Khari',
       },
       include: {
         itemGroup: true,
