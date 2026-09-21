@@ -1,0 +1,2047 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  RefreshCw,
+  Plus,
+  Download,
+  LayoutGrid,
+  Search,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  GripVertical,
+  Check,
+  Calendar,
+  Building2,
+  FileText,
+  Clock,
+  Eye,
+  CheckSquare,
+  PackageCheck,
+  Ban,
+  TrendingUp,
+  Bell,
+  Sliders,
+  DollarSign,
+  Printer,
+  ChevronDown,
+} from 'lucide-react';
+
+interface Vendor {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  gstin?: string | null;
+  paymentTerms?: string | null;
+  currency?: string;
+}
+
+interface PurchaseIndent {
+  id: string;
+  indentNumber: string;
+  requestedBy: string;
+  department?: string | null;
+}
+
+interface Item {
+  id: string;
+  item_code: string;
+  name: string;
+  unit: string;
+  gst_rate?: number;
+}
+
+interface PurchaseOrderItem {
+  id: string;
+  purchaseOrderId: string;
+  itemId?: string | null;
+  itemCode: string;
+  itemName: string;
+  unit: string;
+  orderedQuantity: number;
+  receivedQuantity: number;
+  unitPrice: number;
+  discountPercent: number;
+  gstRate: number;
+  taxAmount: number;
+  lineTotal: number;
+}
+
+interface ReceiptSchedule {
+  id: string;
+  lotNumber: string;
+  scheduledDate: string;
+  lotQuantity: number;
+  receivedQuantity: number;
+  status: string;
+  warehouse?: { name: string } | null;
+}
+
+interface PurchaseOrder {
+  id: string;
+  po_number: string;
+  vendor_id: string;
+  vendor: Vendor;
+  site_id?: string | null;
+  site?: { id: string; name: string } | null;
+  currency: string;
+  linked_indent_id?: string | null;
+  linked_indent_no?: string | null;
+  issue_date: string;
+  expected_delivery_date?: string | null;
+  item_value: number;
+  discount: number;
+  tax_value: number;
+  po_total: number;
+  net_value: number;
+  payment_terms?: string | null;
+  delivery_terms?: string | null;
+  status: string; // DRAFT | ISSUED | PARTIALLY_RECEIVED | RECEIVED | CANCELLED
+  approved_by?: string | null;
+  approved_at?: string | null;
+  closed_by?: string | null;
+  closed_at?: string | null;
+  closed_reason?: string | null;
+  notes?: string | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  items: PurchaseOrderItem[];
+  receipt_schedules?: ReceiptSchedule[];
+}
+
+interface ColumnConfig {
+  key: string;
+  label: string;
+  visible: boolean;
+  canHide?: boolean;
+}
+
+const DEFAULT_PO_COLUMNS: ColumnConfig[] = [
+  { key: 'po_number', label: 'PO Number', visible: true, canHide: false },
+  { key: 'vendor', label: 'Vendor', visible: true, canHide: true },
+  { key: 'currency', label: 'Currency', visible: false, canHide: true },
+  { key: 'linked_pi', label: 'Linked PI', visible: false, canHide: true },
+  { key: 'issue_date', label: 'Issue Date', visible: true, canHide: true },
+  { key: 'expected_delivery_date', label: 'Expected Delivery Date', visible: true, canHide: true },
+  { key: 'po_total', label: 'PO Total', visible: true, canHide: true },
+  { key: 'item_value', label: 'Item Value', visible: true, canHide: true },
+  { key: 'discount', label: 'Discount', visible: true, canHide: true },
+  { key: 'net_value', label: 'Net Value', visible: true, canHide: true },
+  { key: 'created_at', label: 'Created At', visible: true, canHide: true },
+  { key: 'last_updated_at', label: 'Last Updated At', visible: true, canHide: true },
+  { key: 'approved_by', label: 'Approved By', visible: true, canHide: true },
+  { key: 'closed_by', label: 'Closed by', visible: true, canHide: true },
+  { key: 'closed_reason', label: 'Closed Reason', visible: true, canHide: true },
+  { key: 'status', label: 'Status', visible: true, canHide: true },
+];
+
+export default function PurchaseOrdersPage() {
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [itemLines, setItemLines] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [indents, setIndents] = useState<PurchaseIndent[]>([]);
+  const [itemsCatalog, setItemsCatalog] = useState<Item[]>([]);
+  const [sites, setSites] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  // View Mode: 'header' (default) vs 'item' (Item View toggle switch)
+  const [itemViewMode, setItemViewMode] = useState(false);
+
+  // Status Filter Pill selection
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusCounts, setStatusCounts] = useState({
+    all: 0,
+    issued: 0,
+    partially_received: 0,
+    received: 0,
+    cancelled: 0,
+  });
+
+  // Selected row IDs for checkboxes
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+
+  // Sorting
+  const [sortColumn, setSortColumn] = useState<string>('created_at');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+
+  // Per-column search popovers / inputs
+  const [columnSearch, setColumnSearch] = useState<Record<string, string>>({});
+  const [activeSearchCol, setActiveSearchCol] = useState<string | null>(null);
+
+  // Customize Table View Drawer
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [columns, setColumns] = useState<ColumnConfig[]>(DEFAULT_PO_COLUMNS);
+  const [tempColumns, setTempColumns] = useState<ColumnConfig[]>(DEFAULT_PO_COLUMNS);
+  const [resizeMode, setResizeMode] = useState(false);
+  const [editingColKey, setEditingColKey] = useState<string | null>(null);
+  const [editingColLabel, setEditingColLabel] = useState('');
+
+  // Modals
+  const [isNewPoModalOpen, setIsNewPoModalOpen] = useState(false);
+  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+  const [isAnalyticsModalOpen, setIsAnalyticsModalOpen] = useState(false);
+  const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState(false);
+  const [isViewDetailsOpen, setIsViewDetailsOpen] = useState(false);
+  const [activeViewPo, setActiveViewPo] = useState<PurchaseOrder | null>(null);
+
+  // Receive Goods (GRN) Modal
+  const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
+  const [receivingPo, setReceivingPo] = useState<PurchaseOrder | null>(null);
+  const [receiveInputMap, setReceiveInputMap] = useState<Record<string, number>>({});
+  const [submittingReceive, setSubmittingReceive] = useState(false);
+
+  // Close / Cancel PO Modal
+  const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
+  const [closingPoId, setClosingPoId] = useState<string | null>(null);
+  const [closedReasonInput, setClosedReasonInput] = useState('');
+  const [submittingClose, setSubmittingClose] = useState(false);
+
+  // New PO Form Data
+  const [newPoData, setNewPoData] = useState({
+    po_number: '',
+    vendor_id: '',
+    site_id: '',
+    currency: 'INR',
+    linked_indent_id: '',
+    issue_date: new Date().toISOString().split('T')[0],
+    expected_delivery_date: '',
+    payment_terms: 'Net 30 Days',
+    delivery_terms: 'Door Delivery',
+    notes: '',
+    discount: 0,
+    items: [
+      {
+        item_id: '',
+        item_code: '',
+        item_name: '',
+        unit: 'Pcs',
+        ordered_quantity: 1,
+        unit_price: 0,
+        discount_percent: 0,
+        gst_rate: 18,
+      },
+    ],
+  });
+  const [submittingPo, setSubmittingPo] = useState(false);
+
+  // Toast notification
+  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  // Load column preferences from localStorage
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('mm_po_table_columns_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setColumns(parsed);
+          setTempColumns(parsed);
+        }
+      }
+    } catch {}
+  }, []);
+
+  // Fetch initial master lists
+  const fetchPrerequisites = async () => {
+    try {
+      const [resVendors, resIndents, resItems, resSites] = await Promise.all([
+        fetch('/api/v1/vendors'),
+        fetch('/api/v1/purchase-indents'),
+        fetch('/api/v1/items?page_size=100'),
+        fetch('/api/v1/sites'),
+      ]);
+
+      if (resVendors.ok) {
+        const d = await resVendors.json();
+        setVendors(d.data || []);
+      }
+      if (resIndents.ok) {
+        const d = await resIndents.json();
+        setIndents(d.data || []);
+      }
+      if (resItems.ok) {
+        const d = await resItems.json();
+        setItemsCatalog(d.data || []);
+      }
+      if (resSites.ok) {
+        const d = await resSites.json();
+        setSites(d.data || []);
+      }
+    } catch (err) {
+      console.error('Error loading prerequisites:', err);
+    }
+  };
+
+  // Fetch Purchase Orders
+  const fetchOrders = async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (statusFilter !== 'ALL') {
+        params.append('status', statusFilter);
+      }
+      if (itemViewMode) {
+        params.append('view', 'item');
+      }
+      if (sortColumn) {
+        params.append('sort_by', sortColumn);
+        params.append('sort_dir', sortDirection);
+      }
+
+      // Column filters
+      Object.entries(columnSearch).forEach(([key, val]) => {
+        if (val && val.trim()) {
+          params.append(`q_${key}`, val.trim());
+        }
+      });
+
+      const res = await fetch(`/api/v1/purchase-orders?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (itemViewMode) {
+          setItemLines(json.data || []);
+        } else {
+          setOrders(json.data || []);
+        }
+        if (json.status_counts) {
+          setStatusCounts(json.status_counts);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching POs:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchPrerequisites();
+  }, []);
+
+  useEffect(() => {
+    fetchOrders();
+  }, [statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch]);
+
+  // Sorting
+  const handleSort = (key: string) => {
+    if (sortColumn === key) {
+      if (sortDirection === 'asc') setSortDirection('desc');
+      else {
+        setSortColumn('created_at');
+        setSortDirection('desc');
+      }
+    } else {
+      setSortColumn(key);
+      setSortDirection('asc');
+    }
+  };
+
+  // Customize Table View Handlers
+  const handleOpenDrawer = () => {
+    setTempColumns(JSON.parse(JSON.stringify(columns)));
+    setEditingColKey(null);
+    setIsDrawerOpen(true);
+  };
+
+  const handleApplyDrawerChanges = () => {
+    setColumns(tempColumns);
+    localStorage.setItem('mm_po_table_columns_v1', JSON.stringify(tempColumns));
+    setIsDrawerOpen(false);
+    showNotification('Table view updated');
+  };
+
+  const handleResetDrawerChanges = () => {
+    setTempColumns(DEFAULT_PO_COLUMNS);
+    setColumns(DEFAULT_PO_COLUMNS);
+    localStorage.removeItem('mm_po_table_columns_v1');
+    setIsDrawerOpen(false);
+    showNotification('Table view reset to default');
+  };
+
+  const moveColumn = (index: number, direction: 'up' | 'down') => {
+    const newIdx = direction === 'up' ? index - 1 : index + 1;
+    if (newIdx < 0 || newIdx >= tempColumns.length) return;
+    const updated = [...tempColumns];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(newIdx, 0, moved);
+    setTempColumns(updated);
+  };
+
+  const toggleColumnVisibility = (key: string) => {
+    setTempColumns((prev) =>
+      prev.map((c) => (c.key === key ? { ...c, visible: !c.visible } : c))
+    );
+  };
+
+  const handleSaveRename = (key: string) => {
+    if (!editingColLabel.trim()) return;
+    setTempColumns((prev) =>
+      prev.map((c) => (c.key === key ? { ...c, label: editingColLabel.trim() } : c))
+    );
+    setEditingColKey(null);
+    setEditingColLabel('');
+  };
+
+  // Selection
+  const isAllSelected = orders.length > 0 && selectedRowIds.length === orders.length;
+  const handleSelectAll = () => {
+    if (isAllSelected) setSelectedRowIds([]);
+    else setSelectedRowIds(orders.map((o) => o.id));
+  };
+  const handleToggleRow = (id: string) => {
+    setSelectedRowIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  // Currency & Date Formatting
+  const formatINR = (amount: number) => {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 2,
+    }).format(amount || 0);
+  };
+
+  const formatDate = (isoStr?: string | null) => {
+    if (!isoStr) return '-';
+    try {
+      const d = new Date(isoStr);
+      return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    } catch {
+      return isoStr;
+    }
+  };
+
+  // Status Badge Component
+  const renderStatusBadge = (status: string) => {
+    switch (status) {
+      case 'ISSUED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            Issued
+          </span>
+        );
+      case 'PARTIALLY_RECEIVED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-orange-500"></span>
+            Partially Received
+          </span>
+        );
+      case 'RECEIVED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            Received
+          </span>
+        );
+      case 'CANCELLED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            Rejected / Cancelled
+          </span>
+        );
+      case 'DRAFT':
+      default:
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+            Draft
+          </span>
+        );
+    }
+  };
+
+  // CSV Export (Real browser download)
+  const handleExportCSV = () => {
+    if (itemViewMode) {
+      if (itemLines.length === 0) {
+        showNotification('No items to export', 'error');
+        return;
+      }
+      const headers = ['PO Number', 'Vendor', 'Item Code', 'Item Name', 'Unit', 'Ordered Qty', 'Received Qty', 'Unit Price', 'GST %', 'Line Total', 'Status'];
+      const rows = itemLines.map((row) => [
+        `"${row.po_number}"`,
+        `"${row.vendor_name}"`,
+        `"${row.item_code}"`,
+        `"${row.item_name}"`,
+        `"${row.unit}"`,
+        row.ordered_quantity,
+        row.received_quantity,
+        row.unit_price,
+        row.gst_rate,
+        row.line_total,
+        `"${row.status}"`,
+      ].join(','));
+      const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+      const link = document.createElement('a');
+      link.setAttribute('href', encodeURI(csv));
+      link.setAttribute('download', `po_items_export_${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showNotification(`Exported ${itemLines.length} item lines to CSV`);
+    } else {
+      const activeCols = columns.filter((c) => c.visible);
+      const exportList = selectedRowIds.length > 0 ? orders.filter((o) => selectedRowIds.includes(o.id)) : orders;
+      if (exportList.length === 0) {
+        showNotification('No orders to export', 'error');
+        return;
+      }
+      const headers = activeCols.map((c) => `"${c.label}"`).join(',');
+      const rows = exportList.map((po) => {
+        return activeCols
+          .map((c) => {
+            let val = '';
+            switch (c.key) {
+              case 'po_number': val = po.po_number; break;
+              case 'vendor': val = po.vendor?.name || ''; break;
+              case 'currency': val = po.currency; break;
+              case 'linked_pi': val = po.linked_indent_no || ''; break;
+              case 'issue_date': val = formatDate(po.issue_date); break;
+              case 'expected_delivery_date': val = formatDate(po.expected_delivery_date); break;
+              case 'po_total': val = String(po.po_total); break;
+              case 'item_value': val = String(po.item_value); break;
+              case 'discount': val = String(po.discount); break;
+              case 'net_value': val = String(po.net_value); break;
+              case 'created_at': val = formatDate(po.created_at); break;
+              case 'last_updated_at': val = formatDate(po.updated_at); break;
+              case 'approved_by': val = po.approved_by || ''; break;
+              case 'closed_by': val = po.closed_by || ''; break;
+              case 'closed_reason': val = po.closed_reason || ''; break;
+              case 'status': val = po.status; break;
+              default: val = '';
+            }
+            return `"${val}"`;
+          })
+          .join(',');
+      });
+      const csv = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
+      const link = document.createElement('a');
+      link.setAttribute('href', encodeURI(csv));
+      link.setAttribute('download', `purchase_orders_${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showNotification(`Exported ${exportList.length} purchase orders to CSV`);
+    }
+  };
+
+  // Workflow Handlers: Approve, Receive, Close
+  const handleApprovePo = async (poId: string) => {
+    try {
+      const res = await fetch(`/api/v1/purchase-orders/${poId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved_by: 'Saurav Khari' }),
+      });
+      if (res.ok) {
+        showNotification('Purchase order approved and issued');
+        fetchOrders();
+      }
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleOpenReceiveModal = (po: PurchaseOrder) => {
+    setReceivingPo(po);
+    const initialMap: Record<string, number> = {};
+    po.items.forEach((item) => {
+      const remaining = Math.max(0, item.orderedQuantity - item.receivedQuantity);
+      initialMap[item.id] = remaining;
+    });
+    setReceiveInputMap(initialMap);
+    setIsReceiveModalOpen(true);
+  };
+
+  const handleConfirmReceive = async () => {
+    if (!receivingPo) return;
+    setSubmittingReceive(true);
+    try {
+      const receipts = Object.entries(receiveInputMap).map(([itemId, qty]) => ({
+        item_id: itemId,
+        quantity_received: qty,
+      }));
+
+      const res = await fetch(`/api/v1/purchase-orders/${receivingPo.id}/receive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receipts, received_by: 'Saurav Khari' }),
+      });
+
+      if (res.ok) {
+        showNotification('Receipt confirmed and recorded');
+        setIsReceiveModalOpen(false);
+        fetchOrders();
+      }
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmittingReceive(false);
+    }
+  };
+
+  const handleOpenCloseModal = (poId: string) => {
+    setClosingPoId(poId);
+    setClosedReasonInput('');
+    setIsCloseModalOpen(true);
+  };
+
+  const handleConfirmClose = async () => {
+    if (!closingPoId || !closedReasonInput.trim()) {
+      showNotification('Please enter a valid cancellation reason', 'error');
+      return;
+    }
+    setSubmittingClose(true);
+    try {
+      const res = await fetch(`/api/v1/purchase-orders/${closingPoId}/close`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          closed_reason: closedReasonInput.trim(),
+          closed_by: 'Saurav Khari',
+        }),
+      });
+      if (res.ok) {
+        showNotification('Purchase order cancelled successfully');
+        setIsCloseModalOpen(false);
+        fetchOrders();
+      }
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmittingClose(false);
+    }
+  };
+
+  // Create New PO Handler
+  const handleSaveNewPo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPoData.vendor_id) {
+      showNotification('Please select a vendor', 'error');
+      return;
+    }
+
+    setSubmittingPo(true);
+    try {
+      const selectedPi = indents.find((i) => i.id === newPoData.linked_indent_id);
+      const payload = {
+        po_number: newPoData.po_number,
+        vendor_id: newPoData.vendor_id,
+        site_id: newPoData.site_id || null,
+        currency: newPoData.currency,
+        linked_indent_id: newPoData.linked_indent_id || null,
+        linked_indent_no: selectedPi?.indentNumber || null,
+        issue_date: newPoData.issue_date,
+        expected_delivery_date: newPoData.expected_delivery_date || null,
+        payment_terms: newPoData.payment_terms,
+        delivery_terms: newPoData.delivery_terms,
+        notes: newPoData.notes,
+        discount: newPoData.discount,
+        items: newPoData.items,
+        status: 'ISSUED', // Ready issued order
+      };
+
+      const res = await fetch('/api/v1/purchase-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error?.message || 'Failed to create PO');
+      }
+
+      showNotification('Purchase Order created successfully!');
+      setIsNewPoModalOpen(false);
+      fetchOrders();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmittingPo(false);
+    }
+  };
+
+  const visibleColumns = columns.filter((c) => c.visible);
+
+  return (
+    <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
+      {/* Toast Notification */}
+      {notification && (
+        <div
+          className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-medium transition-all ${
+            notification.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+              : 'bg-rose-50 border-rose-300 text-rose-800'
+          }`}
+        >
+          {notification.type === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+          )}
+          <span>{notification.message}</span>
+        </div>
+      )}
+
+      {/* Top Header / Breadcrumbs (Exact reference: media_1789984944803.png) */}
+      <div className="bg-white border-b border-slate-200 px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        {/* Left: Breadcrumbs & Reload */}
+        <div className="flex items-center gap-2.5">
+          <span className="text-sm font-semibold text-slate-500">Indents</span>
+          <span className="text-sm font-bold text-slate-300">|</span>
+          <span className="text-base font-bold text-slate-900">Purchase Orders</span>
+          <button
+            onClick={fetchOrders}
+            disabled={loading}
+            title="Reload Orders"
+            className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-full transition-colors ml-1"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        {/* Right Toolbar Controls */}
+        <div className="flex items-center flex-wrap gap-3 text-xs">
+          {/* Item View Toggle Switch */}
+          <div className="flex items-center gap-2 cursor-pointer select-none">
+            <span className="font-semibold text-slate-700">Item View</span>
+            <button
+              type="button"
+              onClick={() => setItemViewMode(!itemViewMode)}
+              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ${
+                itemViewMode ? 'bg-blue-600' : 'bg-slate-300'
+              }`}
+            >
+              <div
+                className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
+                  itemViewMode ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* + NEW Button (Navy Blue) */}
+          <button
+            onClick={() => setIsNewPoModalOpen(true)}
+            className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>+ NEW</span>
+          </button>
+
+          {/* Receipt Scheduling Button (Bordered) */}
+          <button
+            onClick={() => setIsReceiptModalOpen(true)}
+            className="h-8 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+          >
+            <span>Receipt Scheduling</span>
+          </button>
+
+          {/* Action Icons */}
+          <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200">
+            {/* Analytics Icon */}
+            <button
+              onClick={() => setIsAnalyticsModalOpen(true)}
+              title="PO Analytics & Spending"
+              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+            >
+              <TrendingUp className="w-4 h-4" />
+            </button>
+
+            {/* Notifications / Overdue Icon */}
+            <button
+              onClick={() => setIsNotificationsModalOpen(true)}
+              title="Alerts & Overdue Deliveries"
+              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors relative"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+
+            {/* Export CSV Icon (⬇) */}
+            <button
+              onClick={handleExportCSV}
+              title="Export to CSV"
+              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+
+            {/* Table Customize Icon (⊞) */}
+            <button
+              onClick={handleOpenDrawer}
+              title="Customize Table View"
+              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Status Filter Pills (Exact reference: media_1789984944803.png) */}
+      <div className="bg-white border-b border-slate-200 px-6 py-2 flex items-center gap-2 overflow-x-auto select-none">
+        {/* All Pill */}
+        <button
+          onClick={() => setStatusFilter('ALL')}
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            statusFilter === 'ALL'
+              ? 'bg-slate-800 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <span>{statusCounts.all}</span>
+          <span>All</span>
+        </button>
+
+        {/* Issued Pill (Yellow Dot) */}
+        <button
+          onClick={() => setStatusFilter('ISSUED')}
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            statusFilter === 'ISSUED'
+              ? 'bg-amber-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50'
+          }`}
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span>{statusCounts.issued}</span>
+          <span>Issued</span>
+        </button>
+
+        {/* Partially Received Pill (Orange Dot) */}
+        <button
+          onClick={() => setStatusFilter('PARTIALLY_RECEIVED')}
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            statusFilter === 'PARTIALLY_RECEIVED'
+              ? 'bg-orange-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-orange-50'
+          }`}
+        >
+          <span className="w-2 h-2 rounded-full bg-orange-400"></span>
+          <span>{statusCounts.partially_received}</span>
+          <span>Partially Received</span>
+        </button>
+
+        {/* Received Pill (Green Dot) */}
+        <button
+          onClick={() => setStatusFilter('RECEIVED')}
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            statusFilter === 'RECEIVED'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50'
+          }`}
+        >
+          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span>{statusCounts.received}</span>
+          <span>Received</span>
+        </button>
+
+        {/* Rejected / Cancelled Pill (Grey Dot) */}
+        <button
+          onClick={() => setStatusFilter('CANCELLED')}
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            statusFilter === 'CANCELLED'
+              ? 'bg-slate-700 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <span className="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span>{statusCounts.cancelled}</span>
+          <span>Rejected / Cancelled</span>
+        </button>
+      </div>
+
+      {/* Main Table Area */}
+      <div className="flex-1 px-6 py-4 overflow-x-auto">
+        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[1100px]">
+          {loading ? (
+            <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
+              <RefreshCw className="w-8 h-8 animate-spin text-blue-600" />
+              <span className="text-sm font-medium">Loading orders...</span>
+            </div>
+          ) : !itemViewMode && orders.length === 0 ? (
+            /* Reference Pixel-Perfect Empty State */
+            <div className="py-28 flex flex-col items-center justify-center text-center px-4">
+              <div className="w-20 h-20 mb-3 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
+                <svg
+                  className="w-12 h-12 text-slate-300"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+                  <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+                </svg>
+              </div>
+              <h3 className="text-sm font-semibold text-slate-700">No data</h3>
+              <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                No purchase orders found matching this filter. You can create a new purchase order.
+              </p>
+              <button
+                onClick={() => setIsNewPoModalOpen(true)}
+                className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded shadow flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Purchase Order</span>
+              </button>
+            </div>
+          ) : itemViewMode && itemLines.length === 0 ? (
+            /* Item View Empty State */
+            <div className="py-28 flex flex-col items-center justify-center text-center px-4">
+              <h3 className="text-sm font-semibold text-slate-700">No data</h3>
+              <p className="text-xs text-slate-400 mt-1">No item lines found in current view.</p>
+            </div>
+          ) : itemViewMode ? (
+            /* ITEM VIEW TABLE (Flattened line items) */
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                  <th className="px-3.5 py-3 border-r border-slate-200">PO Number</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200">Vendor</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200">Item Details</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200 text-right">Ordered Qty</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200 text-right">Received Qty</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200 text-right">Unit Price</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200 text-right">GST %</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200 text-right">Line Total</th>
+                  <th className="px-3.5 py-3 border-r border-slate-200">Expected Delivery</th>
+                  <th className="px-3.5 py-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {itemLines.map((row) => (
+                  <tr key={row.id} className="hover:bg-blue-50/40 transition-colors">
+                    <td className="px-3.5 py-2.5 font-semibold text-blue-600 border-r border-slate-100 font-mono">
+                      {row.po_number}
+                    </td>
+                    <td className="px-3.5 py-2.5 border-r border-slate-100 font-medium">
+                      {row.vendor_name}
+                    </td>
+                    <td className="px-3.5 py-2.5 border-r border-slate-100">
+                      <div className="font-semibold text-slate-800">{row.item_name}</div>
+                      <div className="text-[11px] text-slate-400 font-mono">{row.item_code}</div>
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-medium border-r border-slate-100">
+                      {row.ordered_quantity} {row.unit}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-semibold border-r border-slate-100">
+                      <span className={row.received_quantity >= row.ordered_quantity ? 'text-emerald-600' : 'text-slate-700'}>
+                        {row.received_quantity} {row.unit}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-mono border-r border-slate-100">
+                      {formatINR(row.unit_price)}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right border-r border-slate-100">{row.gst_rate}%</td>
+                    <td className="px-3.5 py-2.5 text-right font-bold text-slate-800 font-mono border-r border-slate-100">
+                      {formatINR(row.line_total)}
+                    </td>
+                    <td className="px-3.5 py-2.5 border-r border-slate-100">{formatDate(row.expected_delivery_date)}</td>
+                    <td className="px-3.5 py-2.5 text-center">{renderStatusBadge(row.status)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            /* HEADER VIEW TABLE (Reference: media_1789984944803.png) */
+            <table className={`w-full text-left border-collapse text-xs ${resizeMode ? 'table-fixed' : ''}`}>
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                  {/* Checkbox */}
+                  <th className="w-10 px-3 py-3 text-center border-r border-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={isAllSelected}
+                      onChange={handleSelectAll}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                  </th>
+
+                  {/* Dynamic Visible Columns */}
+                  {visibleColumns.map((col) => (
+                    <th
+                      key={col.key}
+                      className="px-3.5 py-3 border-r border-slate-200 hover:bg-slate-100 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          onClick={() => handleSort(col.key)}
+                          className="cursor-pointer truncate hover:text-slate-900"
+                        >
+                          {col.label}
+                        </span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          {/* Sort Icon */}
+                          <button onClick={() => handleSort(col.key)} title="Sort">
+                            {sortColumn === col.key ? (
+                              sortDirection === 'asc' ? (
+                                <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                              ) : (
+                                <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="w-3 h-3 opacity-40 group-hover:opacity-100" />
+                            )}
+                          </button>
+
+                          {/* Column Search Icon */}
+                          {['po_number', 'vendor', 'issue_date', 'expected_delivery_date', 'created_at', 'last_updated_at', 'closed_by', 'closed_reason', 'status'].includes(col.key) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveSearchCol(activeSearchCol === col.key ? null : col.key);
+                              }}
+                              title={`Search ${col.label}`}
+                              className="hover:text-blue-600"
+                            >
+                              <Search className="w-3 h-3 opacity-40 group-hover:opacity-100" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline Column Search Popup */}
+                      {activeSearchCol === col.key && (
+                        <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="text"
+                            placeholder={`Filter ${col.label}...`}
+                            value={columnSearch[col.key] || ''}
+                            onChange={(e) =>
+                              setColumnSearch({ ...columnSearch, [col.key]: e.target.value })
+                            }
+                            className="w-full h-6 px-1.5 text-[11px] border border-blue-400 rounded bg-white font-normal text-slate-800 focus:outline-none"
+                            autoFocus
+                          />
+                        </div>
+                      )}
+                    </th>
+                  ))}
+
+                  {/* Actions Column */}
+                  <th className="w-28 px-3 py-3 text-center text-slate-600">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {orders.map((po) => {
+                  const isSelected = selectedRowIds.includes(po.id);
+                  return (
+                    <tr
+                      key={po.id}
+                      className={`hover:bg-blue-50/40 transition-colors ${
+                        isSelected ? 'bg-blue-50/70' : ''
+                      }`}
+                    >
+                      {/* Checkbox */}
+                      <td className="px-3 py-2.5 text-center border-r border-slate-100">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleRow(po.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
+
+                      {/* Columns */}
+                      {visibleColumns.map((col) => {
+                        return (
+                          <td key={col.key} className="px-3.5 py-2.5 border-r border-slate-100">
+                            {col.key === 'po_number' && (
+                              <button
+                                onClick={() => {
+                                  setActiveViewPo(po);
+                                  setIsViewDetailsOpen(true);
+                                }}
+                                className="font-mono font-bold text-blue-600 hover:underline cursor-pointer"
+                              >
+                                {po.po_number}
+                              </button>
+                            )}
+                            {col.key === 'vendor' && (
+                              <div>
+                                <span className="font-medium text-slate-800">{po.vendor?.name || '-'}</span>
+                                <span className="text-[11px] text-slate-400 block font-mono">
+                                  {po.vendor?.code}
+                                </span>
+                              </div>
+                            )}
+                            {col.key === 'currency' && <span className="font-medium">{po.currency}</span>}
+                            {col.key === 'linked_pi' && (
+                              <span className="font-mono text-slate-600">{po.linked_indent_no || '-'}</span>
+                            )}
+                            {col.key === 'issue_date' && <span>{formatDate(po.issue_date)}</span>}
+                            {col.key === 'expected_delivery_date' && (
+                              <span className="font-medium text-slate-800">
+                                {formatDate(po.expected_delivery_date)}
+                              </span>
+                            )}
+                            {col.key === 'po_total' && (
+                              <span className="font-mono font-bold text-slate-900">
+                                {formatINR(po.po_total)}
+                              </span>
+                            )}
+                            {col.key === 'item_value' && (
+                              <span className="font-mono text-slate-700">{formatINR(po.item_value)}</span>
+                            )}
+                            {col.key === 'discount' && (
+                              <span className="font-mono text-slate-600">{formatINR(po.discount)}</span>
+                            )}
+                            {col.key === 'net_value' && (
+                              <span className="font-mono font-semibold text-slate-800">
+                                {formatINR(po.net_value)}
+                              </span>
+                            )}
+                            {col.key === 'created_at' && (
+                              <div>
+                                <div>{formatDate(po.created_at)}</div>
+                                <div className="text-[10px] text-slate-400">by {po.created_by || 'Saurav Khari'}</div>
+                              </div>
+                            )}
+                            {col.key === 'last_updated_at' && (
+                              <div>
+                                <div>{formatDate(po.updated_at)}</div>
+                                <div className="text-[10px] text-slate-400">by {po.updated_by || 'Saurav Khari'}</div>
+                              </div>
+                            )}
+                            {col.key === 'approved_by' && (
+                              <span className="text-slate-700">{po.approved_by || '-'}</span>
+                            )}
+                            {col.key === 'closed_by' && (
+                              <span className="text-slate-700">{po.closed_by || '-'}</span>
+                            )}
+                            {col.key === 'closed_reason' && (
+                              <span className="text-slate-500 italic max-w-[140px] truncate block" title={po.closed_reason || ''}>
+                                {po.closed_reason || '-'}
+                              </span>
+                            )}
+                            {col.key === 'status' && renderStatusBadge(po.status)}
+                          </td>
+                        );
+                      })}
+
+                      {/* Row Actions */}
+                      <td className="px-2 py-2.5 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {/* View Details */}
+                          <button
+                            onClick={() => {
+                              setActiveViewPo(po);
+                              setIsViewDetailsOpen(true);
+                            }}
+                            title="View PO Details"
+                            className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Approve (If Draft) */}
+                          {po.status === 'DRAFT' && (
+                            <button
+                              onClick={() => handleApprovePo(po.id)}
+                              title="Approve and Issue PO"
+                              className="p-1 rounded text-slate-500 hover:text-emerald-600 hover:bg-emerald-50"
+                            >
+                              <CheckSquare className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Receive Goods (If Issued or Partially Received) */}
+                          {['ISSUED', 'PARTIALLY_RECEIVED'].includes(po.status) && (
+                            <button
+                              onClick={() => handleOpenReceiveModal(po)}
+                              title="Record Goods Receipt (GRN)"
+                              className="p-1 rounded text-slate-500 hover:text-amber-600 hover:bg-amber-50"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Close / Cancel (If not cancelled or received) */}
+                          {po.status !== 'CANCELLED' && po.status !== 'RECEIVED' && (
+                            <button
+                              onClick={() => handleOpenCloseModal(po.id)}
+                              title="Close / Cancel PO"
+                              className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* CUSTOMIZE TABLE VIEW SIDE DRAWER (Reference: media_1789984923551.png)     */}
+      {/* ========================================================================= */}
+      {isDrawerOpen && (
+        <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px] transition-opacity"
+            onClick={() => setIsDrawerOpen(false)}
+          />
+          <div className="relative w-full max-w-md bg-white shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
+            {/* Header */}
+            <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Customize Table View</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Rearrange and toggle columns to focus on what matters
+                </p>
+              </div>
+              <button
+                onClick={() => setIsDrawerOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* List */}
+            <div className="flex-1 overflow-y-auto px-6 py-3 divide-y divide-slate-100">
+              {tempColumns.map((col, idx) => (
+                <div
+                  key={col.key}
+                  className="py-3 flex items-center justify-between gap-3 group hover:bg-slate-50/80 px-2 rounded transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-slate-400">
+                    <GripVertical className="w-4 h-4 cursor-grab text-slate-300 group-hover:text-slate-400" />
+                    <div className="flex flex-col">
+                      <button
+                        onClick={() => moveColumn(idx, 'up')}
+                        disabled={idx === 0}
+                        title="Move Up"
+                        className="text-slate-400 hover:text-blue-600 disabled:opacity-20 leading-none p-0.5"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        onClick={() => moveColumn(idx, 'down')}
+                        disabled={idx === tempColumns.length - 1}
+                        title="Move Down"
+                        className="text-slate-400 hover:text-blue-600 disabled:opacity-20 leading-none p-0.5"
+                      >
+                        ▼
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 flex items-center gap-2">
+                    {editingColKey === col.key ? (
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <input
+                          type="text"
+                          value={editingColLabel}
+                          onChange={(e) => setEditingColLabel(e.target.value)}
+                          className="h-7 text-xs px-2 border border-blue-400 rounded w-full focus:outline-none"
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveRename(col.key);
+                            if (e.key === 'Escape') setEditingColKey(null);
+                          }}
+                        />
+                        <button
+                          onClick={() => handleSaveRename(col.key)}
+                          className="p-1 text-blue-600 hover:bg-blue-50 rounded"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => {
+                            setEditingColKey(col.key);
+                            setEditingColLabel(col.label);
+                          }}
+                          title="Rename Column"
+                          className="text-slate-400 hover:text-slate-700"
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                        </button>
+                        <span className={`text-xs font-medium ${col.visible ? 'text-slate-800' : 'text-slate-400'}`}>
+                          {col.label}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      type="checkbox"
+                      checked={col.visible}
+                      disabled={col.canHide === false}
+                      onChange={() => toggleColumnVisibility(col.key)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setResizeMode(!resizeMode)}
+                className={`text-xs font-medium px-3 py-2 rounded border flex items-center gap-1.5 transition-colors ${
+                  resizeMode
+                    ? 'bg-blue-50 border-blue-400 text-blue-700'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <span>&lt;&gt;</span>
+                <span>Resize Columns</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetDrawerChanges}
+                  className="px-3.5 py-2 text-xs font-semibold text-rose-600 border border-rose-300 rounded hover:bg-rose-50"
+                >
+                  Reset Changes
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyDrawerChanges}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded shadow"
+                >
+                  Apply Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* NEW PURCHASE ORDER MODAL                                                  */}
+      {/* ========================================================================= */}
+      {isNewPoModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">New Purchase Order</h3>
+                <p className="text-xs text-slate-500">Raise a formal procurement order to an approved supplier.</p>
+              </div>
+              <button onClick={() => setIsNewPoModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewPo} className="space-y-4 text-xs">
+              {/* Header Fields */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Vendor <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={newPoData.vendor_id}
+                    onChange={(e) => setNewPoData({ ...newPoData, vendor_id: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="">Select Vendor</option>
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Linked PI (Indent)</label>
+                  <select
+                    value={newPoData.linked_indent_id}
+                    onChange={(e) => setNewPoData({ ...newPoData, linked_indent_id: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono"
+                  >
+                    <option value="">None (Direct PO)</option>
+                    {indents.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.indentNumber} ({i.department})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Receiving Site</label>
+                  <select
+                    value={newPoData.site_id}
+                    onChange={(e) => setNewPoData({ ...newPoData, site_id: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="">All Sites (Global)</option>
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Expected Delivery Date</label>
+                  <input
+                    type="date"
+                    value={newPoData.expected_delivery_date}
+                    onChange={(e) => setNewPoData({ ...newPoData, expected_delivery_date: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Line Items Section */}
+              <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/50">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-bold text-slate-800">Order Line Items</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewPoData({
+                        ...newPoData,
+                        items: [
+                          ...newPoData.items,
+                          {
+                            item_id: '',
+                            item_code: '',
+                            item_name: '',
+                            unit: 'Pcs',
+                            ordered_quantity: 1,
+                            unit_price: 0,
+                            discount_percent: 0,
+                            gst_rate: 18,
+                          },
+                        ],
+                      })
+                    }
+                    className="text-blue-600 hover:underline font-semibold"
+                  >
+                    + Add Line Item
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {newPoData.items.map((line, idx) => (
+                    <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-slate-200">
+                      {/* Catalog Item Picker */}
+                      <div className="md:col-span-4">
+                        <select
+                          value={line.item_id}
+                          onChange={(e) => {
+                            const found = itemsCatalog.find((it) => it.id === e.target.value);
+                            const updated = [...newPoData.items];
+                            if (found) {
+                              updated[idx].item_id = found.id;
+                              updated[idx].item_code = found.item_code;
+                              updated[idx].item_name = found.name;
+                              updated[idx].unit = found.unit;
+                              updated[idx].gst_rate = found.gst_rate || 18;
+                            } else {
+                              updated[idx].item_id = '';
+                            }
+                            setNewPoData({ ...newPoData, items: updated });
+                          }}
+                          className="w-full h-7 px-1.5 border border-slate-300 rounded"
+                        >
+                          <option value="">Select Item from Catalog</option>
+                          {itemsCatalog.map((it) => (
+                            <option key={it.id} value={it.id}>
+                              {it.name} ({it.item_code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Qty & Unit */}
+                      <div className="md:col-span-2 flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          placeholder="Qty"
+                          value={line.ordered_quantity}
+                          onChange={(e) => {
+                            const updated = [...newPoData.items];
+                            updated[idx].ordered_quantity = parseFloat(e.target.value) || 0;
+                            setNewPoData({ ...newPoData, items: updated });
+                          }}
+                          className="w-16 h-7 px-1.5 border border-slate-300 rounded text-right font-mono"
+                        />
+                        <span className="text-slate-500 text-[11px]">{line.unit}</span>
+                      </div>
+
+                      {/* Unit Price */}
+                      <div className="md:col-span-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Rate ₹"
+                          value={line.unit_price}
+                          onChange={(e) => {
+                            const updated = [...newPoData.items];
+                            updated[idx].unit_price = parseFloat(e.target.value) || 0;
+                            setNewPoData({ ...newPoData, items: updated });
+                          }}
+                          className="w-full h-7 px-1.5 border border-slate-300 rounded text-right font-mono"
+                        />
+                      </div>
+
+                      {/* GST % */}
+                      <div className="md:col-span-1">
+                        <select
+                          value={line.gst_rate}
+                          onChange={(e) => {
+                            const updated = [...newPoData.items];
+                            updated[idx].gst_rate = parseFloat(e.target.value) || 0;
+                            setNewPoData({ ...newPoData, items: updated });
+                          }}
+                          className="w-full h-7 px-1 border border-slate-300 rounded"
+                        >
+                          <option value="0">0%</option>
+                          <option value="5">5%</option>
+                          <option value="12">12%</option>
+                          <option value="18">18%</option>
+                          <option value="28">28%</option>
+                        </select>
+                      </div>
+
+                      {/* Line Total */}
+                      <div className="md:col-span-2 text-right font-bold text-slate-800 font-mono">
+                        {formatINR(
+                          line.ordered_quantity * line.unit_price * (1 + line.gst_rate / 100)
+                        )}
+                      </div>
+
+                      {/* Remove Button */}
+                      <div className="md:col-span-1 text-center">
+                        <button
+                          type="button"
+                          disabled={newPoData.items.length === 1}
+                          onClick={() => {
+                            const updated = newPoData.items.filter((_, i) => i !== idx);
+                            setNewPoData({ ...newPoData, items: updated });
+                          }}
+                          className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-20"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Terms & Notes */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Payment & Delivery Terms</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Net 30 Days, Ex-Works"
+                    value={newPoData.payment_terms}
+                    onChange={(e) => setNewPoData({ ...newPoData, payment_terms: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Internal Notes</label>
+                  <input
+                    type="text"
+                    placeholder="Special instructions for inspection or packing"
+                    value={newPoData.notes}
+                    onChange={(e) => setNewPoData({ ...newPoData, notes: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Actions */}
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setIsNewPoModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingPo}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold shadow flex items-center gap-1.5"
+                >
+                  {submittingPo && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Issue Purchase Order</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* RECEIVE GOODS (GRN) MODAL                                                 */}
+      {/* ========================================================================= */}
+      {isReceiveModalOpen && receivingPo && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Goods Receipt (GRN): {receivingPo.po_number}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Vendor: {receivingPo.vendor?.name} | Enter received physical quantities.
+                </p>
+              </div>
+              <button onClick={() => setIsReceiveModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs mb-5">
+              <table className="w-full text-left border-collapse border border-slate-200">
+                <thead className="bg-slate-50 text-slate-700 font-semibold">
+                  <tr>
+                    <th className="p-2 border-r border-slate-200">Item</th>
+                    <th className="p-2 border-r border-slate-200 text-right">Ordered</th>
+                    <th className="p-2 border-r border-slate-200 text-right">Previously Received</th>
+                    <th className="p-2 text-right">Now Receiving</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {receivingPo.items.map((line) => {
+                    const remaining = Math.max(0, line.orderedQuantity - line.receivedQuantity);
+                    return (
+                      <tr key={line.id} className="hover:bg-slate-50">
+                        <td className="p-2 border-r border-slate-100 font-medium">
+                          <div>{line.itemName}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{line.itemCode}</div>
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono">
+                          {line.orderedQuantity} {line.unit}
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono text-slate-500">
+                          {line.receivedQuantity} {line.unit}
+                        </td>
+                        <td className="p-2 text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max={remaining}
+                            value={receiveInputMap[line.id] ?? remaining}
+                            onChange={(e) =>
+                              setReceiveInputMap({
+                                ...receiveInputMap,
+                                [line.id]: parseFloat(e.target.value) || 0,
+                              })
+                            }
+                            className="w-24 h-7 px-2 border border-blue-400 rounded text-right font-mono font-bold focus:outline-none"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setIsReceiveModalOpen(false)}
+                className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReceive}
+                disabled={submittingReceive}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow flex items-center gap-1.5"
+              >
+                {submittingReceive && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Confirm Goods Inward</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* CLOSE / CANCEL PO MODAL                                                   */}
+      {/* ========================================================================= */}
+      {isCloseModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center gap-3 text-rose-600 mb-3">
+              <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center">
+                <Ban className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">Close / Cancel Purchase Order</h3>
+            </div>
+            <p className="text-xs text-slate-600 mb-4">
+              Cancelling this PO will freeze all receiving and update its status to Cancelled. Please specify the mandatory reason.
+            </p>
+
+            <div className="mb-5">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Reason for Cancellation <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                required
+                placeholder="e.g. Supplier unable to commit delivery deadline, Duplicate order, etc."
+                value={closedReasonInput}
+                onChange={(e) => setClosedReasonInput(e.target.value)}
+                className="w-full p-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsCloseModalOpen(false)}
+                className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClose}
+                disabled={submittingClose || !closedReasonInput.trim()}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-semibold shadow disabled:opacity-50"
+              >
+                {submittingClose ? 'Cancelling...' : 'Confirm Cancellation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* RECEIPT SCHEDULING MODAL                                                  */}
+      {/* ========================================================================= */}
+      {isReceiptModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Receipt Scheduling & Inward Planning</h3>
+                <p className="text-xs text-slate-500">Manage expected delivery batches, scheduled dates, and fulfillment.</p>
+              </div>
+              <button onClick={() => setIsReceiptModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs mb-4 max-h-72 overflow-y-auto">
+              <table className="w-full text-left border-collapse border border-slate-200">
+                <thead className="bg-slate-50 text-slate-700 font-semibold">
+                  <tr>
+                    <th className="p-2 border-r border-slate-200">PO Number</th>
+                    <th className="p-2 border-r border-slate-200">Vendor</th>
+                    <th className="p-2 border-r border-slate-200">Scheduled Date</th>
+                    <th className="p-2 border-r border-slate-200">Status</th>
+                    <th className="p-2 text-right">Total Net Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {orders.map((po) => (
+                    <tr key={po.id} className="hover:bg-slate-50">
+                      <td className="p-2 border-r border-slate-100 font-mono font-bold text-blue-600">
+                        {po.po_number}
+                      </td>
+                      <td className="p-2 border-r border-slate-100 font-medium">
+                        {po.vendor?.name}
+                      </td>
+                      <td className="p-2 border-r border-slate-100">
+                        {formatDate(po.expected_delivery_date)}
+                      </td>
+                      <td className="p-2 border-r border-slate-100">
+                        {renderStatusBadge(po.status)}
+                      </td>
+                      <td className="p-2 text-right font-mono font-bold text-slate-800">
+                        {formatINR(po.net_value)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setIsReceiptModalOpen(false)}
+                className="px-4 py-2 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-700 shadow"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* ANALYTICS MODAL (📊)                                                      */}
+      {/* ========================================================================= */}
+      {isAnalyticsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div className="flex items-center gap-2 text-blue-600">
+                <TrendingUp className="w-5 h-5" />
+                <h3 className="text-base font-bold text-slate-900">Procurement & PO Analytics</h3>
+              </div>
+              <button onClick={() => setIsAnalyticsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 mb-6 text-center">
+              <div className="bg-blue-50 border border-blue-200 p-3 rounded-lg">
+                <div className="text-xs text-blue-600 font-medium">Total Orders</div>
+                <div className="text-xl font-bold text-blue-900 mt-0.5">{orders.length}</div>
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
+                <div className="text-xs text-emerald-600 font-medium">Total Committed Spend</div>
+                <div className="text-xl font-bold text-emerald-900 mt-0.5">
+                  {formatINR(orders.reduce((acc, o) => acc + o.po_total, 0))}
+                </div>
+              </div>
+              <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg">
+                <div className="text-xs text-amber-600 font-medium">Active Fulfillment Rate</div>
+                <div className="text-xl font-bold text-amber-900 mt-0.5">
+                  {orders.length > 0
+                    ? `${Math.round(
+                        (orders.filter((o) => o.status === 'RECEIVED').length / orders.length) * 100
+                      )}%`
+                    : '0%'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setIsAnalyticsModalOpen(false)}
+                className="px-4 py-2 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-700"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* NOTIFICATIONS & OVERDUE MODAL (🔔)                                        */}
+      {/* ========================================================================= */}
+      {isNotificationsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div className="flex items-center gap-2 text-amber-600">
+                <Bell className="w-5 h-5" />
+                <h3 className="text-base font-bold text-slate-900">Procurement Alerts & Overdue POs</h3>
+              </div>
+              <button onClick={() => setIsNotificationsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-60 overflow-y-auto text-xs">
+              {orders.filter((o) => o.status === 'DRAFT').length > 0 && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-amber-600" />
+                    <span>Pending Approvals</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-amber-800">
+                    You have {orders.filter((o) => o.status === 'DRAFT').length} draft purchase orders pending sign-off and issuance.
+                  </p>
+                </div>
+              )}
+
+              {orders.filter((o) => o.status === 'PARTIALLY_RECEIVED').length > 0 && (
+                <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-orange-900">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <PackageCheck className="w-4 h-4 text-orange-600" />
+                    <span>Partial Deliveries Awaiting Balance</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-orange-800">
+                    {orders.filter((o) => o.status === 'PARTIALLY_RECEIVED').length} orders are partially received and awaiting vendor shipments.
+                  </p>
+                </div>
+              )}
+
+              {orders.filter((o) => o.status === 'DRAFT' || o.status === 'PARTIALLY_RECEIVED').length === 0 && (
+                <div className="text-center py-6 text-slate-400">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                  <p className="font-medium text-slate-600">All alerts clear!</p>
+                  <p className="text-[11px]">No overdue deliveries or unapproved orders.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-slate-200 pt-4 mt-4">
+              <button
+                type="button"
+                onClick={() => setIsNotificationsModalOpen(false)}
+                className="px-4 py-2 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-700"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* PO DETAILS & PRINT PREVIEW DRAWER                                         */}
+      {/* ========================================================================= */}
+      {isViewDetailsOpen && activeViewPo && (
+        <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setIsViewDetailsOpen(false)} />
+          <div className="relative w-full max-w-2xl bg-white shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
+            {/* Header */}
+            <div className="px-6 py-5 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-slate-900">{activeViewPo.po_number}</h2>
+                  {renderStatusBadge(activeViewPo.status)}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Issued on {formatDate(activeViewPo.issue_date)} to {activeViewPo.vendor?.name}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  title="Print PO"
+                  className="p-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-50"
+                >
+                  <Printer className="w-4 h-4" />
+                </button>
+                <button onClick={() => setIsViewDetailsOpen(false)} className="text-slate-400 hover:text-slate-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Content */}
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5 text-xs">
+              {/* Supplier & Delivery Details */}
+              <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div>
+                  <span className="font-semibold text-slate-700 block mb-1">Vendor / Supplier:</span>
+                  <div className="font-bold text-slate-800">{activeViewPo.vendor?.name}</div>
+                  <div className="text-slate-500 font-mono text-[11px]">{activeViewPo.vendor?.code}</div>
+                  <div className="text-slate-500 text-[11px]">{activeViewPo.vendor?.gstin && `GSTIN: ${activeViewPo.vendor.gstin}`}</div>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-700 block mb-1">Order Details:</span>
+                  <div><strong>Currency:</strong> {activeViewPo.currency}</div>
+                  <div><strong>Payment Terms:</strong> {activeViewPo.payment_terms || '-'}</div>
+                  <div><strong>Expected Delivery:</strong> {formatDate(activeViewPo.expected_delivery_date)}</div>
+                </div>
+              </div>
+
+              {/* Items Table */}
+              <div>
+                <h4 className="font-bold text-slate-800 mb-2">Item Lines</h4>
+                <table className="w-full text-left border border-slate-200 rounded overflow-hidden">
+                  <thead className="bg-slate-100 text-slate-700 font-semibold">
+                    <tr>
+                      <th className="p-2 border-r border-slate-200">Item</th>
+                      <th className="p-2 border-r border-slate-200 text-right">Ordered</th>
+                      <th className="p-2 border-r border-slate-200 text-right">Received</th>
+                      <th className="p-2 border-r border-slate-200 text-right">Unit Price</th>
+                      <th className="p-2 border-r border-slate-200 text-right">Tax</th>
+                      <th className="p-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeViewPo.items.map((line) => (
+                      <tr key={line.id} className="hover:bg-slate-50">
+                        <td className="p-2 border-r border-slate-100">
+                          <div className="font-medium text-slate-800">{line.itemName}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{line.itemCode}</div>
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono">
+                          {line.orderedQuantity} {line.unit}
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono text-emerald-600 font-semibold">
+                          {line.receivedQuantity} {line.unit}
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono">{formatINR(line.unitPrice)}</td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono">{formatINR(line.taxAmount)}</td>
+                        <td className="p-2 text-right font-bold text-slate-900 font-mono">{formatINR(line.lineTotal)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Totals Breakdown */}
+              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1 text-right">
+                <div><span className="text-slate-500">Item Value:</span> <span className="font-mono font-medium">{formatINR(activeViewPo.item_value)}</span></div>
+                <div><span className="text-slate-500">Discount:</span> <span className="font-mono font-medium">-{formatINR(activeViewPo.discount)}</span></div>
+                <div><span className="text-slate-500">GST Tax:</span> <span className="font-mono font-medium">+{formatINR(activeViewPo.tax_value)}</span></div>
+                <div className="border-t border-slate-300 pt-1 text-sm font-bold text-slate-900">
+                  <span>PO Net Total:</span> <span className="font-mono ml-2">{formatINR(activeViewPo.po_total)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsViewDetailsOpen(false)}
+                className="px-4 py-2 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-700"
+              >
+                Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

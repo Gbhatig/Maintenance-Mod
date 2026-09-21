@@ -4,6 +4,11 @@ import { prisma } from '@/lib/prisma';
 export async function POST() {
   try {
     await prisma.auditLog.deleteMany();
+    await prisma.purchaseOrderReceiptSchedule.deleteMany();
+    await prisma.purchaseOrderItem.deleteMany();
+    await prisma.purchaseOrder.deleteMany();
+    await prisma.purchaseIndent.deleteMany();
+    await prisma.vendor.deleteMany();
     await prisma.machineParameter.deleteMany();
     await prisma.machineProductionParam.deleteMany();
     await prisma.machineShiftAssignment.deleteMany();
