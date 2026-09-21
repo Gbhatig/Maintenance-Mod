@@ -28,6 +28,7 @@ model Site {
   shifts      Shift[]
   machines    Machine[]
   employees   EmployeeSite[]
+  items       Item[]
 
   @@map("sites")
 }
@@ -245,6 +246,42 @@ model MachineShiftAssignment {
 
   @@id([machineId, shiftId])
   @@map("machine_shift_assignment")
+}
+
+model ItemGroup {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  isDeleted   Boolean  @default(false) @map("is_deleted")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  items       Item[]
+
+  @@map("item_groups")
+}
+
+model Item {
+  id               String     @id @default(uuid())
+  itemCode         String     @unique @map("item_code")
+  name             String
+  description      String?
+  itemGroupId      String     @map("item_group_id")
+  siteId           String?    @map("site_id")
+  attributes       String?    @default("{}") // JSON string e.g. {"Grade":"IS 2062", "Size":"50x50x5"}
+  unit             String     @default("Pcs") // Pcs | Kg | Ton | Meter | Set
+  itemType         String     @default("RAW_MATERIAL") @map("item_type") // RAW_MATERIAL | MANUFACTURED | TRADING | SERVICE
+  purchaseCategory String?    @map("purchase_category")
+  saleCategory     String?    @map("sale_category")
+  isDeleted        Boolean    @default(false) @map("is_deleted")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at")
+
+  itemGroup        ItemGroup  @relation(fields: [itemGroupId], references: [id])
+  site             Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
+
+  @@map("items")
 }
 
 model User {

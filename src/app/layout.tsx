@@ -3,7 +3,7 @@
 import './globals.css';
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle } from 'lucide-react';
+import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle, Package } from 'lucide-react';
 
 export default function RootLayout({
   children,
@@ -96,6 +96,14 @@ export default function RootLayout({
               >
                 <Cpu className="w-4 h-4 text-blue-300" />
                 <span>Machines & Parameters</span>
+              </Link>
+
+              <Link
+                href="/masters/items"
+                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
+              >
+                <Package className="w-4 h-4 text-blue-300" />
+                <span>Item Group | Items</span>
               </Link>
 
               <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10">

@@ -8,9 +8,12 @@ export async function POST() {
     await prisma.machineProductionParam.deleteMany();
     await prisma.machineShiftAssignment.deleteMany();
     await prisma.machine.deleteMany();
+    await prisma.employeeLeave.deleteMany();
     await prisma.employeeShiftRoster.deleteMany();
     await prisma.shiftWorkingDay.deleteMany();
     await prisma.shift.deleteMany();
+    await prisma.item.deleteMany();
+    await prisma.itemGroup.deleteMany();
     await prisma.employeeSite.deleteMany();
     await prisma.employeeWarehouse.deleteMany();
     await prisma.user.deleteMany();
