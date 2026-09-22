@@ -30,6 +30,8 @@ model Site {
   employees   EmployeeSite[]
   items       Item[]
   purchaseOrders PurchaseOrder[]
+  plantHolidays PlantHoliday[]
+  dayShiftOverrides DayShiftOverride[]
 
   @@map("sites")
 }
@@ -589,5 +591,35 @@ model CuttingPlan {
   stockItem      Item     @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
 
   @@map("cutting_plans")
+}
+
+model PlantHoliday {
+  id          String   @id @default(uuid())
+  siteId      String?  @map("site_id") // null means All Sites globally
+  name        String
+  date        DateTime
+  type        String   @default("HOLIDAY") // HOLIDAY | MAINTENANCE_SHUTDOWN | FESTIVAL | SPECIAL_OFF | WEEKLY_OFF
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  site        Site?    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@map("plant_holidays")
+}
+
+model DayShiftOverride {
+  id          String   @id @default(uuid())
+  siteId      String   @map("site_id")
+  date        DateTime
+  status      String   @default("NORMAL") // NORMAL | SHUTDOWN | SINGLE_SHIFT | EXTENDED | CUSTOM
+  notes       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  site        Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, date])
+  @@map("day_shift_overrides")
 }
 
