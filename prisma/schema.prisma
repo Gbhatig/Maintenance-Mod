@@ -47,6 +47,9 @@ model Warehouse {
   machines  Machine[]
   employees EmployeeWarehouse[]
   receiptSchedules PurchaseOrderReceiptSchedule[]
+  liveInventories  LiveInventory[]
+  destTransactions InventoryTransaction[] @relation("DestWarehouse")
+  srcTransactions  InventoryTransaction[] @relation("SrcWarehouse")
 
   @@map("warehouses")
 }
@@ -209,6 +212,7 @@ model Machine {
   productionParams MachineProductionParam[]
   parameters       MachineParameter[]
   shifts           MachineShiftAssignment[]
+  conversions      MaterialConversion[]
 
   @@unique([parentMachineId, name])
   @@map("machines")
@@ -292,6 +296,12 @@ model Item {
   itemGroup        ItemGroup  @relation(fields: [itemGroupId], references: [id])
   site             Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
   poItems          PurchaseOrderItem[]
+  liveInventories  LiveInventory[]
+  transactions     InventoryTransaction[]
+  indentItems      PurchaseIndentItem[]
+  conversions      MaterialConversion[]
+  vendorReturns    VendorReturn[]
+  cuttingPlans     CuttingPlan[]
 
   @@map("items")
 }
@@ -352,19 +362,45 @@ model Vendor {
 model PurchaseIndent {
   id           String    @id @default(uuid())
   indentNumber String    @unique @map("indent_number")
-  requestedBy  String    @map("requested_by")
+  indentType   String    @default("Make to Stock") @map("indent_type")
+  startDate    DateTime  @default(now()) @map("start_date")
+  endDate      DateTime? @map("end_date")
   department   String?
   requiredDate DateTime? @map("required_date")
+  requiredBy   DateTime? @map("required_by")
+  requestedBy  String    @default("Saurav Khari") @map("requested_by")
+  approvedBy   String?   @map("approved_by")
+  salesOrder   String?   @map("sales_order")
   priority     String    @default("MEDIUM") // HIGH | MEDIUM | LOW
-  status       String    @default("APPROVED") // APPROVED | PO_RAISED | CLOSED
+  status       String    @default("FOR_APPROVAL") // FOR_APPROVAL | ISSUED | PARTIALLY_RECEIVED | RECEIVED | REJECTED_WITHDRAWN
+  remarks      String?
   notes        String?
   isDeleted    Boolean   @default(false) @map("is_deleted")
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
 
   purchaseOrders PurchaseOrder[]
+  items          PurchaseIndentItem[]
 
   @@map("purchase_indents")
+}
+
+model PurchaseIndentItem {
+  id          String   @id @default(uuid())
+  indentId    String   @map("indent_id")
+  itemId      String?  @map("item_id")
+  itemCode    String   @map("item_code")
+  itemName    String   @map("item_name")
+  qtyAlt      Float?   @default(0) @map("qty_alt")
+  qtyPrimary  Float    @default(0) @map("qty_primary")
+  remarks     String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  indent      PurchaseIndent @relation(fields: [indentId], references: [id], onDelete: Cascade)
+  item        Item?          @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@map("purchase_indent_items")
 }
 
 model PurchaseOrder {
@@ -402,6 +438,7 @@ model PurchaseOrder {
   linkedIndent         PurchaseIndent? @relation(fields: [linkedIndentId], references: [id], onDelete: SetNull)
   items                PurchaseOrderItem[]
   receiptSchedules     PurchaseOrderReceiptSchedule[]
+  transactions         InventoryTransaction[]
 
   @@map("purchase_orders")
 }
@@ -447,5 +484,110 @@ model PurchaseOrderReceiptSchedule {
   warehouse        Warehouse?    @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
 
   @@map("po_receipt_schedules")
+}
+
+model LiveInventory {
+  id           String   @id @default(uuid())
+  itemId       String   @map("item_id")
+  warehouseId  String   @map("warehouse_id")
+  stage        String   @default("RM") // RM | WIP | FG | REJECTED
+  currentStock Float    @default(0) @map("current_stock")
+  booked       Float    @default(0)
+  onHand       Float    @default(0) @map("on_hand")
+  subconQty    Float    @default(0) @map("subcon_qty")
+  reorderLevel Float    @default(0) @map("reorder_level")
+  maxLevel     Float    @default(0) @map("max_level")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  item         Item      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  warehouse    Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, warehouseId, stage])
+  @@map("live_inventory")
+}
+
+model InventoryTransaction {
+  id              String   @id @default(uuid())
+  direction       String   @default("INWARD") // INWARD | OUTWARD
+  grnNo           String?  @map("grn_no")
+  mrnType         String?  @map("mrn_type")
+  partnerName     String?  @map("partner_name")
+  poId            String?  @map("po_id")
+  salesOrder      String?  @map("sales_order")
+  destWarehouseId String?  @map("dest_warehouse_id")
+  srcWarehouseId  String?  @map("src_warehouse_id")
+  itemId          String?  @map("item_id")
+  qty             Float    @default(0)
+  unit            String   @default("Pcs")
+  inspectedBy     String?  @map("inspected_by")
+  truckNumber     String?  @map("truck_number")
+  invoiceNumber   String?  @map("invoice_number")
+  status          String   @default("PENDING") // PENDING | IQC_PENDING | APPROVED | WITHDRAWN
+  txnDate         DateTime @default(now()) @map("txn_date")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  purchaseOrder   PurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
+  destWarehouse   Warehouse?     @relation("DestWarehouse", fields: [destWarehouseId], references: [id], onDelete: SetNull)
+  srcWarehouse    Warehouse?     @relation("SrcWarehouse", fields: [srcWarehouseId], references: [id], onDelete: SetNull)
+  item            Item?          @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@map("inventory_transactions")
+}
+
+model MaterialConversion {
+  id          String   @id @default(uuid())
+  process     String
+  machineId   String?  @map("machine_id")
+  itemId      String   @map("item_id")
+  attributes  String?  @default("{}")
+  qty         Float    @default(0)
+  convertedAt DateTime @default(now()) @map("converted_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  machine     Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  item        Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@map("material_conversions")
+}
+
+model VendorReturn {
+  id           String   @id @default(uuid())
+  returnNoteNo String   @unique @map("return_note_no")
+  vendorName   String   @map("vendor_name")
+  itemId       String?  @map("item_id")
+  qty          Float    @default(0)
+  inspectedBy  String?  @map("inspected_by")
+  requestedBy  String?  @map("requested_by")
+  approvedBy   String?  @map("approved_by")
+  status       String   @default("DRAFT") // DRAFT | APPROVED | RETURNED | REJECTED
+  returnDate   DateTime @default(now()) @map("return_date")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  item         Item?    @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@map("vendor_returns")
+}
+
+model CuttingPlan {
+  id             String   @id @default(uuid())
+  planNo         String   @unique @map("plan_no")
+  status         String   @default("DRAFT") // OPEN | DRAFT | APPROVED | CONSUMED | CANCELLED
+  salesOrder     String?  @map("sales_order")
+  stockItemId    String   @map("stock_item_id")
+  stockNeeded    Float    @default(0) @map("stock_needed")
+  required       Float    @default(0)
+  consumed       Float    @default(0)
+  waste          Float    @default(0)
+  reusableOffcut Float    @default(0) @map("reusable_offcut")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  stockItem      Item     @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+
+  @@map("cutting_plans")
 }
 

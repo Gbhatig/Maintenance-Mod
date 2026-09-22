@@ -3,7 +3,7 @@
 import './globals.css';
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle, Package, ShoppingCart } from 'lucide-react';
+import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle, Package, ShoppingCart, Boxes, ArrowLeftRight, Scissors } from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import SiteSelector from '@/components/SiteSelector';
 
@@ -117,12 +117,36 @@ export default function RootLayout({
                 className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
               >
                 <ShoppingCart className="w-4 h-4 text-blue-300" />
-                <span>Indents | Purchase Orders</span>
+                <span>Indents | PO</span>
+              </Link>
+
+              <Link
+                href="/inventory/live"
+                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
+              >
+                <Boxes className="w-4 h-4 text-emerald-300" />
+                <span>Live Inventory</span>
+              </Link>
+
+              <Link
+                href="/inventory/transactions"
+                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
+              >
+                <ArrowLeftRight className="w-4 h-4 text-amber-300" />
+                <span>Transactions (GRN/MRN)</span>
+              </Link>
+
+              <Link
+                href="/inventory/cutting-plans"
+                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
+              >
+                <Scissors className="w-4 h-4 text-purple-300" />
+                <span>Shopfloor & Cutting</span>
               </Link>
 
               <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10">
-                <Shield className="w-3.5 h-3.5 text-slate-400" />
-                <span>Phase 2 Stubs: Orders · Inventory · Quality · Maintenance</span>
+                <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Phase 2: Live Inventory & Production Operations Active</span>
               </div>
             </div>
           </nav>

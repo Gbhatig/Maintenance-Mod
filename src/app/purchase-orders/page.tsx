@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useSiteContext } from '@/context/SiteContext';
 import {
   RefreshCw,
@@ -155,6 +156,21 @@ export default function PurchaseOrdersPage() {
   const [itemsCatalog, setItemsCatalog] = useState<Item[]>([]);
   const [sites, setSites] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // Main Tab: 'PO' (default) vs 'INDENTS'
+  const [activeMainTab, setActiveMainTab] = useState<'PO' | 'INDENTS'>('PO');
+  const [indentsList, setIndentsList] = useState<any[]>([]);
+  const [indentStatusFilter, setIndentStatusFilter] = useState('ALL');
+  const [indentStatusCounts, setIndentStatusCounts] = useState({
+    all: 0,
+    for_approval: 0,
+    issued: 0,
+    partially_received: 0,
+    received: 0,
+    rejected_withdrawn: 0,
+  });
+  const [viewingIndent, setViewingIndent] = useState<any | null>(null);
+  const [convertingIndentId, setConvertingIndentId] = useState<string | null>(null);
 
   // View Mode: 'header' (default) vs 'item' (Item View toggle switch)
   const [itemViewMode, setItemViewMode] = useState(false);
@@ -333,13 +349,65 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const fetchIndents = async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (indentStatusFilter !== 'ALL') {
+        params.append('status', indentStatusFilter);
+      }
+      const res = await fetch(`/api/v1/purchase-indents?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setIndentsList(json.data || []);
+        if (json.status_counts) {
+          setIndentStatusCounts(json.status_counts);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching indents:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchPrerequisites();
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('tab') === 'indents') {
+        setActiveMainTab('INDENTS');
+      }
+    }
   }, []);
 
   useEffect(() => {
-    fetchOrders();
-  }, [statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId]);
+    if (activeMainTab === 'PO') {
+      fetchOrders();
+    } else {
+      fetchIndents();
+    }
+  }, [activeMainTab, statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId, indentStatusFilter]);
+
+  const handleConvertToPo = async (indentId: string) => {
+    setConvertingIndentId(indentId);
+    try {
+      const res = await fetch(`/api/v1/purchase-indents/${indentId}/convert-to-po`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendor_id: vendors[0]?.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Failed to convert indent');
+      showNotification(data.message || 'Purchase Order generated and linked successfully!');
+      fetchIndents();
+      fetchOrders();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setConvertingIndentId(null);
+    }
+  };
 
   // Sorting
   const handleSort = (key: string) => {
@@ -472,6 +540,81 @@ export default function PurchaseOrdersPage() {
           </span>
         );
     }
+  };
+
+  // Indent Status Badge Component
+  const renderIndentStatusBadge = (status: string) => {
+    switch (status) {
+      case 'FOR_APPROVAL':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            For Approval
+          </span>
+        );
+      case 'ISSUED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+            Issued
+          </span>
+        );
+      case 'PARTIALLY_RECEIVED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-orange-500"></span>
+            Partially Received
+          </span>
+        );
+      case 'RECEIVED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            Received
+          </span>
+        );
+      case 'REJECTED_WITHDRAWN':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+            Rejected / Withdrawn
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200">
+            {status}
+          </span>
+        );
+    }
+  };
+
+  const handleExportIndentsCSV = () => {
+    if (indentsList.length === 0) {
+      showNotification('No indents to export', 'error');
+      return;
+    }
+    const headers = ['Indent No', 'Type', 'Start Date', 'End Date', 'Department', 'Sales Order', 'Status', 'Requested By', 'Linked PO', 'Items Count'];
+    const rows = indentsList.map((i) => [
+      `"${i.indent_number}"`,
+      `"${i.indent_type}"`,
+      `"${formatDate(i.start_date)}"`,
+      `"${formatDate(i.end_date)}"`,
+      `"${i.department || ''}"`,
+      `"${i.sales_order || ''}"`,
+      `"${i.status}"`,
+      `"${i.requested_by || ''}"`,
+      `"${i.linked_po_number || ''}"`,
+      i.items_count || 0,
+    ].join(','));
+    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csv));
+    link.setAttribute('download', `purchase_indents_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showNotification(`Exported ${indentsList.length} purchase indents to CSV`);
   };
 
   // CSV Export (Real browser download)
@@ -712,13 +855,33 @@ export default function PurchaseOrdersPage() {
       <div className="bg-white border-b border-slate-200 px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
         {/* Left: Breadcrumbs & Reload */}
         <div className="flex items-center gap-2.5">
-          <span className="text-sm font-semibold text-slate-500">Indents</span>
-          <span className="text-sm font-bold text-slate-300">|</span>
-          <span className="text-base font-bold text-slate-900">Purchase Orders</span>
           <button
-            onClick={fetchOrders}
+            type="button"
+            onClick={() => setActiveMainTab('INDENTS')}
+            className={`text-sm font-bold pb-1 transition-all ${
+              activeMainTab === 'INDENTS'
+                ? 'text-blue-700 border-b-2 border-blue-600'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Indents
+          </button>
+          <span className="text-sm font-bold text-slate-300">|</span>
+          <button
+            type="button"
+            onClick={() => setActiveMainTab('PO')}
+            className={`text-base font-bold pb-1 transition-all ${
+              activeMainTab === 'PO'
+                ? 'text-blue-700 border-b-2 border-blue-600'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Purchase Orders
+          </button>
+          <button
+            onClick={activeMainTab === 'PO' ? fetchOrders : fetchIndents}
             disabled={loading}
-            title="Reload Orders"
+            title={activeMainTab === 'PO' ? 'Reload Orders' : 'Reload Indents'}
             className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-full transition-colors ml-1"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -744,154 +907,251 @@ export default function PurchaseOrdersPage() {
         </div>
 
         {/* Right Toolbar Controls */}
-        <div className="flex items-center flex-wrap gap-3 text-xs">
-          {/* Item View Toggle Switch */}
-          <div className="flex items-center gap-2 cursor-pointer select-none">
-            <span className="font-semibold text-slate-700">Item View</span>
-            <button
-              type="button"
-              onClick={() => setItemViewMode(!itemViewMode)}
-              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ${
-                itemViewMode ? 'bg-blue-600' : 'bg-slate-300'
-              }`}
+        {activeMainTab === 'INDENTS' ? (
+          <div className="flex items-center flex-wrap gap-3 text-xs">
+            <Link
+              href="/indents/create"
+              className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
             >
-              <div
-                className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
-                  itemViewMode ? 'translate-x-4' : 'translate-x-0'
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ CREATE INDENT</span>
+            </Link>
+
+            <button
+              onClick={handleExportIndentsCSV}
+              title="Export Indents to CSV"
+              className="h-8 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>Export CSV</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center flex-wrap gap-3 text-xs">
+            {/* Item View Toggle Switch */}
+            <div className="flex items-center gap-2 cursor-pointer select-none">
+              <span className="font-semibold text-slate-700">Item View</span>
+              <button
+                type="button"
+                onClick={() => setItemViewMode(!itemViewMode)}
+                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ${
+                  itemViewMode ? 'bg-blue-600' : 'bg-slate-300'
                 }`}
-              />
+              >
+                <div
+                  className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
+                    itemViewMode ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* + NEW Button (Navy Blue) */}
+            <button
+              onClick={() => setIsNewPoModalOpen(true)}
+              className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ NEW</span>
             </button>
+
+            {/* Receipt Scheduling Button (Bordered) */}
+            <button
+              onClick={() => setIsReceiptModalOpen(true)}
+              className="h-8 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <span>Receipt Scheduling</span>
+            </button>
+
+            {/* Action Icons */}
+            <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200">
+              {/* Analytics Icon */}
+              <button
+                onClick={() => setIsAnalyticsModalOpen(true)}
+                title="PO Analytics & Spending"
+                className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+              >
+                <TrendingUp className="w-4 h-4" />
+              </button>
+
+              {/* Notifications / Overdue Icon */}
+              <button
+                onClick={() => setIsNotificationsModalOpen(true)}
+                title="Alerts & Overdue Deliveries"
+                className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors relative"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+
+              {/* Export CSV Icon (⬇) */}
+              <button
+                onClick={handleExportCSV}
+                title="Export to CSV"
+                className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+
+              {/* Table Customize Icon (⊞) */}
+              <button
+                onClick={handleOpenDrawer}
+                title="Customize Table View"
+                className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            </div>
           </div>
+        )}
+      </div>
 
-          {/* + NEW Button (Navy Blue) */}
+      {/* Status Filter Pills */}
+      {activeMainTab === 'INDENTS' ? (
+        <div className="bg-white border-b border-slate-200 px-6 py-2 flex items-center gap-2 overflow-x-auto select-none">
           <button
-            onClick={() => setIsNewPoModalOpen(true)}
-            className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            onClick={() => setIndentStatusFilter('ALL')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'ALL'
+                ? 'bg-slate-800 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>+ NEW</span>
+            <span>{indentStatusCounts.all}</span>
+            <span>All</span>
           </button>
-
-          {/* Receipt Scheduling Button (Bordered) */}
           <button
-            onClick={() => setIsReceiptModalOpen(true)}
-            className="h-8 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            onClick={() => setIndentStatusFilter('FOR_APPROVAL')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'FOR_APPROVAL'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50'
+            }`}
           >
-            <span>Receipt Scheduling</span>
+            <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span>{indentStatusCounts.for_approval}</span>
+            <span>For Approval</span>
           </button>
-
-          {/* Action Icons */}
-          <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200">
-            {/* Analytics Icon */}
-            <button
-              onClick={() => setIsAnalyticsModalOpen(true)}
-              title="PO Analytics & Spending"
-              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
-            >
-              <TrendingUp className="w-4 h-4" />
-            </button>
-
-            {/* Notifications / Overdue Icon */}
-            <button
-              onClick={() => setIsNotificationsModalOpen(true)}
-              title="Alerts & Overdue Deliveries"
-              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors relative"
-            >
-              <Bell className="w-4 h-4" />
-            </button>
-
-            {/* Export CSV Icon (⬇) */}
-            <button
-              onClick={handleExportCSV}
-              title="Export to CSV"
-              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-
-            {/* Table Customize Icon (⊞) */}
-            <button
-              onClick={handleOpenDrawer}
-              title="Customize Table View"
-              className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded transition-colors"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            onClick={() => setIndentStatusFilter('ISSUED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'ISSUED'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-blue-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-blue-400"></span>
+            <span>{indentStatusCounts.issued}</span>
+            <span>Issued</span>
+          </button>
+          <button
+            onClick={() => setIndentStatusFilter('PARTIALLY_RECEIVED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'PARTIALLY_RECEIVED'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-orange-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-orange-400"></span>
+            <span>{indentStatusCounts.partially_received}</span>
+            <span>Partially Received</span>
+          </button>
+          <button
+            onClick={() => setIndentStatusFilter('RECEIVED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'RECEIVED'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span>{indentStatusCounts.received}</span>
+            <span>Received</span>
+          </button>
+          <button
+            onClick={() => setIndentStatusFilter('REJECTED_WITHDRAWN')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'REJECTED_WITHDRAWN'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span>{indentStatusCounts.rejected_withdrawn}</span>
+            <span>Rejected / Withdrawn</span>
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white border-b border-slate-200 px-6 py-2 flex items-center gap-2 overflow-x-auto select-none">
+          {/* All Pill */}
+          <button
+            onClick={() => setStatusFilter('ALL')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              statusFilter === 'ALL'
+                ? 'bg-slate-800 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <span>{statusCounts.all}</span>
+            <span>All</span>
+          </button>
 
-      {/* Status Filter Pills (Exact reference: media_1789984944803.png) */}
-      <div className="bg-white border-b border-slate-200 px-6 py-2 flex items-center gap-2 overflow-x-auto select-none">
-        {/* All Pill */}
-        <button
-          onClick={() => setStatusFilter('ALL')}
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            statusFilter === 'ALL'
-              ? 'bg-slate-800 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span>{statusCounts.all}</span>
-          <span>All</span>
-        </button>
+          {/* Issued Pill (Yellow Dot) */}
+          <button
+            onClick={() => setStatusFilter('ISSUED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              statusFilter === 'ISSUED'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span>{statusCounts.issued}</span>
+            <span>Issued</span>
+          </button>
 
-        {/* Issued Pill (Yellow Dot) */}
-        <button
-          onClick={() => setStatusFilter('ISSUED')}
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            statusFilter === 'ISSUED'
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-          <span>{statusCounts.issued}</span>
-          <span>Issued</span>
-        </button>
+          {/* Partially Received Pill (Orange Dot) */}
+          <button
+            onClick={() => setStatusFilter('PARTIALLY_RECEIVED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              statusFilter === 'PARTIALLY_RECEIVED'
+                ? 'bg-orange-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-orange-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-orange-400"></span>
+            <span>{statusCounts.partially_received}</span>
+            <span>Partially Received</span>
+          </button>
 
-        {/* Partially Received Pill (Orange Dot) */}
-        <button
-          onClick={() => setStatusFilter('PARTIALLY_RECEIVED')}
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            statusFilter === 'PARTIALLY_RECEIVED'
-              ? 'bg-orange-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-orange-50'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-orange-400"></span>
-          <span>{statusCounts.partially_received}</span>
-          <span>Partially Received</span>
-        </button>
+          {/* Received Pill (Green Dot) */}
+          <button
+            onClick={() => setStatusFilter('RECEIVED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              statusFilter === 'RECEIVED'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span>{statusCounts.received}</span>
+            <span>Received</span>
+          </button>
 
-        {/* Received Pill (Green Dot) */}
-        <button
-          onClick={() => setStatusFilter('RECEIVED')}
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            statusFilter === 'RECEIVED'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span>{statusCounts.received}</span>
-          <span>Received</span>
-        </button>
-
-        {/* Rejected / Cancelled Pill (Grey Dot) */}
-        <button
-          onClick={() => setStatusFilter('CANCELLED')}
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            statusFilter === 'CANCELLED'
-              ? 'bg-slate-700 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-          <span>{statusCounts.cancelled}</span>
-          <span>Rejected / Cancelled</span>
-        </button>
-      </div>
+          {/* Rejected / Cancelled Pill (Grey Dot) */}
+          <button
+            onClick={() => setStatusFilter('CANCELLED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              statusFilter === 'CANCELLED'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span>{statusCounts.cancelled}</span>
+            <span>Rejected / Cancelled</span>
+          </button>
+        </div>
+      )}
 
       {/* Main Table Area */}
       <div className="flex-1 px-6 py-4 overflow-x-auto">
@@ -899,8 +1159,125 @@ export default function PurchaseOrdersPage() {
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-600" />
-              <span className="text-sm font-medium">Loading orders...</span>
+              <span className="text-sm font-medium">
+                {activeMainTab === 'INDENTS' ? 'Loading indents...' : 'Loading orders...'}
+              </span>
             </div>
+          ) : activeMainTab === 'INDENTS' ? (
+            indentsList.length === 0 ? (
+              <div className="py-28 flex flex-col items-center justify-center text-center px-4">
+                <div className="w-20 h-20 mb-3 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
+                  <FileText className="w-10 h-10 text-slate-300" />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-700">No purchase indents found</h3>
+                <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                  No indents match this filter. You can raise a new material indent request.
+                </p>
+                <Link
+                  href="/indents/create"
+                  className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded shadow flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Indent</span>
+                </Link>
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                    <th className="px-3.5 py-3 border-r border-slate-200">Indent Number</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Linked PO</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Type</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Start Date</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">End Date</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Department</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Sales Order</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Requested By</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200 text-center">Items</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200 text-center">Status</th>
+                    <th className="px-3.5 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {indentsList.map((ind) => (
+                    <tr key={ind.id} className="hover:bg-blue-50/40 transition-colors">
+                      <td className="px-3.5 py-2.5 font-bold text-blue-600 border-r border-slate-100 font-mono">
+                        {ind.indent_number}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100">
+                        {ind.linked_po_number ? (
+                          <span className="font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                            {ind.linked_po_number}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">Not Linked</span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100 font-medium">
+                        {ind.indent_type}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100 text-slate-500 font-mono">
+                        {formatDate(ind.start_date)}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100 text-slate-500 font-mono">
+                        {formatDate(ind.end_date) || '-'}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100">
+                        {ind.department || 'Production'}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100 font-mono">
+                        {ind.sales_order || '-'}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100">
+                        {ind.requested_by}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center border-r border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => setViewingIndent(ind)}
+                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded text-[11px] inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Eye className="w-3 h-3 text-slate-500" />
+                          <span>{ind.items_count || ind.items?.length || 0} items</span>
+                        </button>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center border-r border-slate-100">
+                        {renderIndentStatusBadge(ind.status)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewingIndent(ind)}
+                            title="View Indent Details"
+                            className="px-2 py-1 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded border border-slate-200 text-xs font-semibold flex items-center gap-1 transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </button>
+                          {!ind.linked_po_id && (
+                            <button
+                              type="button"
+                              onClick={() => handleConvertToPo(ind.id)}
+                              disabled={convertingIndentId === ind.id}
+                              title="Generate Purchase Order from this Indent"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors"
+                            >
+                              {convertingIndentId === ind.id ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <FileText className="w-3.5 h-3.5" />
+                              )}
+                              <span>Create PO</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
           ) : !itemViewMode && orders.length === 0 ? (
             /* Reference Pixel-Perfect Empty State */
             <div className="py-28 flex flex-col items-center justify-center text-center px-4">
@@ -2060,6 +2437,114 @@ export default function PurchaseOrdersPage() {
                 className="px-4 py-2 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-700"
               >
                 Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ========================================================================= */}
+      {/* VIEW INDENT DETAILS MODAL                                                 */}
+      {/* ========================================================================= */}
+      {viewingIndent && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-slate-900">
+                    Indent Details: {viewingIndent.indent_number}
+                  </h3>
+                  {renderIndentStatusBadge(viewingIndent.status)}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Indent Type: <span className="font-semibold text-slate-700">{viewingIndent.indent_type}</span> | Department: <span className="font-semibold text-slate-700">{viewingIndent.department || 'Production'}</span>
+                </p>
+              </div>
+              <button onClick={() => setViewingIndent(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Info Grid */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs mb-4">
+              <div>
+                <span className="text-slate-400 block">Start Date:</span>
+                <span className="font-semibold text-slate-800">{formatDate(viewingIndent.start_date)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">End Date:</span>
+                <span className="font-semibold text-slate-800">{formatDate(viewingIndent.end_date) || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Requested By:</span>
+                <span className="font-semibold text-slate-800">{viewingIndent.requested_by}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Linked PO:</span>
+                <span className="font-semibold text-blue-600 font-mono">{viewingIndent.linked_po_number || 'None'}</span>
+              </div>
+            </div>
+
+            {viewingIndent.remarks && (
+              <div className="mb-4 text-xs bg-amber-50/60 p-2.5 rounded border border-amber-200 text-amber-900">
+                <span className="font-bold">Remarks:</span> {viewingIndent.remarks}
+              </div>
+            )}
+
+            {/* Line Items Table */}
+            <div className="border border-slate-200 rounded-lg overflow-hidden mb-4">
+              <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 font-bold text-xs text-slate-700">
+                Indent Line Items ({viewingIndent.items?.length || 0})
+              </div>
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                  <tr>
+                    <th className="p-2 border-r border-slate-200">#</th>
+                    <th className="p-2 border-r border-slate-200">Item Code</th>
+                    <th className="p-2 border-r border-slate-200">Item Name</th>
+                    <th className="p-2 border-r border-slate-200 text-right">Alt Qty</th>
+                    <th className="p-2 border-r border-slate-200 text-right">Primary Qty</th>
+                    <th className="p-2">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {viewingIndent.items?.map((it: any, idx: number) => (
+                    <tr key={it.id || idx} className="hover:bg-slate-50">
+                      <td className="p-2 border-r border-slate-100 text-slate-400">{idx + 1}</td>
+                      <td className="p-2 border-r border-slate-100 font-mono font-semibold text-blue-600">{it.item_code}</td>
+                      <td className="p-2 border-r border-slate-100 font-medium">{it.item_name}</td>
+                      <td className="p-2 border-r border-slate-100 text-right font-mono">{it.qty_alt || 0}</td>
+                      <td className="p-2 border-r border-slate-100 text-right font-mono font-bold text-slate-800">{it.qty_primary || 0}</td>
+                      <td className="p-2 text-slate-500 italic">{it.remarks || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3">
+              <div>
+                {!viewingIndent.linked_po_id && (
+                  <button
+                    onClick={() => {
+                      handleConvertToPo(viewingIndent.id);
+                      setViewingIndent(null);
+                    }}
+                    disabled={convertingIndentId === viewingIndent.id}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Convert to Purchase Order</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingIndent(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded text-xs font-semibold"
+              >
+                Close
               </button>
             </div>
           </div>
