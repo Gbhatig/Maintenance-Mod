@@ -203,6 +203,29 @@ export default function LiveInventoryPage() {
     }
   };
 
+  const handleClearInventory = async (clearAll = false) => {
+    const promptMsg = clearAll
+      ? 'Are you sure you want to remove all live inventory records across all stages and warehouses?'
+      : `Are you sure you want to remove live inventory for stage "${stageTab}"?`;
+    if (!confirm(promptMsg)) return;
+
+    try {
+      const params = new URLSearchParams();
+      if (!clearAll) {
+        params.append('stage', stageTab);
+        if (selectedWarehouse !== 'ALL') params.append('warehouse_id', selectedWarehouse);
+      }
+      const res = await fetch(`/api/v1/live-inventory?${params.toString()}`, { method: 'DELETE' });
+      if (res.ok) {
+        const json = await res.json();
+        showNotification(json.message || 'Inventory records removed');
+        fetchInventory();
+      }
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
   const lowStockCount = inventory.filter((i) => i.is_reorder).length;
 
   return (
@@ -302,6 +325,16 @@ export default function LiveInventoryPage() {
             <span>+ Adjust Stock</span>
           </button>
 
+          {/* Clear / Reset Inventory Button */}
+          <button
+            onClick={() => handleClearInventory(false)}
+            title="Remove records for this stage"
+            className="h-8 px-2.5 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-600 font-semibold rounded flex items-center gap-1 shadow-2xs transition-colors text-xs"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+            <span className="hidden sm:inline">Clear Data</span>
+          </button>
+
           {/* Export CSV Button */}
           <button
             onClick={handleExportCSV}
@@ -380,6 +413,26 @@ export default function LiveInventoryPage() {
                       <p className="text-slate-400 text-[11px] mt-0.5">
                         Adjust stock or record an Inward GRN transaction to populate inventory.
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustFormData({
+                            item_id: itemsCatalog[0]?.id || '',
+                            warehouse_id: warehousesList[0]?.id || '',
+                            stage: stageTab,
+                            current_stock: 100,
+                            booked: 0,
+                            subcon_qty: 0,
+                            reorder_level: 50,
+                            max_level: 1000,
+                          });
+                          setIsAdjustModalOpen(true);
+                        }}
+                        className="mt-3 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Stock for {stageTab}</span>
+                      </button>
                     </td>
                   </tr>
                 ) : (

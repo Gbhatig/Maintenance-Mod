@@ -146,3 +146,29 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const stage = searchParams.get('stage');
+    const warehouseId = searchParams.get('warehouse_id');
+
+    const where: any = {};
+    if (stage && stage !== 'ALL') where.stage = stage;
+    if (warehouseId && warehouseId !== 'ALL') where.warehouseId = warehouseId;
+
+    const result = await prisma.liveInventory.deleteMany({ where });
+    return NextResponse.json({
+      success: true,
+      count: result.count,
+      message: `Removed ${result.count} inventory records`,
+    });
+  } catch (error: any) {
+    console.error('Error in DELETE /api/v1/live-inventory:', error);
+    return NextResponse.json(
+      { error: { code: 'SERVER_ERROR', message: error.message } },
+      { status: 500 }
+    );
+  }
+}
+
