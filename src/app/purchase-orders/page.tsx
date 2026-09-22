@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useSiteContext } from '@/context/SiteContext';
 import {
   RefreshCw,
   Plus,
@@ -146,6 +147,7 @@ const DEFAULT_PO_COLUMNS: ColumnConfig[] = [
 ];
 
 export default function PurchaseOrdersPage() {
+  const { activeSiteId, activeSite, setActiveSiteId } = useSiteContext();
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [itemLines, setItemLines] = useState<any[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -294,6 +296,9 @@ export default function PurchaseOrdersPage() {
       if (statusFilter !== 'ALL') {
         params.append('status', statusFilter);
       }
+      if (activeSiteId) {
+        params.append('site_id', activeSiteId);
+      }
       if (itemViewMode) {
         params.append('view', 'item');
       }
@@ -334,7 +339,7 @@ export default function PurchaseOrdersPage() {
 
   useEffect(() => {
     fetchOrders();
-  }, [statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch]);
+  }, [statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId]);
 
   // Sorting
   const handleSort = (key: string) => {
@@ -718,6 +723,24 @@ export default function PurchaseOrdersPage() {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
+
+          {/* Site Selector Dropdown */}
+          <div className="relative ml-2">
+            <select
+              value={activeSiteId || 'ALL'}
+              onChange={(e) => setActiveSiteId(e.target.value === 'ALL' ? null : e.target.value)}
+              className="h-7 pl-7 pr-6 text-xs font-semibold bg-white border border-slate-300 rounded text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-xs"
+            >
+              <option value="ALL">All Sites</option>
+              {sites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {site.name} ({site.code})
+                </option>
+              ))}
+            </select>
+            <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />
+            <ChevronDown className="w-3 h-3 text-slate-400 absolute right-1.5 top-2 pointer-events-none" />
+          </div>
         </div>
 
         {/* Right Toolbar Controls */}

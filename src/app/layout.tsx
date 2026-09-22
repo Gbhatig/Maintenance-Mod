@@ -4,6 +4,8 @@ import './globals.css';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle, Package, ShoppingCart } from 'lucide-react';
+import { SiteProvider } from '@/context/SiteContext';
+import SiteSelector from '@/components/SiteSelector';
 
 export default function RootLayout({
   children,
@@ -31,37 +33,41 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bg-[#F5F7FB] text-slate-800 antialiased min-h-screen flex flex-col font-sans">
-        {/* TOP BRAND NAV BAR (#2E3A87) */}
-        <header className="bg-[#2E3A87] text-white shadow-md sticky top-0 z-40">
-          <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
-            {/* Logo */}
-            <div className="flex items-center space-x-3">
-              <div className="p-1.5 bg-white/10 rounded-[4px]">
-                <Building2 className="w-5 h-5 text-blue-300" />
+        <SiteProvider>
+          {/* TOP BRAND NAV BAR (#2E3A87) */}
+          <header className="bg-[#2E3A87] text-white shadow-md sticky top-0 z-40">
+            <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
+              {/* Logo */}
+              <div className="flex items-center space-x-3">
+                <div className="p-1.5 bg-white/10 rounded-[4px]">
+                  <Building2 className="w-5 h-5 text-blue-300" />
+                </div>
+                <span className="font-extrabold text-sm tracking-wide">
+                  MANUFACTURING <span className="text-blue-300 font-normal">ERP v2.0</span>
+                </span>
               </div>
-              <span className="font-extrabold text-sm tracking-wide">
-                MANUFACTURING <span className="text-blue-300 font-normal">ERP v2.0</span>
-              </span>
-            </div>
 
-            {/* Actions & Format Data Button */}
-            <div className="flex items-center space-x-3 text-xs">
-              <button
-                onClick={() => setIsFormatModalOpen(true)}
-                className="px-3 py-1 bg-red-600/30 hover:bg-red-600 text-red-200 hover:text-white border border-red-400/40 rounded-[4px] font-semibold flex items-center space-x-1.5 transition-colors"
-                title="Wipe and format database"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Format Data</span>
-              </button>
+              {/* Actions & Site Selector next to Saurav Khari */}
+              <div className="flex items-center space-x-2.5 text-xs">
+                <button
+                  onClick={() => setIsFormatModalOpen(true)}
+                  className="px-3 py-1 bg-red-600/30 hover:bg-red-600 text-red-200 hover:text-white border border-red-400/40 rounded-[4px] font-semibold flex items-center space-x-1.5 transition-colors"
+                  title="Wipe and format database"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Format Data</span>
+                </button>
 
-              <div className="flex items-center space-x-2 bg-blue-900/50 px-2.5 py-1 rounded-[4px]">
-                <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="font-semibold">Saurav Khari</span>
-                <span className="text-[10px] bg-blue-400/30 px-1.5 py-0.5 rounded text-blue-200">SUPER_ADMIN</span>
+                {/* SITE SELECTOR DROPDOWN (Directly next to Saurav Khari) */}
+                <SiteSelector />
+
+                <div className="flex items-center space-x-2 bg-blue-900/50 px-2.5 py-1 rounded-[4px]">
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="font-semibold">Saurav Khari</span>
+                  <span className="text-[10px] bg-blue-400/30 px-1.5 py-0.5 rounded text-blue-200">SUPER_ADMIN</span>
+                </div>
               </div>
             </div>
-          </div>
 
           {/* SECONDARY MASTERS NAV BAR */}
           <nav className="bg-[#232d69] border-t border-white/10">
@@ -163,6 +169,7 @@ export default function RootLayout({
         <footer className="bg-white border-t border-[#E0E3E8] py-3 text-center text-xs text-slate-400">
           Manufacturing Module Masters Foundation v2.0 • Full Editability & Formatting Enabled
         </footer>
+        </SiteProvider>
       </body>
     </html>
   );

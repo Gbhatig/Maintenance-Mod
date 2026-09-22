@@ -2,7 +2,28 @@
 
 import React, { useState, useEffect } from 'react';
 import DataGrid, { Column } from '@/components/DataGrid';
-import { Plus, Building2, AlertTriangle, RefreshCw } from 'lucide-react';
+import {
+  Plus,
+  Building2,
+  AlertTriangle,
+  RefreshCw,
+  Warehouse as WarehouseIcon,
+  CheckCircle2,
+  Check,
+  Trash2,
+  X,
+  Layers,
+  MapPin,
+  ExternalLink,
+} from 'lucide-react';
+import { useSiteContext } from '@/context/SiteContext';
+
+interface Warehouse {
+  id: string;
+  name: string;
+  type: string;
+  createdAt?: string;
+}
 
 interface Site {
   id: string;
@@ -14,19 +35,30 @@ interface Site {
   country: string;
   gst_no?: string;
   status: string;
+  warehouses?: Warehouse[];
   warehouses_count?: number;
   employees_count?: number;
   machines_count?: number;
 }
 
 export default function SitesMasterPage() {
+  const {
+    selectedSiteId,
+    selectedSite,
+    selectedWarehouseId,
+    setSelectedSiteId,
+    setSelectedWarehouseId,
+    refetchSites: refetchGlobalSites,
+    createWarehouse: createGlobalWarehouse,
+  } = useSiteContext();
+
   const [sites, setSites] = useState<Site[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [loading, setLoading] = useState(false);
 
-  // Form Modal State (Create or Edit)
+  // Form Modal State (Create or Edit Site)
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSiteId, setEditingSiteId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
@@ -41,6 +73,13 @@ export default function SitesMasterPage() {
   });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+
+  // Warehouse Management Modal State
+  const [isWhModalOpen, setIsWhModalOpen] = useState(false);
+  const [activeWhSite, setActiveWhSite] = useState<Site | null>(null);
+  const [newWhName, setNewWhName] = useState('');
+  const [newWhType, setNewWhType] = useState('FABRICATION');
+  const [submittingWh, setSubmittingWh] = useState(false);
 
   // Delete Error Alert
   const [deleteConflict, setDeleteConflict] = useState<any | null>(null);
@@ -116,7 +155,8 @@ export default function SitesMasterPage() {
       }
 
       setIsModalOpen(false);
-      fetchSites();
+      await fetchSites();
+      await refetchGlobalSites();
     } catch (err: any) {
       setFormErrors({ general: err.message });
     } finally {
@@ -143,18 +183,97 @@ export default function SitesMasterPage() {
         return;
       }
 
-      fetchSites();
+      await fetchSites();
+      await refetchGlobalSites();
+      if (selectedSiteId === site.id) {
+        setSelectedSiteId('ALL');
+      }
     } catch (err) {
       console.error('Delete site error:', err);
     }
   };
 
+  // Open Warehouse Management Modal for a Site
+  const handleOpenWarehouseModal = (site: Site) => {
+    setActiveWhSite(site);
+    setNewWhName('');
+    setNewWhType('FABRICATION');
+    setIsWhModalOpen(true);
+  };
+
+  // Create Warehouse inside modal
+  const handleCreateWarehouseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWhSite || !newWhName.trim()) return;
+    setSubmittingWh(true);
+    const ok = await createGlobalWarehouse(activeWhSite.id, newWhName.trim(), newWhType);
+    setSubmittingWh(false);
+    if (ok) {
+      setNewWhName('');
+      await fetchSites();
+      // Update local activeWhSite warehouses
+      const updatedSiteRes = await fetch(`/api/v1/sites?page_size=100`);
+      if (updatedSiteRes.ok) {
+        const d = await updatedSiteRes.json();
+        const refreshed = d.data.find((s: any) => s.id === activeWhSite.id);
+        if (refreshed) setActiveWhSite(refreshed);
+      }
+    }
+  };
+
+  // Delete Warehouse
+  const handleDeleteWarehouse = async (warehouseId: string) => {
+    if (!confirm('Are you sure you want to delete this warehouse?')) return;
+    try {
+      const res = await fetch(`/api/v1/warehouses/${warehouseId}`, { method: 'DELETE' });
+      if (res.ok) {
+        await fetchSites();
+        await refetchGlobalSites();
+        if (activeWhSite) {
+          setActiveWhSite({
+            ...activeWhSite,
+            warehouses: activeWhSite.warehouses?.filter((w) => w.id !== warehouseId) || [],
+            warehouses_count: Math.max(0, (activeWhSite.warehouses_count || 1) - 1),
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Delete warehouse error:', err);
+    }
+  };
+
   const columns: Column<Site>[] = [
-    { key: 'code', header: 'Site Code', render: (r) => <span className="font-bold text-[#2E3A87]">{r.code}</span> },
-    { key: 'name', header: 'Site Name', render: (r) => <span className="font-semibold text-slate-800">{r.name}</span> },
-    { key: 'city', header: 'City' },
-    { key: 'state', header: 'State' },
-    { key: 'country', header: 'Country', render: (r) => <span className="font-mono">{r.country}</span> },
+    {
+      key: 'code',
+      header: 'Site Code',
+      render: (r) => <span className="font-bold font-mono text-[#2E3A87]">{r.code}</span>,
+    },
+    {
+      key: 'name',
+      header: 'Site Name',
+      render: (r) => {
+        const isGlobalActive = selectedSiteId === r.id;
+        return (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-900">{r.name}</span>
+              {isGlobalActive && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
+                  <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                  <span>Active Global Site</span>
+                </span>
+              )}
+            </div>
+            {r.city && (
+              <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                <MapPin className="w-3 h-3" />
+                <span>{r.city}, {r.state || r.country}</span>
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
     {
       key: 'status',
       header: 'Status',
@@ -169,34 +288,111 @@ export default function SitesMasterPage() {
       ),
     },
     {
-      key: 'dependents',
-      header: 'Assigned Assets',
-      render: (r) => (
-        <div className="text-[11px] text-slate-500 space-x-2">
-          <span>Warehouses: <strong className="text-slate-800">{r.warehouses_count || 0}</strong></span>
-          <span>Employees: <strong className="text-slate-800">{r.employees_count || 0}</strong></span>
-        </div>
-      ),
+      key: 'warehouses',
+      header: 'Warehouses',
+      render: (r) => {
+        const whList = r.warehouses || [];
+        return (
+          <button
+            type="button"
+            onClick={() => handleOpenWarehouseModal(r)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold transition-colors group"
+            title="Click to manage warehouses for this site"
+          >
+            <WarehouseIcon className="w-3.5 h-3.5 text-amber-600 group-hover:scale-110 transition-transform" />
+            <span>{whList.length} Warehouses</span>
+            <ExternalLink className="w-3 h-3 text-amber-500 opacity-60 group-hover:opacity-100" />
+          </button>
+        );
+      },
+    },
+    {
+      key: 'actions_site',
+      header: 'Site Switcher',
+      render: (r) => {
+        const isGlobalActive = selectedSiteId === r.id;
+        return (
+          <button
+            type="button"
+            onClick={() => setSelectedSiteId(isGlobalActive ? 'ALL' : r.id)}
+            className={`px-2.5 py-1 rounded text-[11px] font-bold border transition-colors flex items-center gap-1 ${
+              isGlobalActive
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+          >
+            {isGlobalActive ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>Selected</span>
+              </>
+            ) : (
+              <span>Choose Site</span>
+            )}
+          </button>
+        );
+      },
     },
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
+    <div className="p-6 space-y-5 max-w-7xl mx-auto">
+      {/* Active Site Scope Banner */}
+      <div className="bg-gradient-to-r from-[#2E3A87] to-[#1E63C4] text-white p-4 rounded-lg shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-center space-x-3">
+          <div className="p-2 bg-white/10 rounded-md">
+            <Building2 className="w-5 h-5 text-blue-200" />
+          </div>
+          <div>
+            <div className="text-xs text-blue-200 uppercase tracking-wider font-bold">
+              Active Global Site Context:
+            </div>
+            <div className="text-base font-extrabold flex items-center gap-2">
+              <span>{selectedSite ? `${selectedSite.name} (${selectedSite.code})` : 'All Sites (Global View)'}</span>
+              {selectedSite && (
+                <span className="text-xs font-semibold px-2 py-0.5 bg-emerald-500/30 border border-emerald-400/40 rounded text-emerald-200">
+                  {selectedSite.city || 'Active'}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          {selectedSiteId !== 'ALL' && (
+            <button
+              onClick={() => setSelectedSiteId('ALL')}
+              className="px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded font-semibold text-white transition-colors"
+            >
+              Reset to All Sites
+            </button>
+          )}
+          <span className="text-[11px] text-blue-100 hidden md:inline">
+            Switch site anytime via the top <strong>Site icon</strong> next to Saurav Khari.
+          </span>
+        </div>
+      </div>
+
+      {/* Header Bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-[6px] border border-[#E0E3E8] shadow-sm">
         <div className="flex items-center space-x-3">
           <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-[6px] text-[#1E63C4]">
             <Building2 className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-[#2E3A87]">Sites Master Registry</h1>
-            <p className="text-xs text-slate-500">Manage plant sites, addresses, location codes, and site-level scopes</p>
+            <h1 className="text-xl font-bold text-[#2E3A87]">Sites &amp; Warehouses Master Registry</h1>
+            <p className="text-xs text-slate-500">
+              Manage plant sites, addresses, location codes, and linked warehouse storage yards
+            </p>
           </div>
         </div>
 
         <div className="flex items-center space-x-3">
           <button
-            onClick={fetchSites}
+            onClick={() => {
+              fetchSites();
+              refetchGlobalSites();
+            }}
             className="px-3.5 py-2 border border-[#E0E3E8] bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-[4px] flex items-center space-x-1.5 transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
@@ -223,7 +419,7 @@ export default function SitesMasterPage() {
         </div>
       )}
 
-      {/* DataGrid */}
+      {/* Sites DataGrid */}
       <DataGrid
         columns={columns}
         data={sites}
@@ -348,6 +544,156 @@ export default function SitesMasterPage() {
                   className="px-5 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white font-bold rounded-[4px]"
                 >
                   {submitting ? 'Saving...' : editingSiteId ? 'Update Site' : 'Save Site'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* WAREHOUSE MANAGEMENT MODAL FOR SELECTED SITE                              */}
+      {/* ========================================================================= */}
+      {isWhModalOpen && activeWhSite && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="bg-white border border-[#E0E3E8] rounded-xl w-full max-w-xl shadow-2xl p-6 space-y-4 animate-in fade-in duration-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded bg-amber-50 text-amber-600 border border-amber-200">
+                  <WarehouseIcon className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Warehouses: {activeWhSite.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-mono">
+                    Site Code: {activeWhSite.code} | {activeWhSite.city}, {activeWhSite.state || activeWhSite.country}
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setIsWhModalOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Existing Warehouses List */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between">
+                <span>Existing Warehouses ({(activeWhSite.warehouses || []).length})</span>
+                <span className="text-[11px] font-normal text-slate-400">Click to set active warehouse</span>
+              </div>
+
+              {(activeWhSite.warehouses || []).length === 0 ? (
+                <div className="p-6 text-center border-2 border-dashed border-slate-200 rounded-lg text-slate-400 text-xs">
+                  No warehouses created for this site yet. Add your first storage yard or section below.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-48 overflow-y-auto">
+                  {activeWhSite.warehouses?.map((wh) => {
+                    const isSelectedWh = selectedWarehouseId === wh.id;
+                    return (
+                      <div
+                        key={wh.id}
+                        className={`p-3 rounded-lg border flex items-center justify-between transition-colors ${
+                          isSelectedWh
+                            ? 'bg-amber-50/70 border-amber-300 shadow-xs'
+                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <WarehouseIcon className="w-4 h-4 text-amber-600" />
+                          <div>
+                            <div className="font-bold text-slate-800 text-xs flex items-center gap-2">
+                              <span>{wh.name}</span>
+                              <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-200 text-slate-700 font-mono">
+                                {wh.type}
+                              </span>
+                              {isSelectedWh && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-100 text-emerald-800 font-bold">
+                                  Active WH
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSiteId(activeWhSite.id);
+                              setSelectedWarehouseId(isSelectedWh ? 'ALL' : wh.id);
+                            }}
+                            className={`px-2 py-1 rounded text-[10px] font-bold border transition-colors ${
+                              isSelectedWh
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            {isSelectedWh ? 'Active' : 'Set Active'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteWarehouse(wh.id)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            title="Delete warehouse"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Add New Warehouse Form */}
+            <form onSubmit={handleCreateWarehouseSubmit} className="pt-3 border-t border-slate-200 space-y-3">
+              <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <Plus className="w-3.5 h-3.5 text-blue-600" />
+                <span>Add Warehouse to this Site</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Warehouse name (e.g. Galvanizing Yard 1)"
+                    value={newWhName}
+                    onChange={(e) => setNewWhName(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <select
+                    value={newWhType}
+                    onChange={(e) => setNewWhType(e.target.value)}
+                    className="w-full h-8 px-2 text-xs border border-slate-300 rounded bg-white"
+                  >
+                    <option value="FABRICATION">Fabrication</option>
+                    <option value="GALVANIZING">Galvanizing</option>
+                    <option value="FG_YARD">FG Yard</option>
+                    <option value="RAW_MATERIAL">Raw Material</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsWhModalOpen(false)}
+                  className="px-3.5 py-1.5 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingWh || !newWhName.trim()}
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-bold shadow flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{submittingWh ? 'Adding...' : 'Add Warehouse'}</span>
                 </button>
               </div>
             </form>

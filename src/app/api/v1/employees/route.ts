@@ -8,10 +8,14 @@ export async function GET(request: NextRequest) {
     const pageSize = parseInt(searchParams.get('page_size') || '25', 10);
     const qName = searchParams.get('q_name');
     const qDept = searchParams.get('q_dept');
+    const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
     if (qName) where.name = { contains: qName };
     if (qDept) where.department = { name: { contains: qDept } };
+    if (siteId && siteId !== 'ALL') {
+      where.sites = { some: { siteId } };
+    }
 
     const total = await prisma.employee.count({ where });
     const employees = await prisma.employee.findMany({

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useSiteContext } from '@/context/SiteContext';
 import TreeBuilder, { TreeNode, flattenTree } from '@/components/TreeBuilder';
 import { Cpu, Plus, Trash2, ChevronRight, Activity, Sliders, CheckCircle2, ArrowRight, Edit } from 'lucide-react';
 
@@ -17,12 +18,23 @@ interface MachineTreeItem {
 }
 
 export default function MachinesMasterPage() {
+  const { activeSiteId, setActiveSiteId } = useSiteContext();
   const [viewMode, setViewMode] = useState<'TREE' | 'WIZARD'>('TREE');
   const [treeData, setTreeData] = useState<MachineTreeItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [sites, setSites] = useState<any[]>([]);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>('');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(activeSiteId || '');
   const [warehouses, setWarehouses] = useState<any[]>([]);
+
+  // Sync selectedSiteId with global SiteContext
+  useEffect(() => {
+    if (activeSiteId) {
+      setSelectedSiteId(activeSiteId);
+      setWizardSiteId(activeSiteId);
+    } else {
+      setSelectedSiteId('');
+    }
+  }, [activeSiteId]);
 
   // Edit Node Modal State
   const [editingNode, setEditingNode] = useState<MachineTreeItem | null>(null);
@@ -72,7 +84,7 @@ export default function MachinesMasterPage() {
         const result = await siteRes.json();
         const list = result.data || [];
         setSites(list);
-        if (list.length > 0) {
+        if (list.length > 0 && !activeSiteId) {
           setSelectedSiteId(list[0].id);
           setWizardSiteId(list[0].id);
         }
@@ -320,8 +332,12 @@ export default function MachinesMasterPage() {
               <span className="font-semibold text-slate-700">Filter by Plant Site:</span>
               <select
                 value={selectedSiteId}
-                onChange={(e) => setSelectedSiteId(e.target.value)}
-                className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E0E3E8] rounded-[4px] font-semibold text-slate-800 focus:outline-none"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedSiteId(val);
+                  setActiveSiteId(val || null);
+                }}
+                className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E0E3E8] rounded-[4px] font-semibold text-slate-800 focus:outline-none cursor-pointer"
               >
                 <option value="">All Sites</option>
                 {sites.map((s) => (

@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
       status: s.status,
       created_at: s.createdAt,
       updated_at: s.updatedAt,
+      warehouses: s.warehouses || [],
       warehouses_count: s._count.warehouses,
       employees_count: s._count.employees,
       machines_count: s._count.machines,

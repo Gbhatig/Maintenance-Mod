@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useSiteContext } from '@/context/SiteContext';
 import DataGrid, { Column } from '@/components/DataGrid';
 import ChipMultiSelect from '@/components/ChipMultiSelect';
 import {
@@ -47,6 +48,7 @@ interface LeaveRecord {
 }
 
 export default function EmployeesMasterPage() {
+  const { activeSiteId, activeSite } = useSiteContext();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [page, setPage] = useState(1);
@@ -107,7 +109,10 @@ export default function EmployeesMasterPage() {
   const fetchEmployees = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/v1/employees?page=${page}&page_size=${pageSize}`);
+      const url = activeSiteId
+        ? `/api/v1/employees?page=${page}&page_size=${pageSize}&site_id=${activeSiteId}`
+        : `/api/v1/employees?page=${page}&page_size=${pageSize}`;
+      const res = await fetch(url);
       const result = await res.json();
       if (res.ok) {
         setEmployees(result.data || []);
@@ -141,7 +146,7 @@ export default function EmployeesMasterPage() {
   useEffect(() => {
     fetchEmployees();
     fetchLookups();
-  }, [page]);
+  }, [page, activeSiteId]);
 
   const handleOpenCreate = () => {
     setEditingEmpId(null);
@@ -151,7 +156,7 @@ export default function EmployeesMasterPage() {
       email: '',
       department_id: '',
       role_id: '',
-      site_ids: [],
+      site_ids: activeSiteId ? [activeSiteId] : [],
       warehouse_ids: [],
       status: 'ACTIVE',
     });

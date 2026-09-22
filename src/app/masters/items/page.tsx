@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useSiteContext } from '@/context/SiteContext';
 import {
   RefreshCw,
   Plus,
@@ -86,10 +87,20 @@ const DEFAULT_COLUMNS: ColumnConfig[] = [
 ];
 
 export default function ItemsMasterPage() {
+  const { activeSiteId, setActiveSiteId } = useSiteContext();
   const [items, setItems] = useState<Item[]>([]);
   const [itemGroups, setItemGroups] = useState<ItemGroup[]>([]);
   const [sites, setSites] = useState<any[]>([]);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>('ALL');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(activeSiteId || 'ALL');
+
+  // Sync selectedSiteId with global SiteContext
+  useEffect(() => {
+    if (activeSiteId) {
+      setSelectedSiteId(activeSiteId);
+    } else {
+      setSelectedSiteId('ALL');
+    }
+  }, [activeSiteId]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('');
@@ -859,7 +870,11 @@ export default function ItemsMasterPage() {
           <div className="relative">
             <select
               value={selectedSiteId}
-              onChange={(e) => setSelectedSiteId(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedSiteId(val);
+                setActiveSiteId(val === 'ALL' ? null : val);
+              }}
               className="h-9 pl-8 pr-8 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-sm"
             >
               <option value="ALL">All Sites</option>
