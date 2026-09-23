@@ -117,6 +117,14 @@ export default function RootLayout({
               </Link>
 
               <Link
+                href="/masters/vendors"
+                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
+              >
+                <Building2 className="w-4 h-4 text-amber-300" />
+                <span>Vendors Master</span>
+              </Link>
+
+              <Link
                 href="/purchase-orders"
                 className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
               >

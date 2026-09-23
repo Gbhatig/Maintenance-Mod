@@ -34,6 +34,33 @@ import {
   ChevronDown,
 } from 'lucide-react';
 
+const INDIAN_STATES = [
+  { code: '27', name: 'Maharashtra' },
+  { code: '24', name: 'Gujarat' },
+  { code: '07', name: 'Delhi' },
+  { code: '29', name: 'Karnataka' },
+  { code: '33', name: 'Tamil Nadu' },
+  { code: '06', name: 'Haryana' },
+  { code: '08', name: 'Rajasthan' },
+  { code: '09', name: 'Uttar Pradesh' },
+  { code: '21', name: 'Odisha' },
+  { code: '19', name: 'West Bengal' },
+  { code: '37', name: 'Andhra Pradesh' },
+  { code: '36', name: 'Telangana' },
+  { code: '03', name: 'Punjab' },
+  { code: '23', name: 'Madhya Pradesh' },
+  { code: '22', name: 'Chhattisgarh' },
+  { code: '20', name: 'Jharkhand' },
+  { code: '05', name: 'Uttarakhand' },
+  { code: '02', name: 'Himachal Pradesh' },
+  { code: '10', name: 'Bihar' },
+  { code: '32', name: 'Kerala' },
+  { code: '18', name: 'Assam' },
+  { code: '30', name: 'Goa' },
+  { code: '01', name: 'Jammu & Kashmir' },
+  { code: '04', name: 'Chandigarh' },
+];
+
 interface Vendor {
   id: string;
   code: string;
@@ -42,6 +69,10 @@ interface Vendor {
   phone?: string | null;
   email?: string | null;
   gstin?: string | null;
+  pan?: string | null;
+  state?: string | null;
+  city?: string | null;
+  address?: string | null;
   paymentTerms?: string | null;
   currency?: string;
 }
@@ -251,6 +282,77 @@ export default function PurchaseOrdersPage() {
     ],
   });
   const [submittingPo, setSubmittingPo] = useState(false);
+
+  // Quick-Add Indian Vendor Modal
+  const [isAddVendorModalOpen, setIsAddVendorModalOpen] = useState(false);
+  const [newVendorData, setNewVendorData] = useState({
+    name: '',
+    code: '',
+    contact_person: '',
+    phone: '',
+    email: '',
+    gstin: '',
+    pan: '',
+    state: 'Maharashtra',
+    city: '',
+    address: '',
+    payment_terms: 'Net 30 Days',
+    currency: 'INR',
+  });
+  const [submittingVendor, setSubmittingVendor] = useState(false);
+
+  const handleSaveNewVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newVendorData.name.trim()) {
+      showNotification('Vendor legal name is required', 'error');
+      return;
+    }
+    setSubmittingVendor(true);
+    try {
+      const res = await fetch('/api/v1/vendors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newVendorData),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error?.message || 'Failed to create vendor');
+      }
+      const created = await res.json();
+      showNotification(`Vendor "${created.name}" registered successfully!`, 'success');
+
+      // Refresh vendors list
+      const resVendors = await fetch('/api/v1/vendors');
+      if (resVendors.ok) {
+        const d = await resVendors.json();
+        setVendors(d.data || []);
+      }
+
+      // Auto-select in current PO form
+      setNewPoData((prev) => ({ ...prev, vendor_id: created.id }));
+      setIsAddVendorModalOpen(false);
+
+      // Reset vendor modal inputs
+      setNewVendorData({
+        name: '',
+        code: '',
+        contact_person: '',
+        phone: '',
+        email: '',
+        gstin: '',
+        pan: '',
+        state: 'Maharashtra',
+        city: '',
+        address: '',
+        payment_terms: 'Net 30 Days',
+        currency: 'INR',
+      });
+    } catch (err: any) {
+      showNotification(err.message || 'Error creating vendor', 'error');
+    } finally {
+      setSubmittingVendor(false);
+    }
+  };
 
   // Toast notification
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -1763,22 +1865,70 @@ export default function PurchaseOrdersPage() {
               {/* Header Fields */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    Vendor <span className="text-rose-500">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-medium text-slate-700">
+                      Vendor <span className="text-rose-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddVendorModalOpen(true)}
+                      className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-0.5 hover:underline"
+                    >
+                      <Plus className="w-3 h-3" /> Add Indian Vendor
+                    </button>
+                  </div>
                   <select
                     required
                     value={newPoData.vendor_id}
-                    onChange={(e) => setNewPoData({ ...newPoData, vendor_id: e.target.value })}
+                    onChange={(e) => {
+                      const selId = e.target.value;
+                      const sel = vendors.find((v) => v.id === selId);
+                      setNewPoData({
+                        ...newPoData,
+                        vendor_id: selId,
+                        ...(sel?.paymentTerms ? { payment_terms: sel.paymentTerms } : {}),
+                      });
+                    }}
                     className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="">Select Vendor</option>
                     {vendors.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.name} ({v.code})
+                        {v.name} ({v.code}){v.gstin ? ` [GST: ${v.gstin}]` : ''}
                       </option>
                     ))}
                   </select>
+                  {newPoData.vendor_id && (() => {
+                    const sel = vendors.find((v) => v.id === newPoData.vendor_id);
+                    if (!sel) return null;
+                    return (
+                      <div className="mt-1.5 p-2 bg-blue-50/70 border border-blue-100 rounded text-[11px] text-slate-600 space-y-0.5">
+                        <div className="font-semibold text-blue-900">{sel.name}</div>
+                        {sel.gstin && (
+                          <div className="font-mono text-[10px] text-slate-800">
+                            <span className="font-sans font-medium text-slate-500 mr-1">GSTIN:</span>
+                            {sel.gstin}
+                          </div>
+                        )}
+                        {sel.pan && (
+                          <div className="font-mono text-[10px] text-slate-800">
+                            <span className="font-sans font-medium text-slate-500 mr-1">PAN:</span>
+                            {sel.pan}
+                          </div>
+                        )}
+                        {sel.state && (
+                          <div>
+                            <span className="text-slate-500">State:</span> {sel.state} {sel.city ? `(${sel.city})` : ''}
+                          </div>
+                        )}
+                        {sel.phone && (
+                          <div>
+                            <span className="text-slate-500">Phone:</span> {sel.phone}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -2006,6 +2156,234 @@ export default function PurchaseOrdersPage() {
                 >
                   {submittingPo && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                   <span>Issue Purchase Order</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* QUICK ADD INDIAN VENDOR MODAL                                            */}
+      {/* ========================================================================= */}
+      {isAddVendorModalOpen && (
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#2E3A87] to-[#1E63C4] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2">
+                  <span>🇮🇳</span>
+                  <span>Add Indian Vendor / Supplier</span>
+                </h3>
+                <p className="text-xs text-blue-100 mt-0.5">
+                  Enter statutory GSTIN, PAN, and Indian state compliance to link directly to this PO.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsAddVendorModalOpen(false)}
+                className="text-white/80 hover:text-white p-1 rounded hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleSaveNewVendor} className="p-6 space-y-4 text-xs">
+              {/* Row 1: Legal Name & Code */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Legal Business / Company Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Tata Steel BSL Ltd, Jindal Steel & Power"
+                    value={newVendorData.name}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, name: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Vendor Code</label>
+                  <input
+                    type="text"
+                    placeholder="Auto (e.g. VND-0001)"
+                    value={newVendorData.code}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, code: e.target.value.toUpperCase() })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Row 2: Indian Statutory Details (GSTIN, PAN, State) */}
+              <div className="bg-amber-50/50 border border-amber-200 rounded-lg p-3 space-y-3">
+                <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                  <span>🇮🇳</span>
+                  <span>Indian Statutory & Tax Compliance</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      GSTIN (15-digit GST)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={15}
+                      placeholder="e.g. 27AABCT3518Q1ZV"
+                      value={newVendorData.gstin}
+                      onChange={(e) => {
+                        const upper = e.target.value.toUpperCase().trim();
+                        let autoPan = newVendorData.pan;
+                        if (upper.length >= 12 && !newVendorData.pan) {
+                          if (/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(upper.substring(2, 12))) {
+                            autoPan = upper.substring(2, 12);
+                          }
+                        }
+                        setNewVendorData({ ...newVendorData, gstin: upper, pan: autoPan });
+                      }}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="text-[10px] text-slate-400">2-digit State + 10-char PAN</span>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      PAN (10-character PAN)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={10}
+                      placeholder="e.g. AABCT3518Q"
+                      value={newVendorData.pan}
+                      onChange={(e) => setNewVendorData({ ...newVendorData, pan: e.target.value.toUpperCase() })}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="text-[10px] text-slate-400">Permanent Account Number</span>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Registered State</label>
+                    <select
+                      value={newVendorData.state}
+                      onChange={(e) => setNewVendorData({ ...newVendorData, state: e.target.value })}
+                      className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                    >
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s.code} value={s.name}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 3: Address & City */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block font-medium text-slate-700 mb-1">Registered Address / Plant</label>
+                  <input
+                    type="text"
+                    placeholder="Plot No., Industrial Area, MIDC, GIDC, etc."
+                    value={newVendorData.address}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, address: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">City / District</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Pune, Jamshedpur"
+                    value={newVendorData.city}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, city: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Row 4: Contact Person, Phone, Email */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Primary Contact Person</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Rajesh Sharma"
+                    value={newVendorData.contact_person}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, contact_person: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Phone / Mobile</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. +91 98230 12345"
+                    value={newVendorData.phone}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, phone: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="sales@tatasteel.com"
+                    value={newVendorData.email}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, email: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Row 5: Payment Terms & Currency */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Payment Terms</label>
+                  <select
+                    value={newVendorData.payment_terms}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, payment_terms: e.target.value })}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="Net 30 Days">Net 30 Days</option>
+                    <option value="Net 15 Days">Net 15 Days</option>
+                    <option value="Net 45 Days">Net 45 Days</option>
+                    <option value="Net 60 Days">Net 60 Days</option>
+                    <option value="Immediate / COD">Immediate / COD</option>
+                    <option value="100% Advance">100% Advance</option>
+                    <option value="Against Delivery">Against Delivery</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Currency</label>
+                  <input
+                    type="text"
+                    disabled
+                    value="INR - Indian Rupee (₹)"
+                    className="w-full h-8 px-2.5 border border-slate-200 bg-slate-100 text-slate-600 rounded font-medium"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setIsAddVendorModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingVendor}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold shadow flex items-center gap-1.5"
+                >
+                  {submittingVendor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save & Select for PO</span>
                 </button>
               </div>
             </form>
