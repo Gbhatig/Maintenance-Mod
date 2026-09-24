@@ -34,12 +34,17 @@ export default function RootLayout({
   const [formatting, setFormatting] = useState(false);
   const [isMastersOpen, setIsMastersOpen] = useState(false);
   const mastersRef = useRef<HTMLDivElement>(null);
+  const [isInventoryOpen, setIsInventoryOpen] = useState(false);
+  const inventoryRef = useRef<HTMLDivElement>(null);
 
-  // Close Masters dropdown when clicking outside
+  // Close dropdowns when clicking outside
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (mastersRef.current && !mastersRef.current.contains(e.target as Node)) {
         setIsMastersOpen(false);
+      }
+      if (inventoryRef.current && !inventoryRef.current.contains(e.target as Node)) {
+        setIsInventoryOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -183,8 +188,9 @@ export default function RootLayout({
                     )}
                   </div>
 
-                  {/* ─── TOP-LEVEL NAV ITEMS (scrollable strip, won't clip dropdown above) ─── */}
-                  <div className="flex items-center space-x-1 overflow-x-auto flex-1 min-w-0">
+                  {/* ─── TOP-LEVEL NAV ITEMS ─── */}
+                  <div className="flex items-center space-x-1 flex-1 min-w-0">
+
                     <Link
                       href="/purchase-orders"
                       className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
@@ -193,21 +199,50 @@ export default function RootLayout({
                       <span>Indents | PO</span>
                     </Link>
 
-                    <Link
-                      href="/inventory/live"
-                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                    >
-                      <Boxes className="w-4 h-4 text-emerald-300" />
-                      <span>Live Inventory</span>
-                    </Link>
+                    {/* ─── INVENTORY DROPDOWN ─── */}
+                    <div ref={inventoryRef} className="relative flex-shrink-0">
+                      <button
+                        onClick={() => setIsInventoryOpen((prev) => !prev)}
+                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                          isInventoryOpen
+                            ? 'bg-white/10 border-[#1E63C4] text-white'
+                            : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
+                        }`}
+                      >
+                        <Boxes className="w-4 h-4 text-emerald-300" />
+                        <span>Inventory</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                            isInventoryOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
 
-                    <Link
-                      href="/inventory/transactions"
-                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                    >
-                      <ArrowLeftRight className="w-4 h-4 text-amber-300" />
-                      <span>Transactions (GRN/MRN)</span>
-                    </Link>
+                      {/* Inventory Dropdown Panel */}
+                      {isInventoryOpen && (
+                        <div className="absolute top-full left-0 mt-0 w-56 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
+                          <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
+                            Inventory
+                          </div>
+                          <Link
+                            href="/inventory/live"
+                            onClick={() => setIsInventoryOpen(false)}
+                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                          >
+                            <Boxes className="w-4 h-4 text-emerald-300 group-hover:text-emerald-200 flex-shrink-0" />
+                            <span>Live Inventory</span>
+                          </Link>
+                          <Link
+                            href="/inventory/transactions"
+                            onClick={() => setIsInventoryOpen(false)}
+                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                          >
+                            <ArrowLeftRight className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
+                            <span>Transactions (GRN/MRN)</span>
+                          </Link>
+                        </div>
+                      )}
+                    </div>
 
                     <Link
                       href="/inventory/cutting-plans"
