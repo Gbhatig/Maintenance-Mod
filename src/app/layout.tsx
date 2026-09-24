@@ -1,9 +1,24 @@
 'use client';
 
 import './globals.css';
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { Building2, Users, Clock, Cpu, UserCheck, Shield, Trash2, AlertTriangle, Package, ShoppingCart, Boxes, ArrowLeftRight, Scissors } from 'lucide-react';
+import {
+  Building2,
+  Users,
+  Clock,
+  Cpu,
+  Shield,
+  Trash2,
+  AlertTriangle,
+  Package,
+  ShoppingCart,
+  Boxes,
+  ArrowLeftRight,
+  Scissors,
+  ChevronDown,
+  LayoutGrid,
+} from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
 import SiteSelector from '@/components/SiteSelector';
@@ -17,6 +32,19 @@ export default function RootLayout({
 }>) {
   const [isFormatModalOpen, setIsFormatModalOpen] = useState(false);
   const [formatting, setFormatting] = useState(false);
+  const [isMastersOpen, setIsMastersOpen] = useState(false);
+  const mastersRef = useRef<HTMLDivElement>(null);
+
+  // Close Masters dropdown when clicking outside
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (mastersRef.current && !mastersRef.current.contains(e.target as Node)) {
+        setIsMastersOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
 
   const handleFormatDatabase = async () => {
     setFormatting(true);
@@ -38,7 +66,7 @@ export default function RootLayout({
       <body className="bg-[#F5F7FB] text-slate-800 antialiased min-h-screen flex flex-col font-sans">
         <UserProvider>
           <SiteProvider>
-            {/* TOP BRAND NAV BAR (#2E3A87) */}
+            {/* TOP BRAND NAV BAR */}
             <header className="bg-[#2E3A87] text-white shadow-md sticky top-0 z-40">
               <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
                 {/* Logo */}
@@ -51,7 +79,7 @@ export default function RootLayout({
                   </span>
                 </div>
 
-                {/* Actions & Site Selector next to Active User Profile */}
+                {/* Header Actions */}
                 <div className="flex items-center space-x-2.5 text-xs">
                   <button
                     onClick={() => setIsFormatModalOpen(true)}
@@ -62,149 +90,181 @@ export default function RootLayout({
                     <span>Format Data</span>
                   </button>
 
-                  {/* PLANT CALENDAR & SCHEDULING (Holidays, Shifts, Plant Overrides) */}
+                  {/* Plant Calendar & Scheduling */}
                   <PlantCalendarModal />
 
-                  {/* SITE SELECTOR DROPDOWN (Directly next to Active User Profile) */}
+                  {/* Site Selector */}
                   <SiteSelector />
 
-                  {/* EDITABLE ACTIVE USER PROFILE (Matches screenshot, click to edit) */}
+                  {/* Active User Profile */}
                   <UserProfile />
                 </div>
               </div>
 
-          {/* SECONDARY MASTERS NAV BAR */}
-          <nav className="bg-[#232d69] border-t border-white/10">
-            <div className="max-w-7xl mx-auto px-4 flex items-center space-x-1 overflow-x-auto text-xs font-semibold">
-              <Link
-                href="/masters/sites"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Building2 className="w-4 h-4 text-blue-300" />
-                <span>Sites & Warehouses</span>
-              </Link>
+              {/* SECONDARY NAV BAR */}
+              <nav className="bg-[#232d69] border-t border-white/10 relative">
+                <div className="max-w-7xl mx-auto px-4 flex items-center space-x-1 overflow-x-auto text-xs font-semibold">
 
-              <Link
-                href="/masters/employees"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Users className="w-4 h-4 text-blue-300" />
-                <span>Employees Registry</span>
-              </Link>
+                  {/* ─── MASTERS DROPDOWN ─── */}
+                  <div ref={mastersRef} className="relative flex-shrink-0">
+                    <button
+                      onClick={() => setIsMastersOpen((prev) => !prev)}
+                      className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                        isMastersOpen
+                          ? 'bg-white/10 border-[#1E63C4] text-white'
+                          : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
+                      }`}
+                    >
+                      <LayoutGrid className="w-4 h-4 text-indigo-300" />
+                      <span>Masters</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                          isMastersOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
 
-              <Link
-                href="/masters/shifts"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Clock className="w-4 h-4 text-blue-300" />
-                <span>Plant Shifts</span>
-              </Link>
+                    {/* Dropdown Panel */}
+                    {isMastersOpen && (
+                      <div className="absolute top-full left-0 mt-0 w-60 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-50 overflow-hidden">
+                        <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
+                          Master Data
+                        </div>
+                        <Link
+                          href="/masters/sites"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Building2 className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                          <span>Sites &amp; Warehouses</span>
+                        </Link>
+                        <Link
+                          href="/masters/employees"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Users className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                          <span>Employees Registry</span>
+                        </Link>
+                        <Link
+                          href="/masters/shifts"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Clock className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                          <span>Plant Shifts</span>
+                        </Link>
+                        <Link
+                          href="/masters/machines"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Cpu className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                          <span>Machines &amp; Parameters</span>
+                        </Link>
+                        <Link
+                          href="/masters/items"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Package className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                          <span>Item Group | Items</span>
+                        </Link>
+                        <div className="border-t border-white/10" />
+                        <Link
+                          href="/masters/vendors"
+                          onClick={() => setIsMastersOpen(false)}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <Building2 className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
+                          <span>Vendors Master</span>
+                        </Link>
+                      </div>
+                    )}
+                  </div>
 
-              <Link
-                href="/masters/machines"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Cpu className="w-4 h-4 text-blue-300" />
-                <span>Machines & Parameters</span>
-              </Link>
+                  {/* ─── TOP-LEVEL NAV ITEMS ─── */}
+                  <Link
+                    href="/purchase-orders"
+                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                  >
+                    <ShoppingCart className="w-4 h-4 text-blue-300" />
+                    <span>Indents | PO</span>
+                  </Link>
 
-              <Link
-                href="/masters/items"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Package className="w-4 h-4 text-blue-300" />
-                <span>Item Group | Items</span>
-              </Link>
+                  <Link
+                    href="/inventory/live"
+                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                  >
+                    <Boxes className="w-4 h-4 text-emerald-300" />
+                    <span>Live Inventory</span>
+                  </Link>
 
-              <Link
-                href="/masters/vendors"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Building2 className="w-4 h-4 text-amber-300" />
-                <span>Vendors Master</span>
-              </Link>
+                  <Link
+                    href="/inventory/transactions"
+                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                  >
+                    <ArrowLeftRight className="w-4 h-4 text-amber-300" />
+                    <span>Transactions (GRN/MRN)</span>
+                  </Link>
 
-              <Link
-                href="/purchase-orders"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <ShoppingCart className="w-4 h-4 text-blue-300" />
-                <span>Indents | PO</span>
-              </Link>
+                  <Link
+                    href="/inventory/cutting-plans"
+                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                  >
+                    <Scissors className="w-4 h-4 text-purple-300" />
+                    <span>Shopfloor &amp; Cutting</span>
+                  </Link>
 
-              <Link
-                href="/inventory/live"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Boxes className="w-4 h-4 text-emerald-300" />
-                <span>Live Inventory</span>
-              </Link>
+                  <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10 flex-shrink-0">
+                    <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Phase 2: Live Inventory &amp; Production Operations Active</span>
+                  </div>
+                </div>
+              </nav>
+            </header>
 
-              <Link
-                href="/inventory/transactions"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <ArrowLeftRight className="w-4 h-4 text-amber-300" />
-                <span>Transactions (GRN/MRN)</span>
-              </Link>
+            {/* MAIN CONTENT AREA */}
+            <main className="flex-1">{children}</main>
 
-              <Link
-                href="/inventory/cutting-plans"
-                className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors"
-              >
-                <Scissors className="w-4 h-4 text-purple-300" />
-                <span>Shopfloor & Cutting</span>
-              </Link>
+            {/* FORMAT DATABASE CONFIRMATION MODAL */}
+            {isFormatModalOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+                <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-md shadow-2xl p-6 space-y-4">
+                  <div className="flex items-center space-x-3 text-red-600">
+                    <AlertTriangle className="w-6 h-6 shrink-0 text-[#D93025]" />
+                    <h3 className="text-base font-bold text-slate-900">Format All ERP Data?</h3>
+                  </div>
 
-              <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10">
-                <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Phase 2: Live Inventory & Production Operations Active</span>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    This action will permanently delete all records across Sites, Warehouses, Employees, Shifts, Machines, and Audit Logs.
+                  </p>
+
+                  <div className="flex justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
+                    <button
+                      type="button"
+                      onClick={() => setIsFormatModalOpen(false)}
+                      className="px-4 py-2 border border-[#E0E3E8] text-slate-600 rounded-[4px] text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFormatDatabase}
+                      disabled={formatting}
+                      className="px-5 py-2 bg-[#D93025] hover:bg-red-700 text-white font-bold rounded-[4px] text-xs"
+                    >
+                      {formatting ? 'Formatting...' : 'Yes, Format Database'}
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </nav>
-        </header>
+            )}
 
-        {/* MAIN CONTENT AREA */}
-        <main className="flex-1">{children}</main>
-
-        {/* FORMAT DATABASE CONFIRMATION MODAL */}
-        {isFormatModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-            <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-md shadow-2xl p-6 space-y-4">
-              <div className="flex items-center space-x-3 text-red-600">
-                <AlertTriangle className="w-6 h-6 shrink-0 text-[#D93025]" />
-                <h3 className="text-base font-bold text-slate-900">Format All ERP Data?</h3>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                This action will permanently delete all records across Sites, Warehouses, Employees, Shifts, Machines, and Audit Logs.
-              </p>
-
-              <div className="flex justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
-                <button
-                  type="button"
-                  onClick={() => setIsFormatModalOpen(false)}
-                  className="px-4 py-2 border border-[#E0E3E8] text-slate-600 rounded-[4px] text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFormatDatabase}
-                  disabled={formatting}
-                  className="px-5 py-2 bg-[#D93025] hover:bg-red-700 text-white font-bold rounded-[4px] text-xs"
-                >
-                  {formatting ? 'Formatting...' : 'Yes, Format Database'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* FOOTER */}
-        <footer className="bg-white border-t border-[#E0E3E8] py-3 text-center text-xs text-slate-400">
-          Manufacturing Module Masters Foundation v2.0 • Full Editability & Formatting Enabled
-        </footer>
+            {/* FOOTER */}
+            <footer className="bg-white border-t border-[#E0E3E8] py-3 text-center text-xs text-slate-400">
+              Manufacturing Module Masters Foundation v2.0 • Full Editability &amp; Formatting Enabled
+            </footer>
           </SiteProvider>
         </UserProvider>
       </body>
