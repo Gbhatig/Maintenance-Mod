@@ -102,10 +102,10 @@ export default function RootLayout({
               </div>
 
               {/* SECONDARY NAV BAR */}
-              <nav className="bg-[#232d69] border-t border-white/10 relative">
-                <div className="max-w-7xl mx-auto px-4 flex items-center space-x-1 overflow-x-auto text-xs font-semibold">
+              <nav className="bg-[#232d69] border-t border-white/10">
+                <div className="max-w-7xl mx-auto px-4 flex items-center text-xs font-semibold">
 
-                  {/* ─── MASTERS DROPDOWN ─── */}
+                  {/* ─── MASTERS DROPDOWN (must be outside overflow-x-auto so it can show) ─── */}
                   <div ref={mastersRef} className="relative flex-shrink-0">
                     <button
                       onClick={() => setIsMastersOpen((prev) => !prev)}
@@ -126,7 +126,7 @@ export default function RootLayout({
 
                     {/* Dropdown Panel */}
                     {isMastersOpen && (
-                      <div className="absolute top-full left-0 mt-0 w-60 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-50 overflow-hidden">
+                      <div className="absolute top-full left-0 mt-0 w-60 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
                         <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                           Master Data
                         </div>
@@ -183,43 +183,46 @@ export default function RootLayout({
                     )}
                   </div>
 
-                  {/* ─── TOP-LEVEL NAV ITEMS ─── */}
-                  <Link
-                    href="/purchase-orders"
-                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                  >
-                    <ShoppingCart className="w-4 h-4 text-blue-300" />
-                    <span>Indents | PO</span>
-                  </Link>
+                  {/* ─── TOP-LEVEL NAV ITEMS (scrollable strip, won't clip dropdown above) ─── */}
+                  <div className="flex items-center space-x-1 overflow-x-auto flex-1 min-w-0">
+                    <Link
+                      href="/purchase-orders"
+                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                    >
+                      <ShoppingCart className="w-4 h-4 text-blue-300" />
+                      <span>Indents | PO</span>
+                    </Link>
 
-                  <Link
-                    href="/inventory/live"
-                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                  >
-                    <Boxes className="w-4 h-4 text-emerald-300" />
-                    <span>Live Inventory</span>
-                  </Link>
+                    <Link
+                      href="/inventory/live"
+                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                    >
+                      <Boxes className="w-4 h-4 text-emerald-300" />
+                      <span>Live Inventory</span>
+                    </Link>
 
-                  <Link
-                    href="/inventory/transactions"
-                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                  >
-                    <ArrowLeftRight className="w-4 h-4 text-amber-300" />
-                    <span>Transactions (GRN/MRN)</span>
-                  </Link>
+                    <Link
+                      href="/inventory/transactions"
+                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                    >
+                      <ArrowLeftRight className="w-4 h-4 text-amber-300" />
+                      <span>Transactions (GRN/MRN)</span>
+                    </Link>
 
-                  <Link
-                    href="/inventory/cutting-plans"
-                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                  >
-                    <Scissors className="w-4 h-4 text-purple-300" />
-                    <span>Shopfloor &amp; Cutting</span>
-                  </Link>
+                    <Link
+                      href="/inventory/cutting-plans"
+                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                    >
+                      <Scissors className="w-4 h-4 text-purple-300" />
+                      <span>Shopfloor &amp; Cutting</span>
+                    </Link>
 
-                  <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10 flex-shrink-0">
-                    <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Phase 2: Live Inventory &amp; Production Operations Active</span>
+                    <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10 flex-shrink-0">
+                      <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Phase 2: Live Inventory &amp; Production Operations Active</span>
+                    </div>
                   </div>
+
                 </div>
               </nav>
             </header>
