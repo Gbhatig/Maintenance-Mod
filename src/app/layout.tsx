@@ -18,6 +18,7 @@ import {
   Scissors,
   ChevronDown,
   LayoutGrid,
+  ClipboardList,
 } from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
@@ -36,8 +37,10 @@ export default function RootLayout({
   const mastersRef = useRef<HTMLDivElement>(null);
   const [isInventoryOpen, setIsInventoryOpen] = useState(false);
   const inventoryRef = useRef<HTMLDivElement>(null);
+  const [isOrderTrackingOpen, setIsOrderTrackingOpen] = useState(false);
+  const orderTrackingRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdowns when clicking outside
+  // Close all dropdowns when clicking outside
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (mastersRef.current && !mastersRef.current.contains(e.target as Node)) {
@@ -45,6 +48,9 @@ export default function RootLayout({
       }
       if (inventoryRef.current && !inventoryRef.current.contains(e.target as Node)) {
         setIsInventoryOpen(false);
+      }
+      if (orderTrackingRef.current && !orderTrackingRef.current.contains(e.target as Node)) {
+        setIsOrderTrackingOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -191,13 +197,43 @@ export default function RootLayout({
                   {/* ─── TOP-LEVEL NAV ITEMS ─── */}
                   <div className="flex items-center space-x-1 flex-1 min-w-0">
 
-                    <Link
-                      href="/purchase-orders"
-                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                    >
-                      <ShoppingCart className="w-4 h-4 text-blue-300" />
-                      <span>Indents | PO</span>
-                    </Link>
+                    {/* ─── ORDER TRACKING DROPDOWN ─── */}
+                    <div ref={orderTrackingRef} className="relative flex-shrink-0">
+                      <button
+                        onClick={() => setIsOrderTrackingOpen((prev) => !prev)}
+                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                          isOrderTrackingOpen
+                            ? 'bg-white/10 border-[#1E63C4] text-white'
+                            : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
+                        }`}
+                      >
+                        <ClipboardList className="w-4 h-4 text-blue-300" />
+                        <span>Order Tracking</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                            isOrderTrackingOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {/* Order Tracking Dropdown Panel */}
+                      {isOrderTrackingOpen && (
+                        <div className="absolute top-full left-0 mt-0 w-52 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
+                          <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
+                            Order Tracking
+                          </div>
+                          <Link
+                            href="/purchase-orders"
+                            onClick={() => setIsOrderTrackingOpen(false)}
+                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                          >
+                            <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+                            <span>Indents | PO</span>
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+
 
                     {/* ─── INVENTORY DROPDOWN ─── */}
                     <div ref={inventoryRef} className="relative flex-shrink-0">
