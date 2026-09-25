@@ -1,0 +1,13 @@
+Dockerfile
+.dockerignore
+node_modules
+npm-debug.log
+README.md
+.next
+.git
+MM_Development_Document.docx
+MM_Development_Document.md
+Manufacturing_ERP_UI_Overview.pptx
+maintenance-mod.zip
+CHAT_LOG.md
+chat_log.md.txt

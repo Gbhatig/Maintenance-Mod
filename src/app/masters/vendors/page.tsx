@@ -23,7 +23,7 @@ import {
   Building,
 } from 'lucide-react';
 
-export const INDIAN_STATES = [
+const INDIAN_STATES = [
   { code: '27', name: 'Maharashtra' },
   { code: '24', name: 'Gujarat' },
   { code: '07', name: 'Delhi' },
