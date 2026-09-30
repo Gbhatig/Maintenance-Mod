@@ -19,6 +19,7 @@ import {
   ChevronDown,
   LayoutGrid,
   ClipboardList,
+  LayoutDashboard,
 } from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
@@ -115,6 +116,15 @@ export default function RootLayout({
               {/* SECONDARY NAV BAR */}
               <nav className="bg-[#232d69] border-t border-white/10">
                 <div className="max-w-7xl mx-auto px-4 flex items-center text-xs font-semibold">
+
+                  {/* ─── DASHBOARD (direct link, first item) ─── */}
+                  <Link
+                    href="/dashboard"
+                    className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
+                  >
+                    <LayoutDashboard className="w-4 h-4 text-sky-300" />
+                    <span>Dashboard</span>
+                  </Link>
 
                   {/* ─── MASTERS DROPDOWN (must be outside overflow-x-auto so it can show) ─── */}
                   <div ref={mastersRef} className="relative flex-shrink-0">
