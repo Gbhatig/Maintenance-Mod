@@ -76,7 +76,21 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/v1/sites?page_size=100');
       if (res.ok) {
         const json = await res.json();
-        setSites(json.data || []);
+        const loadedSites: Site[] = json.data || [];
+        setSites(loadedSites);
+
+        // Sanitize stale site ID from localStorage if it does not exist in DB
+        const savedSite = localStorage.getItem('mm_active_site_id');
+        if (savedSite && savedSite !== 'ALL') {
+          const exists = loadedSites.some((s) => s.id === savedSite);
+          if (!exists) {
+            const fallbackId = loadedSites.length > 0 ? loadedSites[0].id : 'ALL';
+            setSelectedSiteIdState(fallbackId);
+            try {
+              localStorage.setItem('mm_active_site_id', fallbackId);
+            } catch {}
+          }
+        }
       }
     } catch (err) {
       console.error('Error loading sites in SiteContext:', err);
@@ -133,7 +147,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       ? null
       : selectedSite.warehouses.find((w) => w.id === selectedWarehouseId) || null;
 
-  const activeSiteId = selectedSiteId === 'ALL' ? null : selectedSiteId;
+  const activeSiteId = selectedSite ? selectedSite.id : null;
   const activeWarehouseId = selectedWarehouseId === 'ALL' ? null : selectedWarehouseId;
   const setActiveSiteId = useCallback((id: string | null) => {
     setSelectedSiteId(id || 'ALL');

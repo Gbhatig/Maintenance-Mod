@@ -46,8 +46,16 @@ export async function POST(
       vendorId = firstVendor.id;
     }
 
-    // Auto-resolve site_id if not explicitly provided
-    let finalSiteId = site_id || null;
+    // Validate site_id against database to avoid Foreign Key constraint violation
+    let finalSiteId: string | null = null;
+    if (site_id && site_id !== 'ALL') {
+      const siteExists = await prisma.site.findUnique({ where: { id: site_id } });
+      if (siteExists && !siteExists.isDeleted) {
+        finalSiteId = siteExists.id;
+      }
+    }
+
+    // Auto-resolve site_id if not explicitly provided or invalid
     if (!finalSiteId && indent.items.length > 0) {
       const firstItemId = indent.items[0].itemId;
       if (firstItemId) {
@@ -55,6 +63,13 @@ export async function POST(
         if (itemRecord?.siteId) {
           finalSiteId = itemRecord.siteId;
         }
+      }
+    }
+
+    if (!finalSiteId) {
+      const defaultSite = await prisma.site.findFirst({ where: { isDeleted: false } });
+      if (defaultSite) {
+        finalSiteId = defaultSite.id;
       }
     }
 

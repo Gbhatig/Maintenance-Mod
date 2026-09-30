@@ -313,11 +313,41 @@ export async function POST(request: NextRequest) {
     const orderDiscount = parseFloat(discount) || 0;
     const computedPoTotal = Math.max(0, computedItemValue - orderDiscount + computedTaxValue);
 
+    // Validate siteId against database to prevent Foreign Key constraint violation
+    let validSiteId: string | null = null;
+    if (site_id && site_id !== 'ALL') {
+      const siteExists = await prisma.site.findUnique({
+        where: { id: site_id },
+      });
+      if (siteExists && !siteExists.isDeleted) {
+        validSiteId = siteExists.id;
+      }
+    }
+
+    // If site_id was invalid or not found, resolve from the first item
+    if (!validSiteId && items.length > 0) {
+      const firstItemId = items[0].item_id || items[0].itemId;
+      if (firstItemId) {
+        const itm = await prisma.item.findUnique({ where: { id: firstItemId } });
+        if (itm?.siteId) {
+          validSiteId = itm.siteId;
+        }
+      }
+    }
+
+    // If still unassigned, fallback to first active site in DB
+    if (!validSiteId) {
+      const defaultSite = await prisma.site.findFirst({ where: { isDeleted: false } });
+      if (defaultSite) {
+        validSiteId = defaultSite.id;
+      }
+    }
+
     const po = await prisma.purchaseOrder.create({
       data: {
         poNumber: generatedPoNo,
         vendorId: vendor_id,
-        siteId: site_id || null,
+        siteId: validSiteId,
         currency,
         linkedIndentId: linked_indent_id || null,
         linkedIndentNo: linked_indent_no || null,
