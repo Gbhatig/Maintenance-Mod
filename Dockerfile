@@ -1,9 +1,9 @@
-FROM node:24-alpine AS base
+FROM node:22-slim AS base
 
 # Install dependencies only when needed
 FROM base AS deps
-# Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
-RUN apk add --no-cache libc6-compat openssl
+# Install OpenSSL for Prisma
+RUN apt-get update -y && apt-get install -y openssl
 WORKDIR /app
 
 # Install dependencies based on the preferred package manager
@@ -12,7 +12,7 @@ RUN npm ci
 
 # Rebuild the source code only when needed
 FROM base AS builder
-RUN apk add --no-cache openssl
+RUN apt-get update -y && apt-get install -y openssl
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -27,8 +27,12 @@ RUN npm run build
 FROM base AS runner
 WORKDIR /app
 
+# Install OpenSSL in the runner as well
+RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
+
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV DATABASE_URL="mysql://root:Aps%402025@209.182.232.141:3306/maintenancemoddb"
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -42,7 +46,7 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Copy prisma and dev.db if needed for runtime, and start scripts
+# Copy prisma if needed for runtime
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 
 USER nextjs
@@ -54,5 +58,4 @@ ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
 # server.js is created by next build from the standalone output
-# https://nextjs.org/docs/pages/api-reference/next-config-js/output
 CMD ["node", "server.js"]
