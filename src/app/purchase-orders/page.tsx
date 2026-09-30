@@ -294,6 +294,53 @@ export default function PurchaseOrdersPage() {
   });
   const [submittingPo, setSubmittingPo] = useState(false);
 
+  const poComputedTotals = React.useMemo(() => {
+    let subtotal = 0;
+    let taxTotal = 0;
+    newPoData.items.forEach((item) => {
+      const q = parseFloat(item.ordered_quantity as any) || 0;
+      const p = parseFloat(item.unit_price as any) || 0;
+      const gst = parseFloat(item.gst_rate as any) || 0;
+      const base = q * p;
+      const tax = base * (gst / 100);
+      subtotal += base;
+      taxTotal += tax;
+    });
+    const disc = parseFloat(newPoData.discount as any) || 0;
+    const total = Math.max(0, subtotal - disc + taxTotal);
+    return { subtotal, taxTotal, total };
+  }, [newPoData.items, newPoData.discount]);
+
+  const handleOpenNewPoModal = () => {
+    const defaultItem = itemsCatalog[0];
+    setNewPoData({
+      po_number: '',
+      vendor_id: vendors[0]?.id || '',
+      site_id: activeSiteId || '',
+      currency: 'INR',
+      linked_indent_id: '',
+      issue_date: new Date().toISOString().split('T')[0],
+      expected_delivery_date: '',
+      payment_terms: vendors[0]?.paymentTerms || 'Net 30 Days',
+      delivery_terms: 'Door Delivery',
+      notes: '',
+      discount: 0,
+      items: [
+        {
+          item_id: defaultItem?.id || '',
+          item_code: defaultItem?.item_code || '',
+          item_name: defaultItem?.name || '',
+          unit: defaultItem?.unit || 'Pcs',
+          ordered_quantity: 100,
+          unit_price: 150,
+          discount_percent: 0,
+          gst_rate: defaultItem?.gst_rate || 18,
+        },
+      ],
+    });
+    setIsNewPoModalOpen(true);
+  };
+
   // Quick-Add Indian Vendor Modal
   const [isAddVendorModalOpen, setIsAddVendorModalOpen] = useState(false);
   const [newVendorData, setNewVendorData] = useState({
@@ -508,7 +555,11 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-indents/${indentId}/convert-to-po`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vendor_id: vendors[0]?.id }),
+        body: JSON.stringify({
+          vendor_id: vendors[0]?.id,
+          site_id: activeSiteId || null,
+          created_by: currentUser?.name || 'SAM',
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || 'Failed to convert indent');
@@ -1025,13 +1076,33 @@ export default function PurchaseOrdersPage() {
       return;
     }
 
+    if (!newPoData.items || newPoData.items.length === 0) {
+      showNotification('Please add at least one line item', 'error');
+      return;
+    }
+
+    for (const itm of newPoData.items) {
+      if (!itm.item_name && !itm.item_id) {
+        showNotification('Please select an item for each line', 'error');
+        return;
+      }
+      if (!itm.ordered_quantity || itm.ordered_quantity <= 0) {
+        showNotification(`Please enter a valid quantity for ${itm.item_name || 'item'}`, 'error');
+        return;
+      }
+      if (itm.unit_price === undefined || itm.unit_price === null || itm.unit_price <= 0) {
+        showNotification(`Please enter a valid rate / unit price (₹) for ${itm.item_name || 'item'}`, 'error');
+        return;
+      }
+    }
+
     setSubmittingPo(true);
     try {
       const selectedPi = indents.find((i) => i.id === newPoData.linked_indent_id);
       const payload = {
         po_number: newPoData.po_number,
         vendor_id: newPoData.vendor_id,
-        site_id: newPoData.site_id || null,
+        site_id: newPoData.site_id || activeSiteId || null,
         currency: newPoData.currency,
         linked_indent_id: newPoData.linked_indent_id || null,
         linked_indent_no: selectedPi?.indentNumber || selectedPi?.indent_number || null,
@@ -1187,7 +1258,7 @@ export default function PurchaseOrdersPage() {
 
             {/* + NEW Button (Navy Blue) */}
             <button
-              onClick={() => setIsNewPoModalOpen(true)}
+              onClick={handleOpenNewPoModal}
               className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1611,7 +1682,7 @@ export default function PurchaseOrdersPage() {
                 No purchase orders found matching this filter. You can create a new purchase order.
               </p>
               <button
-                onClick={() => setIsNewPoModalOpen(true)}
+                onClick={handleOpenNewPoModal}
                 className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded shadow flex items-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
@@ -2249,8 +2320,11 @@ export default function PurchaseOrdersPage() {
                               updated[idx].item_id = found.id;
                               updated[idx].item_code = found.item_code;
                               updated[idx].item_name = found.name;
-                              updated[idx].unit = found.unit;
+                              updated[idx].unit = found.unit || 'Pcs';
                               updated[idx].gst_rate = found.gst_rate || 18;
+                              if (!updated[idx].unit_price || updated[idx].unit_price <= 0) {
+                                updated[idx].unit_price = 150;
+                              }
                             } else {
                               updated[idx].item_id = '';
                             }
@@ -2368,6 +2442,28 @@ export default function PurchaseOrdersPage() {
                     onChange={(e) => setNewPoData({ ...newPoData, notes: e.target.value })}
                     className="w-full h-8 px-2 border border-slate-300 rounded"
                   />
+                </div>
+              </div>
+
+              {/* Live Order Financial Summary */}
+              <div className="bg-blue-50/60 border border-blue-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-4">
+                <div className="text-slate-600 font-medium text-xs">
+                  <span>Order Summary:</span>{' '}
+                  <strong className="text-slate-800">{newPoData.items.length} line item(s)</strong>
+                </div>
+                <div className="flex items-center gap-5 font-mono text-xs">
+                  <div>
+                    <span className="text-slate-500 mr-1.5 font-sans">Item Value:</span>
+                    <span className="font-semibold text-slate-800">{formatINR(poComputedTotals.subtotal)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 mr-1.5 font-sans">GST (18%):</span>
+                    <span className="font-semibold text-slate-800">{formatINR(poComputedTotals.taxTotal)}</span>
+                  </div>
+                  <div className="bg-white border border-blue-300 text-blue-900 px-3 py-1 rounded shadow-xs">
+                    <span className="text-blue-700 mr-1.5 font-sans text-xs font-bold">PO Total:</span>
+                    <span className="font-bold text-sm text-blue-950">{formatINR(poComputedTotals.total)}</span>
+                  </div>
                 </div>
               </div>
 

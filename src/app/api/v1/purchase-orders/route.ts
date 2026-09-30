@@ -22,56 +22,65 @@ export async function GET(request: NextRequest) {
     const qClosedReason = searchParams.get('q_closed_reason');
     const qStatus = searchParams.get('q_status');
 
-    // Build base where clause
-    const where: any = { isDeleted: false };
+    // Build robust where clause using AND array to avoid OR collisions
+    const andClauses: any[] = [{ isDeleted: false }];
 
     if (status && status !== 'ALL') {
-      where.status = status;
+      andClauses.push({ status });
     }
 
     if (siteId && siteId !== 'ALL') {
-      where.siteId = siteId;
+      andClauses.push({
+        OR: [
+          { siteId: siteId },
+          { siteId: null },
+        ],
+      });
     }
 
     if (vendorId) {
-      where.vendorId = vendorId;
+      andClauses.push({ vendorId });
     }
 
     if (q) {
-      where.OR = [
-        { poNumber: { contains: q } },
-        { vendor: { name: { contains: q } } },
-        { linkedIndentNo: { contains: q } },
-        { notes: { contains: q } },
-      ];
+      andClauses.push({
+        OR: [
+          { poNumber: { contains: q } },
+          { vendor: { name: { contains: q } } },
+          { linkedIndentNo: { contains: q } },
+          { notes: { contains: q } },
+        ],
+      });
     }
 
-    if (qPoNumber) {
-      where.poNumber = { contains: qPoNumber };
-    }
-    if (qVendor) {
-      where.vendor = { name: { contains: qVendor } };
-    }
-    if (qApprovedBy) {
-      where.approvedBy = { contains: qApprovedBy };
-    }
-    if (qClosedBy) {
-      where.closedBy = { contains: qClosedBy };
-    }
-    if (qClosedReason) {
-      where.closedReason = { contains: qClosedReason };
-    }
-    if (qStatus) {
-      where.status = { contains: qStatus };
-    }
+    if (qPoNumber) andClauses.push({ poNumber: { contains: qPoNumber } });
+    if (qVendor) andClauses.push({ vendor: { name: { contains: qVendor } } });
+    if (qApprovedBy) andClauses.push({ approvedBy: { contains: qApprovedBy } });
+    if (qClosedBy) andClauses.push({ closedBy: { contains: qClosedBy } });
+    if (qClosedReason) andClauses.push({ closedReason: { contains: qClosedReason } });
+    if (qStatus) andClauses.push({ status: { contains: qStatus } });
 
-    // Dynamic counts for status pills
+    const where: any = { AND: andClauses };
+
+    // Dynamic counts for status pills (respecting site filter)
+    const baseCountWhere: any = {
+      isDeleted: false,
+      ...(siteId && siteId !== 'ALL'
+        ? {
+            OR: [
+              { siteId: siteId },
+              { siteId: null },
+            ],
+          }
+        : {}),
+    };
+
     const [allCount, issuedCount, partialCount, receivedCount, cancelledCount] = await Promise.all([
-      prisma.purchaseOrder.count({ where: { isDeleted: false } }),
-      prisma.purchaseOrder.count({ where: { isDeleted: false, status: 'ISSUED' } }),
-      prisma.purchaseOrder.count({ where: { isDeleted: false, status: 'PARTIALLY_RECEIVED' } }),
-      prisma.purchaseOrder.count({ where: { isDeleted: false, status: 'RECEIVED' } }),
-      prisma.purchaseOrder.count({ where: { isDeleted: false, status: 'CANCELLED' } }),
+      prisma.purchaseOrder.count({ where: baseCountWhere }),
+      prisma.purchaseOrder.count({ where: { ...baseCountWhere, status: 'ISSUED' } }),
+      prisma.purchaseOrder.count({ where: { ...baseCountWhere, status: 'PARTIALLY_RECEIVED' } }),
+      prisma.purchaseOrder.count({ where: { ...baseCountWhere, status: 'RECEIVED' } }),
+      prisma.purchaseOrder.count({ where: { ...baseCountWhere, status: 'CANCELLED' } }),
     ]);
 
     const statusCounts = {

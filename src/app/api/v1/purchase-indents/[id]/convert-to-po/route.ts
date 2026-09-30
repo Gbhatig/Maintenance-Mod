@@ -8,7 +8,14 @@ export async function POST(
   try {
     const { id } = params;
     const body = await request.json().catch(() => ({}));
-    const { vendor_id, delivery_date, payment_terms = 'Net 30 Days' } = body;
+    const {
+      vendor_id,
+      site_id,
+      delivery_date,
+      payment_terms = 'Net 30 Days',
+      created_by = 'SAM',
+      updated_by = 'SAM',
+    } = body;
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
@@ -37,6 +44,18 @@ export async function POST(
         );
       }
       vendorId = firstVendor.id;
+    }
+
+    // Auto-resolve site_id if not explicitly provided
+    let finalSiteId = site_id || null;
+    if (!finalSiteId && indent.items.length > 0) {
+      const firstItemId = indent.items[0].itemId;
+      if (firstItemId) {
+        const itemRecord = await prisma.item.findUnique({ where: { id: firstItemId } });
+        if (itemRecord?.siteId) {
+          finalSiteId = itemRecord.siteId;
+        }
+      }
     }
 
     const poCount = await prisma.purchaseOrder.count();
@@ -74,6 +93,7 @@ export async function POST(
       data: {
         poNumber,
         vendorId,
+        siteId: finalSiteId,
         linkedIndentId: indent.id,
         linkedIndentNo: indent.indentNumber,
         issueDate: new Date(),
@@ -84,6 +104,8 @@ export async function POST(
         poTotal,
         netValue: poTotal,
         status: 'ISSUED',
+        createdBy: created_by,
+        updatedBy: updated_by,
         items: {
           create: poItemInputs,
         },
