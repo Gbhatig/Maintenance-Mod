@@ -217,7 +217,7 @@ export default function DashboardPage() {
                 <Pie data={poStatus} cx="50%" cy="42%" innerRadius={50} outerRadius={82} paddingAngle={3} dataKey="value">
                   {poStatus.map((e, i) => <Cell key={i} fill={PO_STATUS_COLOR[e.name] ?? COLORS[i % COLORS.length]} />)}
                 </Pie>
-                <Tooltip formatter={(v: number) => [v, 'Orders']} />
+                <Tooltip formatter={(v: any) => [v ?? 0, 'Orders']} />
                 <Legend wrapperStyle={{ fontSize:10 }} />
               </PieChart>
             </ResponsiveContainer>
@@ -265,7 +265,7 @@ export default function DashboardPage() {
                 <Pie data={indentStatus} cx="50%" cy="42%" innerRadius={42} outerRadius={70} paddingAngle={3} dataKey="value">
                   {indentStatus.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
-                <Tooltip formatter={(v: number) => [v, 'Indents']} />
+                <Tooltip formatter={(v: any) => [v ?? 0, 'Indents']} />
                 <Legend wrapperStyle={{ fontSize:10 }} />
               </PieChart>
             </ResponsiveContainer>
@@ -299,7 +299,7 @@ export default function DashboardPage() {
               >
                 <RadialBar dataKey="value" label={{ position:'insideStart', fill:'#fff', fontSize:9 }} />
                 <Legend iconType="circle" wrapperStyle={{ fontSize:10 }} />
-                <Tooltip formatter={(v: number) => [v, 'Machines']} />
+                <Tooltip formatter={(v: any) => [v ?? 0, 'Machines']} />
               </RadialBarChart>
             </ResponsiveContainer>
           </Card>

@@ -22,10 +22,11 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const [allCount, forApprovalCount, issuedCount, partialCount, receivedCount, rejectedCount] =
+    const [allCount, forApprovalCount, approvedCount, issuedCount, partialCount, receivedCount, rejectedCount] =
       await Promise.all([
         prisma.purchaseIndent.count({ where: { isDeleted: false } }),
         prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'FOR_APPROVAL' } }),
+        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'APPROVED' } }),
         prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'ISSUED' } }),
         prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'PARTIALLY_RECEIVED' } }),
         prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'RECEIVED' } }),
@@ -51,26 +52,40 @@ export async function GET(request: NextRequest) {
       const linkedPo = ind.purchaseOrders[0] || null;
       return {
         id: ind.id,
+        indentNumber: ind.indentNumber,
         indent_number: ind.indentNumber,
+        indentType: ind.indentType,
         indent_type: ind.indentType,
+        startDate: ind.startDate,
         start_date: ind.startDate,
+        endDate: ind.endDate,
         end_date: ind.endDate,
         department: ind.department,
+        requiredBy: ind.requiredBy || ind.requiredDate,
         required_by: ind.requiredBy || ind.requiredDate,
+        requestedBy: ind.requestedBy,
         requested_by: ind.requestedBy,
+        approvedBy: ind.approvedBy,
         approved_by: ind.approvedBy,
+        salesOrder: ind.salesOrder,
         sales_order: ind.salesOrder,
         status: ind.status,
         remarks: ind.remarks || ind.notes,
+        notes: ind.notes || ind.remarks,
         linked_po_id: linkedPo?.id || null,
         linked_po_number: linkedPo?.poNumber || null,
         items_count: ind.items.length,
         items: ind.items.map((it) => ({
           id: it.id,
+          itemId: it.itemId,
           item_id: it.itemId,
+          itemCode: it.itemCode,
           item_code: it.itemCode,
+          itemName: it.itemName,
           item_name: it.itemName,
+          qtyAlt: it.qtyAlt,
           qty_alt: it.qtyAlt,
+          qtyPrimary: it.qtyPrimary,
           qty_primary: it.qtyPrimary,
           remarks: it.remarks,
         })),
@@ -83,6 +98,7 @@ export async function GET(request: NextRequest) {
       status_counts: {
         all: allCount,
         for_approval: forApprovalCount,
+        approved: approvedCount,
         issued: issuedCount,
         partially_received: partialCount,
         received: receivedCount,

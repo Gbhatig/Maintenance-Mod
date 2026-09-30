@@ -79,9 +79,17 @@ interface Vendor {
 
 interface PurchaseIndent {
   id: string;
-  indentNumber: string;
-  requestedBy: string;
+  indentNumber?: string;
+  indent_number?: string;
+  requestedBy?: string;
+  requested_by?: string;
   department?: string | null;
+  status?: string;
+  remarks?: string | null;
+  notes?: string | null;
+  linked_po_id?: string | null;
+  linked_po_number?: string | null;
+  items?: any[];
 }
 
 interface Item {
@@ -195,6 +203,7 @@ export default function PurchaseOrdersPage() {
   const [indentStatusCounts, setIndentStatusCounts] = useState({
     all: 0,
     for_approval: 0,
+    approved: 0,
     issued: 0,
     partially_received: 0,
     received: 0,
@@ -511,6 +520,123 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const handleDeleteIndent = async (indentId: string, indentNo: string) => {
+    if (!window.confirm(`Are you sure you want to delete Purchase Indent ${indentNo}? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/v1/purchase-indents/${indentId}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to delete indent');
+      }
+      showNotification(data.message || `Purchase Indent ${indentNo} deleted successfully`);
+      if (viewingIndent?.id === indentId) {
+        setViewingIndent(null);
+      }
+      fetchIndents();
+      fetchPrerequisites();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleApproveIndent = async (indentId: string) => {
+    try {
+      const res = await fetch(`/api/v1/purchase-indents/${indentId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved_by: 'Saurav Khari' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to approve indent');
+      }
+      showNotification(data.message || 'Purchase Indent approved! It is now visible in Purchase Order creation.');
+      if (viewingIndent?.id === indentId) {
+        setViewingIndent((prev: any) => (prev ? { ...prev, status: 'APPROVED' } : null));
+      }
+      fetchIndents();
+      fetchPrerequisites();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleCreatePoFromApprovedIndent = (ind: any) => {
+    const newItems = (ind.items && ind.items.length > 0)
+      ? ind.items.map((it: any) => ({
+          item_id: it.itemId || it.item_id || '',
+          item_code: it.itemCode || it.item_code || '',
+          item_name: it.itemName || it.item_name || 'Standard Item',
+          unit: 'Pcs',
+          ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || 1,
+          unit_price: 150,
+          discount_percent: 0,
+          gst_rate: 18,
+        }))
+      : [
+          {
+            item_id: '',
+            item_code: '',
+            item_name: '',
+            unit: 'Pcs',
+            ordered_quantity: 1,
+            unit_price: 0,
+            discount_percent: 0,
+            gst_rate: 18,
+          },
+        ];
+
+    setNewPoData({
+      po_number: '',
+      vendor_id: vendors[0]?.id || '',
+      site_id: activeSiteId || '',
+      currency: 'INR',
+      linked_indent_id: ind.id,
+      issue_date: new Date().toISOString().split('T')[0],
+      expected_delivery_date: '',
+      payment_terms: 'Net 30 Days',
+      delivery_terms: 'Door Delivery',
+      notes: ind.remarks || ind.notes || `Generated from Approved Indent ${ind.indent_number || ind.indentNumber}`,
+      discount: 0,
+      items: newItems,
+    });
+    setIsNewPoModalOpen(true);
+  };
+
+  const handleIndentSelectionInPo = (indentId: string) => {
+    const selectedIndent = indents.find((i: any) => i.id === indentId);
+    if (selectedIndent) {
+      const newItems = (selectedIndent.items && selectedIndent.items.length > 0)
+        ? selectedIndent.items.map((it: any) => ({
+            item_id: it.itemId || it.item_id || '',
+            item_code: it.itemCode || it.item_code || '',
+            item_name: it.itemName || it.item_name || 'Standard Item',
+            unit: 'Pcs',
+            ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || 1,
+            unit_price: 150,
+            discount_percent: 0,
+            gst_rate: 18,
+          }))
+        : newPoData.items;
+
+      setNewPoData((prev) => ({
+        ...prev,
+        linked_indent_id: indentId,
+        notes: selectedIndent.remarks || selectedIndent.notes || prev.notes,
+        items: newItems,
+      }));
+    } else {
+      setNewPoData((prev) => ({
+        ...prev,
+        linked_indent_id: '',
+      }));
+    }
+  };
+
   // Sorting
   const handleSort = (key: string) => {
     if (sortColumn === key) {
@@ -652,6 +778,13 @@ export default function PurchaseOrdersPage() {
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
             For Approval
+          </span>
+        );
+      case 'APPROVED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            Approved
           </span>
         );
       case 'ISSUED':
@@ -1134,6 +1267,18 @@ export default function PurchaseOrdersPage() {
             <span>For Approval</span>
           </button>
           <button
+            onClick={() => setIndentStatusFilter('APPROVED')}
+            className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              indentStatusFilter === 'APPROVED'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span>{indentStatusCounts.approved}</span>
+            <span>Approved</span>
+          </button>
+          <button
             onClick={() => setIndentStatusFilter('ISSUED')}
             className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
               indentStatusFilter === 'ISSUED'
@@ -1255,6 +1400,50 @@ export default function PurchaseOrdersPage() {
         </div>
       )}
 
+      {/* Approved Indents Ready for Purchase Order Banner */}
+      {activeMainTab === 'PO' && (() => {
+        const approvedInds = indents.filter(
+          (i: any) => (i.status === 'APPROVED' || i.status === 'FOR_APPROVAL') && !i.linked_po_id
+        );
+        if (approvedInds.length === 0) return null;
+        return (
+          <div className="mx-6 mt-4 p-3 bg-gradient-to-r from-blue-50 via-indigo-50 to-emerald-50 border border-blue-200 rounded-lg shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                  {approvedInds.length}
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    Approved Material Indents Ready for Purchase Order
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    These requisitions are approved and waiting for PO issuance.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto">
+                {approvedInds.slice(0, 3).map((ind: any) => (
+                  <button
+                    key={ind.id}
+                    onClick={() => handleCreatePoFromApprovedIndent(ind)}
+                    className="px-2.5 py-1 bg-white border border-blue-300 hover:border-blue-600 text-blue-800 hover:bg-blue-50 text-xs font-semibold rounded shadow-2xs flex items-center gap-1.5 transition-all flex-shrink-0"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-blue-600" />
+                    <span className="font-mono">{ind.indent_number || ind.indentNumber}</span>
+                    <span className="text-[10px] text-slate-500">({ind.department || 'Production'})</span>
+                    <span className="text-[10px] bg-blue-100 text-blue-800 px-1 py-0.5 rounded font-bold">
+                      + Generate PO
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Main Table Area */}
       <div className="flex-1 px-6 py-4 overflow-x-auto">
         <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[1100px]">
@@ -1357,22 +1546,38 @@ export default function PurchaseOrdersPage() {
                             <Eye className="w-3.5 h-3.5" />
                             <span>View</span>
                           </button>
-                          {!ind.linked_po_id && (
+                          {ind.status === 'FOR_APPROVAL' && (
                             <button
                               type="button"
-                              onClick={() => handleConvertToPo(ind.id)}
+                              onClick={() => handleApproveIndent(ind.id)}
+                              title="Approve this Indent"
+                              className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded border border-emerald-300 text-xs font-semibold flex items-center gap-1 transition-all"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Approve</span>
+                            </button>
+                          )}
+                          {!ind.linked_po_id && ind.status !== 'REJECTED_WITHDRAWN' && (
+                            <button
+                              type="button"
+                              onClick={() => handleCreatePoFromApprovedIndent(ind)}
                               disabled={convertingIndentId === ind.id}
                               title="Generate Purchase Order from this Indent"
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors"
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors"
                             >
-                              {convertingIndentId === ind.id ? (
-                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <FileText className="w-3.5 h-3.5" />
-                              )}
+                              <FileText className="w-3.5 h-3.5" />
                               <span>Create PO</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteIndent(ind.id, ind.indent_number || ind.indentNumber)}
+                            title="Delete this Indent"
+                            className="px-2 py-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded border border-slate-200 text-xs font-semibold flex items-center gap-1 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1932,19 +2137,41 @@ export default function PurchaseOrdersPage() {
                 </div>
 
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Linked PI (Indent)</label>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Linked PI (Approved Indent)
+                  </label>
                   <select
                     value={newPoData.linked_indent_id}
-                    onChange={(e) => setNewPoData({ ...newPoData, linked_indent_id: e.target.value })}
-                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono"
+                    onChange={(e) => handleIndentSelectionInPo(e.target.value)}
+                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono text-xs"
                   >
                     <option value="">None (Direct PO)</option>
-                    {indents.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.indentNumber} ({i.department})
-                      </option>
-                    ))}
+                    {indents.map((i: any) => {
+                      const no = i.indent_number || i.indentNumber;
+                      const isAppr = i.status === 'APPROVED';
+                      return (
+                        <option key={i.id} value={i.id}>
+                          {isAppr ? '✓ [APPROVED] ' : `[${i.status}] `}
+                          {no} - {i.department || 'Production'} ({i.items?.length || 0} items)
+                        </option>
+                      );
+                    })}
                   </select>
+                  {newPoData.linked_indent_id && (() => {
+                    const selInd = indents.find((i: any) => i.id === newPoData.linked_indent_id);
+                    if (!selInd) return null;
+                    return (
+                      <div className="mt-1.5 p-2 bg-emerald-50 border border-emerald-200 rounded text-[11px] text-emerald-800 flex items-center justify-between">
+                        <span>
+                          <strong>Linked to {selInd.indent_number || selInd.indentNumber}:</strong>{' '}
+                          {selInd.items?.length || 0} item(s) imported into PO lines below.
+                        </span>
+                        <span className="font-semibold text-emerald-700 uppercase text-[10px]">
+                          {selInd.status}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -2902,20 +3129,38 @@ export default function PurchaseOrdersPage() {
 
             {/* Modal Actions */}
             <div className="flex items-center justify-between border-t border-slate-200 pt-3">
-              <div>
-                {!viewingIndent.linked_po_id && (
+              <div className="flex items-center gap-2">
+                {viewingIndent.status === 'FOR_APPROVAL' && (
                   <button
-                    onClick={() => {
-                      handleConvertToPo(viewingIndent.id);
-                      setViewingIndent(null);
-                    }}
-                    disabled={convertingIndentId === viewingIndent.id}
+                    type="button"
+                    onClick={() => handleApproveIndent(viewingIndent.id)}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
                   >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Convert to Purchase Order</span>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Approve Indent</span>
                   </button>
                 )}
+                {!viewingIndent.linked_po_id && viewingIndent.status !== 'REJECTED_WITHDRAWN' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCreatePoFromApprovedIndent(viewingIndent);
+                      setViewingIndent(null);
+                    }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Create Purchase Order</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDeleteIndent(viewingIndent.id, viewingIndent.indent_number || viewingIndent.indentNumber)}
+                  className="px-3 py-2 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Indent</span>
+                </button>
               </div>
               <button
                 type="button"

@@ -96,11 +96,64 @@ export default function TransactionsPage() {
   const [submittingForm, setSubmittingForm] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
-  // Notification
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 4000);
+  };
+
+  const approvedPurchaseOrders = purchaseOrdersList.filter(
+    (po) => po.status === 'ISSUED' || po.status === 'APPROVED' || po.status === 'PARTIALLY_RECEIVED'
+  );
+
+  const handleOpenInwardForPo = (po: any) => {
+    const firstItem = po.items?.[0];
+    const warehouseMatch = po.site_id
+      ? warehousesList.find((w) => w.site_id === po.site_id)
+      : warehousesList[0];
+
+    const matchedVendor = vendorsList.find((v) => v.id === po.vendor_id || v.name === po.vendor?.name);
+
+    setInwardForm({
+      partner_name: matchedVendor?.name || po.vendor?.name || vendorsList[0]?.name || '',
+      po_id: po.id,
+      sales_order: '',
+      dest_warehouse_id: warehouseMatch?.id || warehousesList[0]?.id || '',
+      item_id: firstItem?.itemId || firstItem?.item_id || itemsCatalog[0]?.id || '',
+      qty: firstItem ? (firstItem.orderedQuantity || firstItem.ordered_quantity || 100) : 100,
+      unit: firstItem?.unit || itemsCatalog[0]?.unit || 'Kg',
+      inspected_by: 'Quality In-charge',
+      truck_number: '',
+      invoice_number: `INV-${po.po_number || '001'}`,
+      mrn_type: 'STANDARD',
+    });
+    setIsInwardModalOpen(true);
+  };
+
+  const handlePoChangeInward = (poId: string) => {
+    const selectedPo = purchaseOrdersList.find((p) => p.id === poId);
+    if (selectedPo) {
+      const firstItem = selectedPo.items?.[0];
+      const warehouseMatch = selectedPo.site_id
+        ? warehousesList.find((w) => w.site_id === selectedPo.site_id)
+        : null;
+
+      setInwardForm((prev) => ({
+        ...prev,
+        po_id: poId,
+        partner_name: selectedPo.vendor?.name || prev.partner_name,
+        dest_warehouse_id: warehouseMatch?.id || prev.dest_warehouse_id,
+        item_id: firstItem?.itemId || firstItem?.item_id || prev.item_id,
+        qty: firstItem ? (firstItem.orderedQuantity || firstItem.ordered_quantity || prev.qty) : prev.qty,
+        unit: firstItem?.unit || prev.unit,
+        invoice_number: prev.invoice_number || `INV-${selectedPo.po_number}`,
+      }));
+    } else {
+      setInwardForm((prev) => ({
+        ...prev,
+        po_id: '',
+      }));
+    }
   };
 
   const fetchTransactions = async () => {
@@ -447,6 +500,45 @@ export default function TransactionsPage() {
         </div>
       </div>
 
+      {/* Approved Purchase Orders Awaiting Inward (GRN) Banner */}
+      {directionTab === 'INWARD' && approvedPurchaseOrders.length > 0 && (
+        <div className="mx-6 mt-4 p-3.5 bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 rounded-lg shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                {approvedPurchaseOrders.length}
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Approved Purchase Orders Ready for Inward (GRN)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  These purchase orders are approved. Click "+ Inward GRN" to receive stock into warehouse.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto">
+              {approvedPurchaseOrders.slice(0, 4).map((po) => (
+                <button
+                  key={po.id}
+                  type="button"
+                  onClick={() => handleOpenInwardForPo(po)}
+                  className="px-2.5 py-1 bg-white border border-emerald-300 hover:border-emerald-600 text-emerald-800 hover:bg-emerald-50 text-xs font-semibold rounded shadow-2xs flex items-center gap-1.5 transition-all flex-shrink-0"
+                >
+                  <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="font-mono">{po.po_number}</span>
+                  <span className="text-[10px] text-slate-500">({po.vendor?.name || 'Vendor'})</span>
+                  <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1 py-0.5 rounded font-bold">
+                    + Inward GRN
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Data Table */}
       <div className="p-6">
         <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
@@ -602,19 +694,43 @@ export default function TransactionsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Linked Purchase Order</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Linked Purchase Order (Approved POs)
+                  </label>
                   <select
                     value={inwardForm.po_id}
-                    onChange={(e) => setInwardForm({ ...inwardForm, po_id: e.target.value })}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono"
+                    onChange={(e) => handlePoChangeInward(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono text-xs"
                   >
-                    <option value="">None / Direct</option>
-                    {purchaseOrdersList.map((p) => (
+                    <option value="">None / Direct Inward</option>
+                    {approvedPurchaseOrders.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.po_number}
+                        ✓ [APPROVED] {p.po_number} - {p.vendor?.name || 'Vendor'} (₹{Number(p.po_total || 0).toLocaleString('en-IN')})
                       </option>
                     ))}
+                    {purchaseOrdersList
+                      .filter((p) => !approvedPurchaseOrders.some((a) => a.id === p.id))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.status}] {p.po_number} - {p.vendor?.name || 'Vendor'}
+                        </option>
+                      ))}
                   </select>
+                  {inwardForm.po_id && (() => {
+                    const selPo = purchaseOrdersList.find((p) => p.id === inwardForm.po_id);
+                    if (!selPo) return null;
+                    return (
+                      <div className="mt-1.5 p-2 bg-emerald-50 border border-emerald-200 rounded text-[11px] text-emerald-800">
+                        <div className="flex items-center justify-between font-semibold">
+                          <span>✓ Approved PO: {selPo.po_number}</span>
+                          <span className="font-mono text-emerald-700">₹{Number(selPo.po_total || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="text-slate-600 text-[10px] mt-0.5">
+                          Supplier: {selPo.vendor?.name || 'Standard Vendor'} • Status: {selPo.status}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
