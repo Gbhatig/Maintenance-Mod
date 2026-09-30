@@ -129,7 +129,7 @@ const PO_BADGE: Record<string,string> = {
 export default function DashboardPage() {
   const [data, setData] = useState<DashboardData>(FALLBACK);
   const [loading, setLoading] = useState(true);
-  const [ts, setTs] = useState(new Date());
+  const [ts, setTs] = useState<Date | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -160,7 +160,7 @@ export default function DashboardPage() {
           <div>
             <h1 className="text-base font-extrabold text-slate-900">ERP Dashboard</h1>
             <p className="text-[10px] text-slate-400">
-              Live overview • Refreshed at {ts.toLocaleTimeString('en-IN')}
+              Live overview{ts ? ` • Refreshed at ${ts.toLocaleTimeString('en-IN')}` : ''}
             </p>
           </div>
         </div>
