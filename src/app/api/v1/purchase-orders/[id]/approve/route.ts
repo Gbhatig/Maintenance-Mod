@@ -8,7 +8,7 @@ export async function POST(
   try {
     const { id } = params;
     const body = await request.json().catch(() => ({}));
-    const approvedBy = body.approved_by || 'Saurav Khari';
+    const approvedBy = body.approved_by || 'SAM';
 
     const po = await prisma.purchaseOrder.findUnique({
       where: { id },

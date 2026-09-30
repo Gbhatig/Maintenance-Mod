@@ -124,8 +124,8 @@ export async function POST(request: NextRequest) {
       department = 'Production',
       remarks,
       sales_order,
-      requested_by = 'Saurav Khari',
-      approved_by = 'Gaurav Bhati',
+      requested_by = 'SAM',
+      approved_by = 'SAM',
       items = [],
     } = body;
 

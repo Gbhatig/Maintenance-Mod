@@ -8,7 +8,7 @@ export async function POST(
   try {
     const { id } = params;
     const body = await request.json();
-    const { closed_reason, closed_by = 'Saurav Khari' } = body;
+    const { closed_reason, closed_by = 'SAM' } = body;
 
     if (!closed_reason || !closed_reason.trim()) {
       return NextResponse.json(

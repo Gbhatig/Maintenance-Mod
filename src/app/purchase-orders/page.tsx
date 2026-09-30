@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useSiteContext } from '@/context/SiteContext';
+import { useUserContext } from '@/context/UserContext';
 import {
   RefreshCw,
   Plus,
@@ -188,6 +189,7 @@ const DEFAULT_PO_COLUMNS: ColumnConfig[] = [
 
 export default function PurchaseOrdersPage() {
   const { activeSiteId, activeSite, setActiveSiteId } = useSiteContext();
+  const { currentUser } = useUserContext();
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [itemLines, setItemLines] = useState<any[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -548,7 +550,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-indents/${indentId}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved_by: 'Saurav Khari' }),
+        body: JSON.stringify({ approved_by: currentUser?.name || 'SAM' }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -933,7 +935,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-orders/${poId}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved_by: 'Saurav Khari' }),
+        body: JSON.stringify({ approved_by: currentUser?.name || 'SAM' }),
       });
       if (res.ok) {
         showNotification('Purchase order approved and issued');
@@ -967,7 +969,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-orders/${receivingPo.id}/receive`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ receipts, received_by: 'Saurav Khari' }),
+        body: JSON.stringify({ receipts, received_by: currentUser?.name || 'SAM' }),
       });
 
       if (res.ok) {
@@ -1000,7 +1002,7 @@ export default function PurchaseOrdersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           closed_reason: closedReasonInput.trim(),
-          closed_by: 'Saurav Khari',
+          closed_by: currentUser?.name || 'SAM',
         }),
       });
       if (res.ok) {
@@ -1032,7 +1034,7 @@ export default function PurchaseOrdersPage() {
         site_id: newPoData.site_id || null,
         currency: newPoData.currency,
         linked_indent_id: newPoData.linked_indent_id || null,
-        linked_indent_no: selectedPi?.indentNumber || null,
+        linked_indent_no: selectedPi?.indentNumber || selectedPi?.indent_number || null,
         issue_date: newPoData.issue_date,
         expected_delivery_date: newPoData.expected_delivery_date || null,
         payment_terms: newPoData.payment_terms,
@@ -1041,6 +1043,8 @@ export default function PurchaseOrdersPage() {
         discount: newPoData.discount,
         items: newPoData.items,
         status: 'ISSUED', // Ready issued order
+        created_by: currentUser?.name || 'SAM',
+        updated_by: currentUser?.name || 'SAM',
       };
 
       const res = await fetch('/api/v1/purchase-orders', {
@@ -1823,13 +1827,13 @@ export default function PurchaseOrdersPage() {
                             {col.key === 'created_at' && (
                               <div>
                                 <div>{formatDate(po.created_at)}</div>
-                                <div className="text-[10px] text-slate-400">by {po.created_by || 'Saurav Khari'}</div>
+                                <div className="text-[10px] text-slate-400">by {po.created_by || currentUser?.name || 'SAM'}</div>
                               </div>
                             )}
                             {col.key === 'last_updated_at' && (
                               <div>
                                 <div>{formatDate(po.updated_at)}</div>
-                                <div className="text-[10px] text-slate-400">by {po.updated_by || 'Saurav Khari'}</div>
+                                <div className="text-[10px] text-slate-400">by {po.updated_by || currentUser?.name || 'SAM'}</div>
                               </div>
                             )}
                             {col.key === 'approved_by' && (

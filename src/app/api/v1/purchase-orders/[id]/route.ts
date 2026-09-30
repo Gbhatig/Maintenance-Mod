@@ -134,7 +134,8 @@ export async function PUT(
         taxValue: updatedTaxValue,
         poTotal: updatedPoTotal,
         netValue: updatedPoTotal,
-        updatedBy: 'Saurav Khari',
+        createdBy: body.created_by !== undefined ? body.created_by : undefined,
+        updatedBy: body.updated_by || body.created_by || 'SAM',
       },
       include: {
         vendor: true,
@@ -170,3 +171,5 @@ export async function DELETE(
     );
   }
 }
+
+export { PUT as PATCH };

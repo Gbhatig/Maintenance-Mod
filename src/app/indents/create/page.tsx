@@ -13,6 +13,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useUserContext } from '@/context/UserContext';
 
 interface ItemOption {
   id: string;
@@ -35,6 +36,7 @@ interface IndentRow {
 export default function CreateIndentPage() {
   const router = useRouter();
   const { activeSiteId } = useSiteContext();
+  const { currentUser } = useUserContext();
 
   const [departments, setDepartments] = useState<any[]>([]);
   const [itemsCatalog, setItemsCatalog] = useState<ItemOption[]>([]);
@@ -158,6 +160,8 @@ export default function CreateIndentPage() {
         end_date: endDate || null,
         department,
         remarks,
+        requested_by: currentUser?.name || 'SAM',
+        approved_by: currentUser?.name || 'SAM',
         items: filledItems.map((r) => ({
           item_id: r.item_id || null,
           item_code: r.item_code,

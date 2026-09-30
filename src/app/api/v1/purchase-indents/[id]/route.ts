@@ -139,7 +139,7 @@ export async function PATCH(
   try {
     const { id } = params;
     const body = await request.json();
-    const { status, approved_by, remarks } = body;
+    const { status, approved_by, requested_by, remarks } = body;
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
@@ -155,6 +155,7 @@ export async function PATCH(
     const updateData: any = {};
     if (status) updateData.status = status;
     if (approved_by) updateData.approvedBy = approved_by;
+    if (requested_by) updateData.requestedBy = requested_by;
     if (remarks !== undefined) updateData.remarks = remarks;
 
     const updated = await prisma.purchaseIndent.update({

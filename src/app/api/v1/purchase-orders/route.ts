@@ -230,6 +230,8 @@ export async function POST(request: NextRequest) {
       items = [],
       receipt_schedules = [],
       status = 'DRAFT',
+      created_by = 'SAM',
+      updated_by = 'SAM',
     } = body;
 
     if (!vendor_id) {
@@ -321,8 +323,8 @@ export async function POST(request: NextRequest) {
         deliveryTerms: delivery_terms || 'Door Delivery',
         status,
         notes: notes || null,
-        createdBy: 'Saurav Khari',
-        updatedBy: 'Saurav Khari',
+        createdBy: created_by,
+        updatedBy: updated_by,
         items: {
           create: formattedItems,
         },

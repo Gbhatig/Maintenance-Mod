@@ -17,9 +17,9 @@ interface UserContextType {
 }
 
 const DEFAULT_USER: CurrentUser = {
-  name: 'Saurav Khari',
+  name: 'SAM',
   role: 'SUPER_ADMIN',
-  email: 'saurav.khari@foundry.com',
+  email: 'sam@foundry.com',
   empCode: 'EMP-0001',
   department: 'Administration',
 };
@@ -72,3 +72,6 @@ export function useCurrentUser() {
   }
   return context;
 }
+
+export const useUserContext = useCurrentUser;
+
