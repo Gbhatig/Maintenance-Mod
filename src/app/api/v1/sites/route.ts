@@ -39,10 +39,14 @@ export async function GET(request: NextRequest) {
       code: s.code,
       name: s.name,
       address: s.address,
+      invoice_address: s.invoiceAddress,
+      delivery_address: s.deliveryAddress,
       city: s.city,
       state: s.state,
       country: s.country,
       gst_no: s.gstNo,
+      email_id: s.emailId,
+      email: s.emailId,
       timezone: s.timezone,
       status: s.status,
       created_at: s.createdAt,
@@ -73,7 +77,18 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { name, address, city, state, country = 'IN', gst_no } = body;
+    const {
+      name,
+      address,
+      invoice_address,
+      delivery_address,
+      city,
+      state,
+      country = 'IN',
+      gst_no,
+      email_id,
+      email,
+    } = body;
 
     // Field Validation
     const fieldsErr: Record<string, string> = {};
@@ -81,6 +96,11 @@ export async function POST(request: NextRequest) {
     if (!city || !city.trim()) fieldsErr.city = 'City is required';
     if (!state || !state.trim()) fieldsErr.state = 'State is required';
     if (!country || country.length !== 2) fieldsErr.country = 'Must be a valid ISO-3166 alpha-2 code';
+
+    const resolvedEmail = (email_id || email || '').trim();
+    if (resolvedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+      fieldsErr.email_id = 'Please enter a valid email address';
+    }
 
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
@@ -119,15 +139,20 @@ export async function POST(request: NextRequest) {
     const count = await prisma.site.count();
     const code = `STE-${String(count + 1).padStart(4, '0')}`;
 
+    const resolvedAddress = address || delivery_address || invoice_address || null;
+
     const site = await prisma.site.create({
       data: {
         code,
         name: name.trim(),
-        address,
-        city,
-        state,
+        address: resolvedAddress,
+        invoiceAddress: invoice_address ? invoice_address.trim() : null,
+        deliveryAddress: delivery_address ? delivery_address.trim() : null,
+        city: city.trim(),
+        state: state.trim(),
         country: country.toUpperCase(),
-        gstNo: gst_no,
+        gstNo: gst_no ? gst_no.trim() : null,
+        emailId: resolvedEmail || null,
       },
     });
 

@@ -15,6 +15,7 @@ import {
   Layers,
   MapPin,
   ExternalLink,
+  Mail,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 
@@ -30,10 +31,13 @@ interface Site {
   code: string;
   name: string;
   address?: string;
+  invoice_address?: string;
+  delivery_address?: string;
   city?: string;
   state?: string;
   country: string;
   gst_no?: string;
+  email_id?: string;
   status: string;
   warehouses?: Warehouse[];
   warehouses_count?: number;
@@ -64,13 +68,17 @@ export default function SitesMasterPage() {
   const [formData, setFormData] = useState({
     code: '',
     name: '',
+    email_id: '',
     address: '',
+    invoice_address: '',
+    delivery_address: '',
     city: '',
     state: '',
     country: 'IN',
     gst_no: '',
     status: 'ACTIVE',
   });
+  const [sameAsInvoice, setSameAsInvoice] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -106,23 +114,42 @@ export default function SitesMasterPage() {
 
   const handleOpenCreate = () => {
     setEditingSiteId(null);
-    setFormData({ code: '', name: '', address: '', city: '', state: '', country: 'IN', gst_no: '', status: 'ACTIVE' });
+    setFormData({
+      code: '',
+      name: '',
+      email_id: '',
+      address: '',
+      invoice_address: '',
+      delivery_address: '',
+      city: '',
+      state: '',
+      country: 'IN',
+      gst_no: '',
+      status: 'ACTIVE',
+    });
+    setSameAsInvoice(false);
     setFormErrors({});
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (site: Site) => {
     setEditingSiteId(site.id);
+    const inv = site.invoice_address || '';
+    const del = site.delivery_address || site.address || '';
     setFormData({
       code: site.code,
       name: site.name,
+      email_id: site.email_id || '',
       address: site.address || '',
+      invoice_address: inv,
+      delivery_address: del,
       city: site.city || '',
       state: site.state || '',
       country: site.country || 'IN',
       gst_no: site.gst_no || '',
       status: site.status || 'ACTIVE',
     });
+    setSameAsInvoice(inv !== '' && inv === del);
     setFormErrors({});
     setIsModalOpen(true);
   };
@@ -266,13 +293,45 @@ export default function SitesMasterPage() {
             </div>
             {r.city && (
               <div className="text-[11px] text-slate-400 flex items-center gap-1">
-                <MapPin className="w-3 h-3" />
+                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
                 <span>{r.city}, {r.state || r.country}</span>
+              </div>
+            )}
+            {r.email_id && (
+              <div className="text-[11px] text-blue-600 flex items-center gap-1 font-mono">
+                <Mail className="w-3 h-3 text-blue-500 shrink-0" />
+                <span>{r.email_id}</span>
               </div>
             )}
           </div>
         );
       },
+    },
+    {
+      key: 'addresses',
+      header: 'Addresses',
+      render: (r) => (
+        <div className="space-y-1 max-w-xs text-[11px]">
+          {r.invoice_address ? (
+            <div className="text-slate-600 truncate" title={`Invoice: ${r.invoice_address}`}>
+              <span className="font-semibold text-slate-700">Inv:</span> {r.invoice_address}
+            </div>
+          ) : null}
+          {r.delivery_address ? (
+            <div className="text-slate-600 truncate" title={`Delivery: ${r.delivery_address}`}>
+              <span className="font-semibold text-slate-700">Deliv:</span> {r.delivery_address}
+            </div>
+          ) : null}
+          {!r.invoice_address && !r.delivery_address && r.address && (
+            <div className="text-slate-500 truncate" title={r.address}>
+              {r.address}
+            </div>
+          )}
+          {!r.invoice_address && !r.delivery_address && !r.address && (
+            <span className="text-slate-400 italic">No address specified</span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'status',
@@ -435,8 +494,8 @@ export default function SitesMasterPage() {
       {/* Add / Edit Site Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-lg shadow-2xl p-6 space-y-4 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between border-b border-[#E0E3E8] pb-3">
+          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl p-6 animate-in fade-in duration-200">
+            <div className="flex items-center justify-between border-b border-[#E0E3E8] pb-3 shrink-0">
               <h3 className="text-base font-bold text-[#2E3A87]">
                 {editingSiteId ? 'Edit Plant Site' : 'Add New Plant Site'}
               </h3>
@@ -444,12 +503,12 @@ export default function SitesMasterPage() {
             </div>
 
             {formErrors.general && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px]">
+              <div className="p-3 my-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px] shrink-0">
                 {formErrors.general}
               </div>
             )}
 
-            <form onSubmit={handleSaveSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveSubmit} className="space-y-3.5 text-xs overflow-y-auto pr-1 pt-3 flex-1">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
                   Site Name <span className="text-[#D93025]">*</span>
@@ -496,15 +555,15 @@ export default function SitesMasterPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Country Code (ISO-3166)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Email ID</label>
                   <input
-                    type="text"
-                    maxLength={2}
-                    placeholder="IN"
-                    value={formData.country}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] uppercase font-mono focus:outline-none focus:border-[#1E63C4]"
+                    type="email"
+                    placeholder="e.g. plant.site@example.com"
+                    value={formData.email_id}
+                    onChange={(e) => setFormData({ ...formData, email_id: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   />
+                  {formErrors.email_id && <p className="text-[#D93025] text-[11px] mt-0.5">{formErrors.email_id}</p>}
                 </div>
 
                 <div>
@@ -519,18 +578,95 @@ export default function SitesMasterPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Country Code (ISO-3166)</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    placeholder="IN"
+                    value={formData.country}
+                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] uppercase font-mono focus:outline-none focus:border-[#1E63C4]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={formData.status}
+                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] bg-white focus:outline-none focus:border-[#1E63C4]"
+                  >
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Invoice Address */}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Street Address</label>
+                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                  <span>Invoice Address (Billing Address)</span>
+                  <span className="text-[11px] text-slate-400 font-normal">Used on purchase orders &amp; tax invoices</span>
+                </label>
                 <textarea
                   rows={2}
-                  placeholder="Street address or industrial area..."
-                  value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  placeholder="Complete billing address with street, unit, PIN code..."
+                  value={formData.invoice_address}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({
+                      ...prev,
+                      invoice_address: val,
+                      delivery_address: sameAsInvoice ? val : prev.delivery_address,
+                    }));
+                  }}
                   className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                 />
               </div>
 
-              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
+              {/* Same as invoice address checkbox */}
+              <div className="flex items-center space-x-2 pt-0.5">
+                <input
+                  type="checkbox"
+                  id="sameAsInvoice"
+                  checked={sameAsInvoice}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setSameAsInvoice(checked);
+                    if (checked) {
+                      setFormData((prev) => ({ ...prev, delivery_address: prev.invoice_address }));
+                    }
+                  }}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <label htmlFor="sameAsInvoice" className="text-xs text-slate-600 cursor-pointer select-none">
+                  Delivery address is same as invoice address
+                </label>
+              </div>
+
+              {/* Delivery Address */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                  <span>Delivery Address (Shipping / Plant Site Address)</span>
+                  <span className="text-[11px] text-slate-400 font-normal">Physical delivery location for incoming goods</span>
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Physical delivery location, yard / gate no, PIN code..."
+                  value={formData.delivery_address}
+                  onChange={(e) => {
+                    setFormData({ ...formData, delivery_address: e.target.value });
+                    if (sameAsInvoice && e.target.value !== formData.invoice_address) {
+                      setSameAsInvoice(false);
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8] shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}

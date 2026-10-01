@@ -16,10 +16,14 @@ export interface Site {
   code: string;
   name: string;
   address?: string | null;
+  invoice_address?: string | null;
+  delivery_address?: string | null;
   city?: string | null;
   state?: string | null;
   country: string;
   gst_no?: string | null;
+  email_id?: string | null;
+  email?: string | null;
   status: string;
   warehouses: Warehouse[];
   warehouses_count: number;

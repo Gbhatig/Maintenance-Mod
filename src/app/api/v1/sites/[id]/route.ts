@@ -8,12 +8,30 @@ export async function PUT(
   try {
     const { id } = params;
     const body = await request.json();
-    const { name, code, city, state, country = 'IN', gst_no, address, status = 'ACTIVE' } = body;
+    const {
+      name,
+      code,
+      city,
+      state,
+      country = 'IN',
+      gst_no,
+      address,
+      invoice_address,
+      delivery_address,
+      email_id,
+      email,
+      status = 'ACTIVE',
+    } = body;
 
     const fieldsErr: Record<string, string> = {};
     if (!name || !name.trim()) fieldsErr.name = 'Name is required';
     if (!city || !city.trim()) fieldsErr.city = 'City is required';
     if (!state || !state.trim()) fieldsErr.state = 'State is required';
+
+    const resolvedEmail = (email_id || email || '').trim();
+    if (resolvedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+      fieldsErr.email_id = 'Please enter a valid email address';
+    }
 
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
@@ -28,6 +46,8 @@ export async function PUT(
       );
     }
 
+    const resolvedAddress = address || delivery_address || invoice_address || null;
+
     const updated = await prisma.site.update({
       where: { id },
       data: {
@@ -36,8 +56,11 @@ export async function PUT(
         city: city.trim(),
         state: state.trim(),
         country: (country || 'IN').toUpperCase(),
-        gstNo: gst_no || null,
-        address: address || null,
+        gstNo: gst_no ? gst_no.trim() : null,
+        address: resolvedAddress,
+        invoiceAddress: invoice_address ? invoice_address.trim() : null,
+        deliveryAddress: delivery_address ? delivery_address.trim() : null,
+        emailId: resolvedEmail || null,
         status,
       },
     });

@@ -13,11 +13,14 @@ model Site {
   id          String   @id @default(uuid())
   code        String   @unique
   name        String
-  address     String?
-  city        String?
-  state       String?
-  country     String   @default("IN")
-  gstNo       String?  @map("gst_no")
+  address         String?
+  invoiceAddress  String?  @map("invoice_address") @db.Text
+  deliveryAddress String?  @map("delivery_address") @db.Text
+  city            String?
+  state           String?
+  country         String   @default("IN")
+  gstNo           String?  @map("gst_no")
+  emailId         String?  @map("email_id")
   timezone    String   @default("Asia/Kolkata")
   status      String   @default("ACTIVE") // ACTIVE | INACTIVE
   isDeleted   Boolean  @default(false) @map("is_deleted")
