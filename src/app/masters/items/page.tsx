@@ -49,6 +49,7 @@ interface ItemGroup {
   sale_category?: string;
   tolerance?: number;
   items_count?: number;
+  created_at?: string;
 }
 
 interface GroupAttribute {
@@ -127,6 +128,7 @@ export default function ItemsMasterPage() {
     }
   }, [activeSiteId]);
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<'items' | 'item_groups'>('items');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState('');
@@ -170,8 +172,9 @@ export default function ItemsMasterPage() {
   const [itemFormErrors, setItemFormErrors] = useState<Record<string, string>>({});
   const [submittingItem, setSubmittingItem] = useState(false);
 
-  // Full-page Add Item Group form state
+  // Full-page Add/Edit Item Group form state
   const [showGroupForm, setShowGroupForm] = useState(false);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false); // kept for backward compat
   const [groupFormData, setGroupFormData] = useState({
     code: '',
@@ -834,7 +837,79 @@ export default function ItemsMasterPage() {
     }
   };
 
-  // 5. ITEM GROUP CREATION
+  // 5. ITEM GROUP CREATION & MANAGEMENT
+  const handleOpenCreateGroup = () => {
+    setEditingGroupId(null);
+    setGroupFormData({
+      code: '',
+      name: '',
+      description: '',
+      profile: '',
+      item_type: 'RM',
+      unit: '',
+      site_id: selectedSiteId !== 'ALL' ? selectedSiteId : '',
+      mandatory_expiry: false,
+      set_nomenclature: false,
+      set_swappable: false,
+      purchase_category: '',
+      sale_category: '',
+      tolerance: 0,
+    });
+    setGroupAttributes([
+      { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
+    ]);
+    setShowPurchaseSaleConfig(false);
+    setGroupFormErrors({});
+    setShowGroupForm(true);
+  };
+
+  const handleOpenEditGroup = (g: ItemGroup) => {
+    setEditingGroupId(g.id);
+    setGroupFormData({
+      code: g.code || '',
+      name: g.name || '',
+      description: g.description || '',
+      profile: g.profile || '',
+      item_type: g.item_type || 'RM',
+      unit: g.unit || '',
+      site_id: g.site_id || '',
+      mandatory_expiry: Boolean(g.mandatory_expiry),
+      set_nomenclature: Boolean(g.set_nomenclature),
+      set_swappable: Boolean(g.set_swappable),
+      purchase_category: g.purchase_category || '',
+      sale_category: g.sale_category || '',
+      tolerance: g.tolerance || 0,
+    });
+    setGroupAttributes(
+      g.attributes && Array.isArray(g.attributes) && g.attributes.length > 0
+        ? g.attributes
+        : [{ name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false }]
+    );
+    setShowPurchaseSaleConfig(Boolean(g.purchase_category || g.sale_category || g.tolerance));
+    setGroupFormErrors({});
+    setShowGroupForm(true);
+  };
+
+  const handleDeleteGroup = async (group: ItemGroup) => {
+    if (group.items_count && group.items_count > 0) {
+      showNotification(`Cannot delete "${group.name}": ${group.items_count} items still linked to this group.`, 'error');
+      return;
+    }
+    if (!confirm(`Are you sure you want to delete item group "${group.name}" (${group.code})?`)) return;
+    try {
+      const res = await fetch(`/api/v1/item-groups/${group.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) {
+        showNotification(data.error?.message || 'Failed to delete item group', 'error');
+        return;
+      }
+      showNotification('Item group deleted successfully');
+      fetchItemGroups();
+    } catch (err: any) {
+      showNotification(err.message || 'Error deleting item group', 'error');
+    }
+  };
+
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setGroupFormErrors({});
@@ -853,8 +928,11 @@ export default function ItemsMasterPage() {
         attributes: validAttrs,
       };
 
-      const res = await fetch('/api/v1/item-groups', {
-        method: 'POST',
+      const url = editingGroupId ? `/api/v1/item-groups/${editingGroupId}` : '/api/v1/item-groups';
+      const method = editingGroupId ? 'PUT' : 'POST';
+
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -867,6 +945,7 @@ export default function ItemsMasterPage() {
 
       setShowGroupForm(false);
       setIsGroupModalOpen(false);
+      setEditingGroupId(null);
       setGroupFormData({
         code: '', name: '', description: '', profile: '', item_type: 'RM', unit: '',
         site_id: '', mandatory_expiry: false, set_nomenclature: false, set_swappable: false,
@@ -876,9 +955,9 @@ export default function ItemsMasterPage() {
         { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
       ]);
       setShowPurchaseSaleConfig(false);
-      showNotification('Item Group created successfully');
+      showNotification(editingGroupId ? 'Item Group updated successfully' : 'Item Group created successfully');
       fetchItemGroups();
-      if (isItemModalOpen) {
+      if (isItemModalOpen && !editingGroupId) {
         setItemFormData((prev) => ({ ...prev, item_group_id: resData.id }));
       }
     } catch (err: any) {
@@ -889,6 +968,21 @@ export default function ItemsMasterPage() {
   };
 
   const visibleColumns = columns.filter((c) => c.visible);
+
+  const filteredItemGroups = itemGroups.filter((g) => {
+    if (selectedSiteId && selectedSiteId !== 'ALL' && g.site_id && g.site_id !== selectedSiteId) {
+      return false;
+    }
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      (g.name && g.name.toLowerCase().includes(q)) ||
+      (g.code && g.code.toLowerCase().includes(q)) ||
+      (g.item_type && g.item_type.toLowerCase().includes(q)) ||
+      (g.profile && g.profile.toLowerCase().includes(q)) ||
+      (g.unit && g.unit.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
@@ -910,15 +1004,46 @@ export default function ItemsMasterPage() {
         </div>
       )}
 
-      {/* Top Header / Breadcrumbs */}
-      <div className="bg-white border-b border-slate-200 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+      {/* Top Header & Navigation Tabs */}
+      <div className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('item_groups')}
+            className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
+              activeTab === 'item_groups'
+                ? 'text-blue-600 border-blue-600'
+                : 'text-slate-400 border-transparent hover:text-slate-700'
+            }`}
+          >
             <span>Item Group</span>
-            <span>|</span>
-            <span className="text-blue-600">Items</span>
-          </div>
-          <h1 className="text-xl font-bold text-slate-900 mt-1">Item Group | Items</h1>
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                activeTab === 'item_groups' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
+              }`}
+            >
+              {itemGroups.length}
+            </span>
+          </button>
+          <span className="text-slate-300 text-xl font-light mx-1">|</span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('items')}
+            className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
+              activeTab === 'items'
+                ? 'text-blue-600 border-blue-600'
+                : 'text-slate-400 border-transparent hover:text-slate-700'
+            }`}
+          >
+            <span>Items</span>
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                activeTab === 'items' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
+              }`}
+            >
+              {items.length}
+            </span>
+          </button>
         </div>
 
         {/* Toolbar & Action Buttons */}
@@ -1046,12 +1171,12 @@ export default function ItemsMasterPage() {
                 <button
                   onClick={() => {
                     setIsMoreMenuOpen(false);
-                    setShowGroupForm(true);
+                    handleOpenCreateGroup();
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
                 >
                   <Tag className="w-4 h-4 text-slate-500" />
-                  <span>Manage Item Groups</span>
+                  <span>Add New Item Group</span>
                 </button>
               </div>
             )}
@@ -1059,7 +1184,7 @@ export default function ItemsMasterPage() {
 
           {/* Refresh Button (⟳) */}
           <button
-            onClick={fetchItems}
+            onClick={activeTab === 'item_groups' ? fetchItemGroups : fetchItems}
             disabled={loading}
             title="Refresh"
             className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
@@ -1067,14 +1192,24 @@ export default function ItemsMasterPage() {
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
           </button>
 
-          {/* New Item Button */}
-          <button
-            onClick={handleOpenCreateItem}
-            className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>NEW ITEM</span>
-          </button>
+          {/* New Item / Group Button */}
+          {activeTab === 'item_groups' ? (
+            <button
+              onClick={handleOpenCreateGroup}
+              className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>NEW ITEM GROUP</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleOpenCreateItem}
+              className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>NEW ITEM</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1125,14 +1260,158 @@ export default function ItemsMasterPage() {
           )}
 
           <div className="ml-auto text-slate-500">
-            Showing <span className="font-semibold text-slate-700">{items.length}</span> items
+            Showing <span className="font-semibold text-slate-700">{activeTab === 'item_groups' ? filteredItemGroups.length : items.length}</span> {activeTab === 'item_groups' ? 'item groups' : 'items'}
           </div>
         </div>
       )}
 
       {/* Main Table Area */}
       <div className="flex-1 px-6 py-4 overflow-x-auto">
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
+        {activeTab === 'item_groups' ? (
+          <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
+            {loading ? (
+              <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
+                <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
+                <span className="text-sm font-medium">Loading item groups...</span>
+              </div>
+            ) : filteredItemGroups.length === 0 ? (
+              <div className="py-24 flex flex-col items-center justify-center text-center px-4">
+                <div className="w-20 h-20 mb-4 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
+                  <Tag className="w-10 h-10 text-slate-300" />
+                </div>
+                <h3 className="text-base font-semibold text-slate-700">No item groups found</h3>
+                <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                  Create your first item group with profiles, units, and custom attributes.
+                </p>
+                <div className="mt-5 flex items-center gap-3">
+                  <button
+                    onClick={handleOpenCreateGroup}
+                    className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-md hover:bg-blue-700 shadow-sm flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Item Group</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                    <th className="px-4 py-3 border-r border-slate-200">Group Code</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Group Title</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Item Type</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Profile</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Unit</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Site</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Attributes</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Settings</th>
+                    <th className="px-4 py-3 border-r border-slate-200 text-center">Items</th>
+                    <th className="px-4 py-3 border-r border-slate-200">Created</th>
+                    <th className="px-4 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-slate-700">
+                  {filteredItemGroups.map((g) => {
+                    const attrCount = Array.isArray(g.attributes) ? g.attributes.length : 0;
+                    return (
+                      <tr key={g.id} className="hover:bg-blue-50/40 transition-colors">
+                        <td className="px-4 py-3 border-r border-slate-200 font-mono text-[11px] font-semibold text-slate-800">
+                          {g.code}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 font-semibold text-slate-900">
+                          {g.name}
+                          {g.description && (
+                            <span className="block text-[11px] font-normal text-slate-400 truncate max-w-xs">
+                              {g.description}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200">
+                          <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                            {g.item_type || 'RM'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200">
+                          {g.profile ? (
+                            <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                              {g.profile}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 font-medium">
+                          {g.unit || '-'}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200">
+                          {g.site?.name ? `${g.site.name} (${g.site.code})` : <span className="text-slate-400">All Sites</span>}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200">
+                          {attrCount > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 font-medium bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                              {attrCount} {attrCount === 1 ? 'attr' : 'attrs'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">None</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 text-[11px]">
+                          <div className="flex flex-wrap gap-1">
+                            {g.mandatory_expiry && (
+                              <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded text-[10px]">
+                                Expiry
+                              </span>
+                            )}
+                            {g.set_swappable && (
+                              <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px]">
+                                Swappable
+                              </span>
+                            )}
+                            {g.set_nomenclature && (
+                              <span className="px-1.5 py-0.5 bg-purple-50 text-purple-700 border border-purple-200 rounded text-[10px]">
+                                Nomenclature
+                              </span>
+                            )}
+                            {!g.mandatory_expiry && !g.set_swappable && !g.set_nomenclature && (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 text-center font-bold text-slate-800">
+                          <span className="inline-block min-w-[24px] px-1.5 py-0.5 bg-slate-100 rounded text-xs font-semibold">
+                            {g.items_count || 0}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 text-[11px] text-slate-500 whitespace-nowrap">
+                          {formatDate(g.created_at || '')}
+                        </td>
+                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              onClick={() => handleOpenEditGroup(g)}
+                              title="Edit Item Group"
+                              className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteGroup(g)}
+                              title="Delete Item Group"
+                              className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
@@ -1396,7 +1675,8 @@ export default function ItemsMasterPage() {
             </table>
           )}
         </div>
-      </div>
+      )}
+    </div>
 
       {/* ========================================================================= */}
       {/* CUSTOMIZE TABLE VIEW SIDE DRAWER (Reference: media_1789984009416.png)     */}
@@ -2031,12 +2311,17 @@ export default function ItemsMasterPage() {
           <div className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
             <div className="flex items-center gap-3">
               <button
-                onClick={() => setShowGroupForm(false)}
+                onClick={() => {
+                  setShowGroupForm(false);
+                  setEditingGroupId(null);
+                }}
                 className="text-slate-600 hover:text-slate-900"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <h2 className="text-lg font-bold text-slate-900">Add New Item Groups</h2>
+              <h2 className="text-lg font-bold text-slate-900">
+                {editingGroupId ? 'Edit Item Group' : 'Add New Item Groups'}
+              </h2>
             </div>
             <button
               onClick={() => setShowPurchaseSaleConfig(!showPurchaseSaleConfig)}
@@ -2451,7 +2736,7 @@ export default function ItemsMasterPage() {
                   className="px-8 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 shadow"
                 >
                   {submittingGroup && <RefreshCw className="w-4 h-4 animate-spin" />}
-                  <span>Submit</span>
+                  <span>{editingGroupId ? 'Update Group' : 'Submit'}</span>
                 </button>
               </div>
             </form>
