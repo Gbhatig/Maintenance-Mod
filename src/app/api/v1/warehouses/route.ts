@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
       site_id,
       name,
       code,
-      type = 'FABRICATION',
+      type = 'FG_YARD',
       linked_partners,
       mrn_to_issue = false,
       rack_tracking = false,

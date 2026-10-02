@@ -157,7 +157,7 @@ export default function SitesMasterPage() {
   const [whFormData, setWhFormData] = useState({
     name: '',
     code: '',
-    type: 'FABRICATION',
+    type: 'FG_YARD',
     linked_partners: [] as string[],
     mrn_to_issue: true,
     rack_tracking: true,
@@ -396,7 +396,7 @@ export default function SitesMasterPage() {
     setWhFormData({
       name: '',
       code: '',
-      type: 'FABRICATION',
+      type: 'FG_YARD',
       linked_partners: [],
       mrn_to_issue: true,
       rack_tracking: true,
@@ -462,7 +462,7 @@ export default function SitesMasterPage() {
     setWhFormData({
       name: wh.name || '',
       code: wh.code || '',
-      type: wh.type || 'FABRICATION',
+      type: wh.type || 'FG_YARD',
       linked_partners: Array.isArray(wh.linked_partners) ? wh.linked_partners : [],
       mrn_to_issue: wh.mrn_to_issue ?? true,
       rack_tracking: wh.rack_tracking ?? true,
@@ -499,7 +499,7 @@ export default function SitesMasterPage() {
         site_id: activeWhSite.id,
         name: whFormData.name.trim(),
         code: whFormData.code.trim() || undefined,
-        type: whFormData.type || 'FABRICATION',
+        type: whFormData.type || 'FG_YARD',
         linked_partners: whFormData.linked_partners,
         mrn_to_issue: whFormData.mrn_to_issue,
         rack_tracking: whFormData.rack_tracking,
@@ -1723,8 +1723,6 @@ export default function SitesMasterPage() {
                               onChange={(e) => setWhFormData({ ...whFormData, type: e.target.value })}
                               className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                             >
-                              <option value="FABRICATION">Fabrication</option>
-                              <option value="GALVANIZING">Galvanizing</option>
                               <option value="FG_YARD">Finished Goods Yard</option>
                               <option value="RAW_MATERIAL">Raw Material Yard</option>
                               <option value="SCRAP_YARD">Scrap Yard</option>

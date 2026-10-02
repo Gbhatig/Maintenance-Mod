@@ -176,7 +176,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
   const createWarehouse = async (
     siteId: string,
     name: string,
-    type: string = 'FABRICATION',
+    type: string = 'FG_YARD',
     extraData: any = {}
   ): Promise<boolean> => {
     try {

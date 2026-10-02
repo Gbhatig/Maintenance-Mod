@@ -31,7 +31,7 @@ export default function SiteSelector() {
   const [searchQuery, setSearchQuery] = useState('');
   const [newWhSiteId, setNewWhSiteId] = useState<string | null>(null);
   const [newWhName, setNewWhName] = useState('');
-  const [newWhType, setNewWhType] = useState('FABRICATION');
+  const [newWhType, setNewWhType] = useState('FG_YARD');
   const [savingWh, setSavingWh] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -304,10 +304,9 @@ export default function SiteSelector() {
                             onChange={(e) => setNewWhType(e.target.value)}
                             className="h-6 px-1 text-[10px] border border-slate-300 rounded bg-white"
                           >
-                            <option value="FABRICATION">Fabrication</option>
-                            <option value="GALVANIZING">Galvanizing</option>
                             <option value="FG_YARD">FG Yard</option>
                             <option value="RAW_MATERIAL">Raw Material</option>
+                            <option value="SCRAP_YARD">Scrap Yard</option>
                             <option value="OTHER">Other</option>
                           </select>
                           <button
