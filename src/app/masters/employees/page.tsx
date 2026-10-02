@@ -363,7 +363,9 @@ export default function EmployeesMasterPage() {
     }
   };
 
-  const filteredRoles = allRoles.filter((r) => !formData.department_id || r.departmentId === formData.department_id);
+  const filteredRoles = allRoles.filter(
+    (r) => !formData.department_id || !r.departmentId || r.departmentId === formData.department_id
+  );
   const filteredWarehouses = allWarehouses.filter(
     (w) => formData.site_ids.length === 0 || formData.site_ids.includes(w.siteId)
   );
@@ -904,7 +906,19 @@ export default function EmployeesMasterPage() {
                   </label>
                   <select
                     value={formData.department_id}
-                    onChange={(e) => setFormData({ ...formData, department_id: e.target.value, role_id: '' })}
+                    onChange={(e) => {
+                      const newDeptId = e.target.value;
+                      setFormData((prev) => {
+                        const stillValid = allRoles.some(
+                          (r) => r.id === prev.role_id && (!r.departmentId || r.departmentId === newDeptId)
+                        );
+                        return {
+                          ...prev,
+                          department_id: newDeptId,
+                          role_id: stillValid ? prev.role_id : '',
+                        };
+                      });
+                    }}
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   >
                     <option value="">Select Department...</option>

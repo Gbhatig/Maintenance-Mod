@@ -24,22 +24,21 @@ async function main() {
   await prisma.site.deleteMany();
 
   // Create standard default departments and roles for clean user setup
-  const deptAdmin = await prisma.department.create({ data: { name: 'Administration' } });
-  const deptProd = await prisma.department.create({ data: { name: 'Production & Shopfloor' } });
-  const deptMaint = await prisma.department.create({ data: { name: 'Plant Maintenance' } });
+  const deptNames = ['Quality', 'IT', 'Maintenance', 'Planning', 'Purchase', 'Sales', 'Others'];
+  for (const name of deptNames) {
+    await prisma.department.create({ data: { name } });
+  }
 
-  await prisma.role.create({
-    data: { departmentId: deptAdmin.id, name: 'SUPER_ADMIN', permissionSet: '{"all":true}' },
-  });
-  await prisma.role.create({
-    data: { departmentId: deptAdmin.id, name: 'SITE_ADMIN', permissionSet: '{"site":true}' },
-  });
-  await prisma.role.create({
-    data: { departmentId: deptProd.id, name: 'PRODUCTION_SUPERVISOR', permissionSet: '{"prod":true}' },
-  });
-  await prisma.role.create({
-    data: { departmentId: deptProd.id, name: 'OPERATOR', permissionSet: '{"operator":true}' },
-  });
+  const roleNames = ['Operator', 'Supervisor', 'Manager', 'Admin'];
+  for (const name of roleNames) {
+    await prisma.role.create({
+      data: {
+        departmentId: null,
+        name,
+        permissionSet: JSON.stringify({ role: name.toLowerCase() }),
+      },
+    });
+  }
 
   console.log('Database wiped clean! Ready for user entries.');
 }
