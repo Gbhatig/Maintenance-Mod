@@ -44,11 +44,23 @@ model Site {
 model Warehouse {
   id        String   @id @default(uuid())
   siteId    String   @map("site_id")
-  name      String
-  type      String   @default("FABRICATION") // FABRICATION | GALVANIZING | FG_YARD | RAW_MATERIAL | OTHER
-  isDeleted Boolean  @default(false) @map("is_deleted")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+  name                      String
+  code                      String?
+  type                      String   @default("FABRICATION") // FABRICATION | GALVANIZING | FG_YARD | RAW_MATERIAL | OTHER
+  linkedPartners            String?  @db.Text @map("linked_partners")
+  mrnToIssue                Boolean  @default(false) @map("mrn_to_issue")
+  rackTracking              Boolean  @default(false) @map("rack_tracking")
+  costingCalculation       Boolean  @default(false) @map("costing_calculation")
+  bundleTracking            Boolean  @default(false) @map("bundle_tracking")
+  enableRackSelectionInward Boolean  @default(false) @map("enable_rack_selection_inward")
+  preApprovalParams         String?  @db.Text @map("pre_approval_params")
+  itemTags                  String?  @db.Text @map("item_tags")
+  machineTags               String?  @db.Text @map("machine_tags")
+  commonPrefix              String?  @map("common_prefix")
+  nomenclature              String?  @db.Text @map("nomenclature")
+  isDeleted                 Boolean  @default(false) @map("is_deleted")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @default(now()) @updatedAt @map("updated_at")
 
   site      Site     @relation(fields: [siteId], references: [id], onDelete: Restrict)
   machines  Machine[]

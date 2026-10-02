@@ -1,5 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { formatWarehouse } from '@/lib/warehouse-helpers';
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const { id } = params;
+    const w = await prisma.warehouse.findUnique({
+      where: { id },
+      include: { site: true },
+    });
+
+    if (!w || w.isDeleted) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Warehouse not found' } }, { status: 404 });
+    }
+
+    return NextResponse.json(formatWarehouse(w));
+  } catch (error: any) {
+    return NextResponse.json(
+      { error: { code: 'SERVER_ERROR', message: error.message } },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PUT(
   request: NextRequest,
@@ -8,17 +33,56 @@ export async function PUT(
   try {
     const { id } = params;
     const body = await request.json();
-    const { name, type } = body;
+    const {
+      name,
+      code,
+      type,
+      linked_partners,
+      mrn_to_issue,
+      rack_tracking,
+      costing_calculation,
+      bundle_tracking,
+      enable_rack_selection_inward,
+      pre_approval_params,
+      item_tags,
+      machine_tags,
+      common_prefix,
+      nomenclature,
+    } = body;
+
+    const dataToUpdate: any = {};
+    if (name !== undefined) dataToUpdate.name = name.trim();
+    if (code !== undefined) dataToUpdate.code = code ? code.trim() : null;
+    if (type !== undefined) dataToUpdate.type = type.trim();
+    if (linked_partners !== undefined) {
+      dataToUpdate.linkedPartners = typeof linked_partners === 'object' ? JSON.stringify(linked_partners) : linked_partners || null;
+    }
+    if (mrn_to_issue !== undefined) dataToUpdate.mrnToIssue = Boolean(mrn_to_issue);
+    if (rack_tracking !== undefined) dataToUpdate.rackTracking = Boolean(rack_tracking);
+    if (costing_calculation !== undefined) dataToUpdate.costingCalculation = Boolean(costing_calculation);
+    if (bundle_tracking !== undefined) dataToUpdate.bundleTracking = Boolean(bundle_tracking);
+    if (enable_rack_selection_inward !== undefined) dataToUpdate.enableRackSelectionInward = Boolean(enable_rack_selection_inward);
+    if (pre_approval_params !== undefined) {
+      dataToUpdate.preApprovalParams = typeof pre_approval_params === 'object' ? JSON.stringify(pre_approval_params) : pre_approval_params || null;
+    }
+    if (item_tags !== undefined) {
+      dataToUpdate.itemTags = typeof item_tags === 'object' ? JSON.stringify(item_tags) : item_tags || null;
+    }
+    if (machine_tags !== undefined) {
+      dataToUpdate.machineTags = typeof machine_tags === 'object' ? JSON.stringify(machine_tags) : machine_tags || null;
+    }
+    if (common_prefix !== undefined) dataToUpdate.commonPrefix = common_prefix ? common_prefix.trim() : null;
+    if (nomenclature !== undefined) {
+      dataToUpdate.nomenclature = typeof nomenclature === 'object' ? JSON.stringify(nomenclature) : nomenclature || null;
+    }
 
     const updated = await prisma.warehouse.update({
       where: { id },
-      data: {
-        name: name ? name.trim() : undefined,
-        type: type ? type.trim() : undefined,
-      },
+      data: dataToUpdate,
+      include: { site: true },
     });
 
-    return NextResponse.json(updated);
+    return NextResponse.json(formatWarehouse(updated));
   } catch (error: any) {
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },

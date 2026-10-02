@@ -2,11 +2,56 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
+export interface PreApprovalParam {
+  id?: string;
+  requestType: string;
+  partnerType: string;
+  approvalCheck: string;
+}
+
+export interface ItemTagsConfig {
+  approvedAcr: string[];
+  unapprovedAcr: string[];
+}
+
+export interface NomenclatureRule {
+  id?: string;
+  type: string;
+  prefix: string;
+  noWarehouseCode: boolean;
+  series: string;
+  separator: string;
+  order: string[];
+}
+
 export interface Warehouse {
   id: string;
   siteId: string;
+  site_id?: string;
   name: string;
+  code?: string | null;
   type: string;
+  linked_partners?: string[] | null;
+  linkedPartners?: string[] | null;
+  mrn_to_issue?: boolean;
+  mrnToIssue?: boolean;
+  rack_tracking?: boolean;
+  rackTracking?: boolean;
+  costing_calculation?: boolean;
+  costingCalculation?: boolean;
+  bundle_tracking?: boolean;
+  bundleTracking?: boolean;
+  enable_rack_selection_inward?: boolean;
+  enableRackSelectionInward?: boolean;
+  pre_approval_params?: PreApprovalParam[] | null;
+  preApprovalParams?: PreApprovalParam[] | null;
+  item_tags?: ItemTagsConfig | null;
+  itemTags?: ItemTagsConfig | null;
+  machine_tags?: string[] | null;
+  machineTags?: string[] | null;
+  common_prefix?: string | null;
+  commonPrefix?: string | null;
+  nomenclature?: NomenclatureRule[] | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -47,7 +92,8 @@ interface SiteContextType {
   setActiveSiteId: (id: string | null) => void;
   setActiveWarehouseId: (id: string | null) => void;
   refetchSites: () => Promise<void>;
-  createWarehouse: (siteId: string, name: string, type?: string) => Promise<boolean>;
+  createWarehouse: (siteId: string, name: string, type?: string, extraData?: any) => Promise<boolean>;
+  updateWarehouse: (warehouseId: string, data: any) => Promise<boolean>;
 }
 
 const SiteContext = createContext<SiteContextType | undefined>(undefined);
@@ -127,12 +173,17 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const createWarehouse = async (siteId: string, name: string, type: string = 'FABRICATION'): Promise<boolean> => {
+  const createWarehouse = async (
+    siteId: string,
+    name: string,
+    type: string = 'FABRICATION',
+    extraData: any = {}
+  ): Promise<boolean> => {
     try {
       const res = await fetch('/api/v1/warehouses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ site_id: siteId, name, type }),
+        body: JSON.stringify({ site_id: siteId, name, type, ...extraData }),
       });
       if (res.ok) {
         await fetchSites();
@@ -141,6 +192,24 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       return false;
     } catch (err) {
       console.error('Failed to create warehouse:', err);
+      return false;
+    }
+  };
+
+  const updateWarehouse = async (warehouseId: string, data: any): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/v1/warehouses/${warehouseId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (res.ok) {
+        await fetchSites();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.error('Failed to update warehouse:', err);
       return false;
     }
   };
@@ -179,6 +248,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
         setActiveWarehouseId,
         refetchSites: fetchSites,
         createWarehouse,
+        updateWarehouse,
       }}
     >
       {children}
