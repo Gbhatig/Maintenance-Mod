@@ -26,6 +26,9 @@ import {
   Check,
   Building2,
   Tag,
+  Info,
+  ArrowLeft,
+  PlusCircle,
 } from 'lucide-react';
 
 interface ItemGroup {
@@ -33,7 +36,29 @@ interface ItemGroup {
   code: string;
   name: string;
   description?: string;
+  profile?: string;
+  item_type?: string;
+  unit?: string;
+  site_id?: string;
+  site?: { id: string; name: string; code: string } | null;
+  mandatory_expiry?: boolean;
+  set_nomenclature?: boolean;
+  set_swappable?: boolean;
+  attributes?: GroupAttribute[];
+  purchase_category?: string;
+  sale_category?: string;
+  tolerance?: number;
   items_count?: number;
+}
+
+interface GroupAttribute {
+  name: string;
+  type: string;
+  derived: boolean;
+  precision: string;
+  values: string[];
+  required: boolean;
+  productAttribute: boolean;
 }
 
 interface Item {
@@ -145,9 +170,28 @@ export default function ItemsMasterPage() {
   const [itemFormErrors, setItemFormErrors] = useState<Record<string, string>>({});
   const [submittingItem, setSubmittingItem] = useState(false);
 
-  // Modal State for Add Item Group
-  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
-  const [groupFormData, setGroupFormData] = useState({ code: '', name: '', description: '' });
+  // Full-page Add Item Group form state
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false); // kept for backward compat
+  const [groupFormData, setGroupFormData] = useState({
+    code: '',
+    name: '',
+    description: '',
+    profile: '',
+    item_type: 'RM',
+    unit: '',
+    site_id: '',
+    mandatory_expiry: false,
+    set_nomenclature: false,
+    set_swappable: false,
+    purchase_category: '',
+    sale_category: '',
+    tolerance: 0,
+  });
+  const [groupAttributes, setGroupAttributes] = useState<GroupAttribute[]>([
+    { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
+  ]);
+  const [showPurchaseSaleConfig, setShowPurchaseSaleConfig] = useState(false);
   const [groupFormErrors, setGroupFormErrors] = useState<Record<string, string>>({});
   const [submittingGroup, setSubmittingGroup] = useState(false);
 
@@ -794,21 +838,25 @@ export default function ItemsMasterPage() {
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setGroupFormErrors({});
-    if (!groupFormData.code.trim()) {
-      setGroupFormErrors({ code: 'Code is required' });
-      return;
-    }
     if (!groupFormData.name.trim()) {
-      setGroupFormErrors({ name: 'Name is required' });
+      setGroupFormErrors({ name: 'Title is required' });
       return;
     }
 
     setSubmittingGroup(true);
     try {
+      // Filter out empty attributes
+      const validAttrs = groupAttributes.filter((a) => a.name.trim());
+
+      const payload = {
+        ...groupFormData,
+        attributes: validAttrs,
+      };
+
       const res = await fetch('/api/v1/item-groups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(groupFormData),
+        body: JSON.stringify(payload),
       });
 
       const resData = await res.json();
@@ -817,8 +865,17 @@ export default function ItemsMasterPage() {
         return;
       }
 
+      setShowGroupForm(false);
       setIsGroupModalOpen(false);
-      setGroupFormData({ code: '', name: '', description: '' });
+      setGroupFormData({
+        code: '', name: '', description: '', profile: '', item_type: 'RM', unit: '',
+        site_id: '', mandatory_expiry: false, set_nomenclature: false, set_swappable: false,
+        purchase_category: '', sale_category: '', tolerance: 0,
+      });
+      setGroupAttributes([
+        { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
+      ]);
+      setShowPurchaseSaleConfig(false);
       showNotification('Item Group created successfully');
       fetchItemGroups();
       if (isItemModalOpen) {
@@ -989,7 +1046,7 @@ export default function ItemsMasterPage() {
                 <button
                   onClick={() => {
                     setIsMoreMenuOpen(false);
-                    setIsGroupModalOpen(true);
+                    setShowGroupForm(true);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
                 >
@@ -1732,7 +1789,7 @@ export default function ItemsMasterPage() {
                     </label>
                     <button
                       type="button"
-                      onClick={() => setIsGroupModalOpen(true)}
+                      onClick={() => setShowGroupForm(true)}
                       className="text-[11px] text-blue-600 hover:underline"
                     >
                       + Add Group
@@ -1965,91 +2022,436 @@ export default function ItemsMasterPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* CREATE ITEM GROUP MODAL                                                   */}
       {/* ========================================================================= */}
-      {isGroupModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">New Item Group</h3>
-                <p className="text-xs text-slate-500">Categorize items into logical groups.</p>
-              </div>
+      {/* ADD NEW ITEM GROUP — FULL PAGE FORM                                       */}
+      {/* ========================================================================= */}
+      {showGroupForm && (
+        <div className="fixed inset-0 z-50 bg-[#F8FAFC] overflow-auto">
+          {/* Header */}
+          <div className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
+            <div className="flex items-center gap-3">
               <button
-                onClick={() => setIsGroupModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600"
+                onClick={() => setShowGroupForm(false)}
+                className="text-slate-600 hover:text-slate-900"
               >
-                <X className="w-5 h-5" />
+                <ArrowLeft className="w-5 h-5" />
               </button>
+              <h2 className="text-lg font-bold text-slate-900">Add New Item Groups</h2>
             </div>
+            <button
+              onClick={() => setShowPurchaseSaleConfig(!showPurchaseSaleConfig)}
+              className="flex items-center gap-1.5 px-4 py-2 border border-blue-300 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 transition-colors"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Purchase/Sale Category & Tolerance</span>
+            </button>
+          </div>
 
+          {/* Form Body */}
+          <div className="max-w-6xl mx-auto px-6 py-6">
             {groupFormErrors.form && (
               <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded text-xs text-rose-700">
                 {groupFormErrors.form}
               </div>
             )}
 
-            <form onSubmit={handleSaveGroup} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Group Code <span className="text-rose-500">*</span>
+            <form onSubmit={handleSaveGroup} className="space-y-6">
+              {/* Row 1 — Title, Profile, Item Type, Unit, Sites */}
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Title<span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter title"
+                    value={groupFormData.name}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, name: e.target.value })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  {groupFormErrors.name && (
+                    <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.name}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Profile</label>
+                  <select
+                    value={groupFormData.profile}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, profile: e.target.value })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
+                  >
+                    <option value="">Select profile</option>
+                    <option value="Standard">Standard</option>
+                    <option value="Premium">Premium</option>
+                    <option value="Custom">Custom</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Item Type</label>
+                  <select
+                    value={groupFormData.item_type}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, item_type: e.target.value })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
+                  >
+                    <option value="RM">RM</option>
+                    <option value="WIP">WIP</option>
+                    <option value="FG">FG</option>
+                    <option value="Scrap">Scrap</option>
+                    <option value="Consumables">Consumables</option>
+                    <option value="Sample">Sample</option>
+                    <option value="Tool">Tool</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
+                  <select
+                    value={groupFormData.unit}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, unit: e.target.value })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
+                  >
+                    <option value="">Select unit</option>
+                    <option value="Pcs">Pcs</option>
+                    <option value="Kg">Kg</option>
+                    <option value="Ton">Ton</option>
+                    <option value="Meter">Meter</option>
+                    <option value="Set">Set</option>
+                    <option value="Liter">Liter</option>
+                    <option value="Box">Box</option>
+                    <option value="Bundle">Bundle</option>
+                    <option value="Roll">Roll</option>
+                    <option value="Nos">Nos</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Sites</label>
+                  <select
+                    value={groupFormData.site_id}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, site_id: e.target.value })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
+                  >
+                    <option value="">Select site</option>
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Row 2 — Checkboxes */}
+              <div className="flex items-center gap-6 flex-wrap">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={groupFormData.mandatory_expiry}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, mandatory_expiry: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Mandatory Expiry Date</span>
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. RAW-MET"
-                  value={groupFormData.code}
-                  onChange={(e) => setGroupFormData({ ...groupFormData, code: e.target.value.toUpperCase() })}
-                  className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase"
-                />
-                {groupFormErrors.code && (
-                  <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.code}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Group Name <span className="text-rose-500">*</span>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={groupFormData.set_nomenclature}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, set_nomenclature: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Set nomenclature</span>
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Raw Metals"
-                  value={groupFormData.name}
-                  onChange={(e) => setGroupFormData({ ...groupFormData, name: e.target.value })}
-                  className="w-full h-8 px-2.5 border border-slate-300 rounded"
-                />
-                {groupFormErrors.name && (
-                  <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.name}</p>
-                )}
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={groupFormData.set_swappable}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, set_swappable: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Set Swappable</span>
+                  <span className="relative group">
+                    <Info className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-48 p-2 bg-slate-800 text-white text-[10px] rounded hidden group-hover:block z-10">
+                      When enabled, items in this group can be swapped/substituted with each other.
+                    </span>
+                  </span>
+                </label>
               </div>
 
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Description</label>
-                <textarea
-                  placeholder="Optional description"
-                  value={groupFormData.description}
-                  onChange={(e) => setGroupFormData({ ...groupFormData, description: e.target.value })}
-                  rows={2}
-                  className="w-full p-2 border border-slate-300 rounded"
-                />
+              {/* Purchase/Sale Category & Tolerance (collapsible) */}
+              {showPurchaseSaleConfig && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-blue-900">Purchase/Sale Category & Tolerance</h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowPurchaseSaleConfig(false)}
+                      className="text-blue-400 hover:text-blue-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Purchase Category</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Raw Materials"
+                        value={groupFormData.purchase_category}
+                        onChange={(e) => setGroupFormData({ ...groupFormData, purchase_category: e.target.value })}
+                        className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Sale Category</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Finished Goods"
+                        value={groupFormData.sale_category}
+                        onChange={(e) => setGroupFormData({ ...groupFormData, sale_category: e.target.value })}
+                        className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Tolerance (%)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.1}
+                        placeholder="e.g. 5"
+                        value={groupFormData.tolerance || ''}
+                        onChange={(e) => setGroupFormData({ ...groupFormData, tolerance: Number(e.target.value) })}
+                        className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Row 3 — Dynamic Attributes */}
+              <div className="space-y-3">
+                {groupAttributes.map((attr, idx) => (
+                  <div key={idx} className="grid grid-cols-[1fr_120px_90px_1fr_1fr_auto_auto_auto_auto] gap-3 items-end">
+                    {/* Attribute Name */}
+                    <div>
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Attribute Name<span className="text-rose-500">*</span>
+                        </label>
+                      )}
+                      <input
+                        type="text"
+                        placeholder="Attribute Name"
+                        value={attr.name}
+                        onChange={(e) => {
+                          const updated = [...groupAttributes];
+                          updated[idx] = { ...updated[idx], name: e.target.value };
+                          setGroupAttributes(updated);
+                        }}
+                        className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Attribute Type */}
+                    <div>
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Attribute Type
+                          <span className="text-[10px] text-slate-400 ml-1">Derived</span>
+                        </label>
+                      )}
+                      <select
+                        value={attr.type}
+                        onChange={(e) => {
+                          const updated = [...groupAttributes];
+                          updated[idx] = { ...updated[idx], type: e.target.value };
+                          setGroupAttributes(updated);
+                        }}
+                        className="w-full h-9 px-2 text-xs border border-slate-300 rounded-md bg-white appearance-none"
+                      >
+                        <option value="Text">Text</option>
+                        <option value="Number">Number</option>
+                        <option value="Date">Date</option>
+                        <option value="Boolean">Boolean</option>
+                        <option value="Dropdown">Dropdown</option>
+                      </select>
+                    </div>
+
+                    {/* Precision */}
+                    <div>
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                          Precision
+                          <span className="relative group">
+                            <Info className="w-3 h-3 text-slate-400" />
+                            <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-36 p-2 bg-slate-800 text-white text-[10px] rounded hidden group-hover:block z-10">
+                              Decimal precision for numeric attributes.
+                            </span>
+                          </span>
+                        </label>
+                      )}
+                      <select
+                        value={attr.precision}
+                        onChange={(e) => {
+                          const updated = [...groupAttributes];
+                          updated[idx] = { ...updated[idx], precision: e.target.value };
+                          setGroupAttributes(updated);
+                        }}
+                        className="w-full h-9 px-2 text-xs border border-slate-300 rounded-md bg-white appearance-none"
+                      >
+                        <option value="-">-</option>
+                        <option value="0">0</option>
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                      </select>
+                    </div>
+
+                    {/* Attribute Value (tag input) */}
+                    <div>
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Attribute value</label>
+                      )}
+                      <div className="flex flex-wrap gap-1 min-h-[36px] px-2 py-1 border border-slate-300 rounded-md bg-white items-center">
+                        {attr.values.map((val, vi) => (
+                          <span key={vi} className="inline-flex items-center gap-1 bg-blue-100 text-blue-800 text-[10px] font-medium px-1.5 py-0.5 rounded">
+                            {val}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = [...groupAttributes];
+                                updated[idx] = { ...updated[idx], values: attr.values.filter((_, i) => i !== vi) };
+                                setGroupAttributes(updated);
+                              }}
+                              className="text-blue-500 hover:text-blue-700"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                        <input
+                          type="text"
+                          placeholder="Type & Enter"
+                          className="flex-1 min-w-[60px] text-xs border-none outline-none bg-transparent h-6"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const val = (e.target as HTMLInputElement).value.trim();
+                              if (val) {
+                                const updated = [...groupAttributes];
+                                updated[idx] = { ...updated[idx], values: [...attr.values, val] };
+                                setGroupAttributes(updated);
+                                (e.target as HTMLInputElement).value = '';
+                              }
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Second dropdown (for value type/format) */}
+                    <div>
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">&nbsp;</label>
+                      )}
+                      <select
+                        className="w-full h-9 px-2 text-xs border border-slate-300 rounded-md bg-white appearance-none"
+                        defaultValue=""
+                      >
+                        <option value="">-</option>
+                        <option value="exact">Exact Match</option>
+                        <option value="range">Range</option>
+                        <option value="contains">Contains</option>
+                      </select>
+                    </div>
+
+                    {/* Required checkbox */}
+                    <div className="flex flex-col items-center">
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Required</label>
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={attr.required}
+                        onChange={(e) => {
+                          const updated = [...groupAttributes];
+                          updated[idx] = { ...updated[idx], required: e.target.checked };
+                          setGroupAttributes(updated);
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 mt-2"
+                      />
+                    </div>
+
+                    {/* Product Attribute checkbox */}
+                    <div className="flex flex-col items-center">
+                      {idx === 0 && (
+                        <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                          Product Attribute
+                          <span className="relative group">
+                            <Info className="w-3 h-3 text-slate-400" />
+                            <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-40 p-2 bg-slate-800 text-white text-[10px] rounded hidden group-hover:block z-10">
+                              Mark this attribute as a product-level attribute visible in catalogs.
+                            </span>
+                          </span>
+                        </label>
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={attr.productAttribute}
+                        onChange={(e) => {
+                          const updated = [...groupAttributes];
+                          updated[idx] = { ...updated[idx], productAttribute: e.target.checked };
+                          setGroupAttributes(updated);
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 mt-2"
+                      />
+                    </div>
+
+                    {/* Delete / Add buttons */}
+                    <div className="flex items-center gap-1.5">
+                      {idx === 0 && (
+                        <div className="h-5 mb-1" />
+                      )}
+                      {groupAttributes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupAttributes(groupAttributes.filter((_, i) => i !== idx));
+                          }}
+                          className="text-rose-500 hover:text-rose-700 p-1"
+                          title="Remove attribute"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      {idx === groupAttributes.length - 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupAttributes([
+                              ...groupAttributes,
+                              { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
+                            ]);
+                          }}
+                          className="text-emerald-500 hover:text-emerald-700 p-1"
+                          title="Add attribute"
+                        >
+                          <PlusCircle className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsGroupModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
+              {/* Submit */}
+              <div className="pt-4">
                 <button
                   type="submit"
                   disabled={submittingGroup}
-                  className="px-5 py-2 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shadow"
+                  className="px-8 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 shadow"
                 >
-                  {submittingGroup && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Save Group</span>
+                  {submittingGroup && <RefreshCw className="w-4 h-4 animate-spin" />}
+                  <span>Submit</span>
                 </button>
               </div>
             </form>

@@ -34,6 +34,7 @@ model Site {
   machines    Machine[]
   employees   EmployeeSite[]
   items       Item[]
+  itemGroups  ItemGroup[]
   purchaseOrders PurchaseOrder[]
   plantHolidays PlantHoliday[]
   dayShiftOverrides DayShiftOverride[]
@@ -274,15 +275,27 @@ model MachineShiftAssignment {
 }
 
 model ItemGroup {
-  id          String   @id @default(uuid())
-  code        String   @unique
-  name        String
-  description String?
-  isDeleted   Boolean  @default(false) @map("is_deleted")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+  id                String   @id @default(uuid())
+  code              String   @unique
+  name              String
+  description       String?
+  profile           String?
+  itemType          String?  @map("item_type")
+  unit              String?
+  siteId            String?  @map("site_id")
+  mandatoryExpiry   Boolean  @default(false) @map("mandatory_expiry")
+  setNomenclature   Boolean  @default(false) @map("set_nomenclature")
+  setSwappable      Boolean  @default(false) @map("set_swappable")
+  attributes        String?  @default("[]") @db.Text
+  purchaseCategory  String?  @map("purchase_category")
+  saleCategory      String?  @map("sale_category")
+  tolerance         Float?   @default(0)
+  isDeleted         Boolean  @default(false) @map("is_deleted")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
   items       Item[]
+  site        Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
 
   @@map("item_groups")
 }

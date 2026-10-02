@@ -9,6 +9,9 @@ export async function GET() {
         _count: {
           select: { items: { where: { isDeleted: false } } },
         },
+        site: {
+          select: { id: true, name: true, code: true },
+        },
       },
       orderBy: { name: 'asc' },
     });
@@ -18,6 +21,24 @@ export async function GET() {
       code: g.code,
       name: g.name,
       description: g.description,
+      profile: g.profile,
+      item_type: g.itemType,
+      unit: g.unit,
+      site_id: g.siteId,
+      site: g.site,
+      mandatory_expiry: g.mandatoryExpiry,
+      set_nomenclature: g.setNomenclature,
+      set_swappable: g.setSwappable,
+      attributes: (() => {
+        try {
+          return JSON.parse(g.attributes || '[]');
+        } catch {
+          return [];
+        }
+      })(),
+      purchase_category: g.purchaseCategory,
+      sale_category: g.saleCategory,
+      tolerance: g.tolerance,
       items_count: g._count.items,
       created_at: g.createdAt,
     }));
@@ -34,10 +55,25 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { name, code, description } = body;
+    const {
+      name,
+      code,
+      description,
+      profile,
+      item_type,
+      unit,
+      site_id,
+      mandatory_expiry,
+      set_nomenclature,
+      set_swappable,
+      attributes,
+      purchase_category,
+      sale_category,
+      tolerance,
+    } = body;
 
     const fieldsErr: Record<string, string> = {};
-    if (!name || !name.trim()) fieldsErr.name = 'Item Group Name is required';
+    if (!name || !name.trim()) fieldsErr.name = 'Title is required';
 
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
@@ -79,6 +115,17 @@ export async function POST(request: NextRequest) {
         code: groupCode,
         name: name.trim(),
         description: description?.trim() || null,
+        profile: profile?.trim() || null,
+        itemType: item_type || null,
+        unit: unit?.trim() || null,
+        siteId: site_id || null,
+        mandatoryExpiry: Boolean(mandatory_expiry),
+        setNomenclature: Boolean(set_nomenclature),
+        setSwappable: Boolean(set_swappable),
+        attributes: attributes ? JSON.stringify(attributes) : '[]',
+        purchaseCategory: purchase_category?.trim() || null,
+        saleCategory: sale_category?.trim() || null,
+        tolerance: tolerance ? Number(tolerance) : 0,
       },
     });
 
@@ -90,3 +137,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
