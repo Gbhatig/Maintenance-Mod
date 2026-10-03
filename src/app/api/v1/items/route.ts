@@ -18,42 +18,64 @@ export async function GET(request: NextRequest) {
     const qUnit = searchParams.get('q_unit');
     const subcontracted = searchParams.get('subcontracted');
 
-    const where: any = { isDeleted: false };
+    const andConditions: any[] = [{ isDeleted: false }];
+
     if (siteId && siteId !== 'ALL') {
-      where.OR = [{ siteId }, { siteId: null }];
+      andConditions.push({
+        OR: [{ siteId }, { siteId: null }],
+      });
     }
+
     if (itemGroupId && itemGroupId !== 'ALL') {
-      where.itemGroupId = itemGroupId;
+      andConditions.push({ itemGroupId });
     }
+
     if (subcontracted !== null && subcontracted !== undefined && subcontracted !== '') {
-      where.subcontracted = subcontracted === 'true';
+      andConditions.push({ subcontracted: subcontracted === 'true' });
     }
 
     if (q) {
-      where.OR = [
-        { itemCode: { contains: q } },
-        { name: { contains: q } },
-        { shortName: { contains: q } },
-        { description: { contains: q } },
-        { hsnSacCode: { contains: q } },
-      ];
+      andConditions.push({
+        OR: [
+          { itemCode: { contains: q } },
+          { name: { contains: q } },
+          { shortName: { contains: q } },
+          { description: { contains: q } },
+          { hsnSacCode: { contains: q } },
+        ],
+      });
     }
+
     if (qDetails) {
-      where.OR = [
-        { itemCode: { contains: qDetails } },
-        { name: { contains: qDetails } },
-        { shortName: { contains: qDetails } },
-      ];
+      andConditions.push({
+        OR: [
+          { itemCode: { contains: qDetails } },
+          { name: { contains: qDetails } },
+          { shortName: { contains: qDetails } },
+        ],
+      });
     }
+
     if (qGroup) {
-      where.itemGroup = { name: { contains: qGroup } };
+      andConditions.push({
+        itemGroup: {
+          OR: [
+            { name: { contains: qGroup } },
+            { code: { contains: qGroup } },
+          ],
+        },
+      });
     }
+
     if (qType) {
-      where.itemType = { contains: qType };
+      andConditions.push({ itemType: { contains: qType } });
     }
+
     if (qUnit) {
-      where.unit = { contains: qUnit };
+      andConditions.push({ unit: { contains: qUnit } });
     }
+
+    const where = { AND: andConditions };
 
     // Allowed sorting fields
     let orderBy: any = { [sortBy]: sortDir };

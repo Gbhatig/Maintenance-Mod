@@ -1,13 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const siteId = searchParams.get('site_id');
+
+    const itemWhere: any = { isDeleted: false };
+    if (siteId && siteId !== 'ALL') {
+      itemWhere.OR = [{ siteId }, { siteId: null }];
+    }
+
     const itemGroups = await prisma.itemGroup.findMany({
       where: { isDeleted: false },
       include: {
         _count: {
-          select: { items: { where: { isDeleted: false } } },
+          select: { items: { where: itemWhere } },
         },
         site: {
           select: { id: true, name: true, code: true },

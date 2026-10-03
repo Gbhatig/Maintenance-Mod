@@ -259,9 +259,11 @@ export default function ItemsMasterPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const fetchItemGroups = async () => {
+  const fetchItemGroups = async (siteId?: string) => {
     try {
-      const res = await fetch('/api/v1/item-groups');
+      const sId = siteId !== undefined ? siteId : selectedSiteId;
+      const url = sId && sId !== 'ALL' ? `/api/v1/item-groups?site_id=${encodeURIComponent(sId)}` : '/api/v1/item-groups';
+      const res = await fetch(url);
       if (res.ok) {
         const json = await res.json();
         setItemGroups(json.data || []);
@@ -323,6 +325,7 @@ export default function ItemsMasterPage() {
 
   useEffect(() => {
     fetchItems();
+    fetchItemGroups();
   }, [selectedSiteId, selectedGroupFilter, selectedTypeFilter, sortColumn, sortDirection]);
 
   // Debounced search query
@@ -645,7 +648,7 @@ export default function ItemsMasterPage() {
       setIsImportModalOpen(false);
       setImportFile(null);
       setImportPreviewData([]);
-      fetchItems();
+      await Promise.all([fetchItems(), fetchItemGroups()]);
     } catch (err: any) {
       setImportError(err.message || 'Error importing CSV');
     } finally {
@@ -692,7 +695,7 @@ export default function ItemsMasterPage() {
       showNotification(`Deleted ${deleteConfirmation.ids.length} item(s) successfully`);
       setSelectedRowIds((prev) => prev.filter((id) => !deleteConfirmation.ids.includes(id)));
       setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '' });
-      fetchItems();
+      await Promise.all([fetchItems(), fetchItemGroups()]);
     } catch (err: any) {
       showNotification(err.message, 'error');
     }
@@ -701,27 +704,36 @@ export default function ItemsMasterPage() {
   // 4. ADD / EDIT / DUPLICATE ITEM
   const handleOpenCreateItem = () => {
     setEditingItemId(null);
-    const firstGroup = itemGroups[0];
+    const targetGroup = (selectedGroupFilter && itemGroups.find((g) => g.id === selectedGroupFilter)) || itemGroups[0];
     const initialGroupAttrs: Record<string, string> = {};
-    if (firstGroup?.attributes && Array.isArray(firstGroup.attributes)) {
-      firstGroup.attributes.forEach((a) => {
+    if (targetGroup?.attributes && Array.isArray(targetGroup.attributes)) {
+      targetGroup.attributes.forEach((a) => {
         initialGroupAttrs[a.name] = '';
       });
     }
 
+    let linkedItemType = 'RAW_MATERIAL';
+    if (targetGroup?.item_type) {
+      const raw = targetGroup.item_type.toUpperCase();
+      if (raw === 'RM' || raw === 'RAW_MATERIAL') linkedItemType = 'RAW_MATERIAL';
+      else if (raw === 'MANUFACTURED' || raw === 'FG') linkedItemType = 'MANUFACTURED';
+      else if (raw === 'TRADING') linkedItemType = 'TRADING';
+      else if (raw === 'SERVICE') linkedItemType = 'SERVICE';
+    }
+
     setItemFormData({
-      item_code: '',
+      item_code: targetGroup?.code ? `${targetGroup.code}-` : '',
       name: '',
       short_name: '',
       description: '',
-      item_group_id: firstGroup?.id || '',
-      site_id: selectedSiteId !== 'ALL' ? selectedSiteId : sites[0]?.id || '',
-      unit: firstGroup?.unit || 'Pcs',
+      item_group_id: targetGroup?.id || '',
+      site_id: targetGroup?.site_id || (selectedSiteId !== 'ALL' ? selectedSiteId : sites[0]?.id || ''),
+      unit: targetGroup?.unit || 'Pcs',
       alt_uom: '',
       uom_conversion: 1,
       uom_relation: '',
-      item_type: firstGroup?.item_type || 'RAW_MATERIAL',
-      inward_tolerance: 0,
+      item_type: linkedItemType,
+      inward_tolerance: targetGroup?.tolerance || 0,
       hsn_sac_code: '',
       gst_rate: 18,
       linked_partners: '',
@@ -832,6 +844,16 @@ export default function ItemsMasterPage() {
     if (!itemFormData.item_group_id) errors.item_group_id = 'Item Group is required';
     if (!itemFormData.unit.trim()) errors.unit = 'Unit is required';
 
+    // Validate required group attributes
+    const currentGroup = itemGroups.find((g) => g.id === itemFormData.item_group_id);
+    if (currentGroup?.attributes && Array.isArray(currentGroup.attributes)) {
+      for (const attr of currentGroup.attributes) {
+        if (attr.required && !itemFormData.groupAttributesValues[attr.name]?.trim()) {
+          errors[`group_attr_${attr.name}`] = `${attr.name} is required by ${currentGroup.name}`;
+        }
+      }
+    }
+
     if (Object.keys(errors).length > 0) {
       setItemFormErrors(errors);
       return;
@@ -897,7 +919,7 @@ export default function ItemsMasterPage() {
 
       setIsItemModalOpen(false);
       showNotification(editingItemId ? 'Item updated successfully' : 'Item created successfully');
-      fetchItems();
+      await Promise.all([fetchItems(), fetchItemGroups()]);
     } catch (err: any) {
       setItemFormErrors({ form: err.message || 'Server error' });
     } finally {
@@ -1077,7 +1099,10 @@ export default function ItemsMasterPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('item_groups')}
+            onClick={() => {
+              setActiveTab('item_groups');
+              fetchItemGroups();
+            }}
             className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
               activeTab === 'item_groups'
                 ? 'text-blue-600 border-blue-600'
@@ -1096,7 +1121,10 @@ export default function ItemsMasterPage() {
           <span className="text-slate-300 text-xl font-light mx-1">|</span>
           <button
             type="button"
-            onClick={() => setActiveTab('items')}
+            onClick={() => {
+              setActiveTab('items');
+              fetchItems();
+            }}
             className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
               activeTab === 'items'
                 ? 'text-blue-600 border-blue-600'
@@ -1252,7 +1280,10 @@ export default function ItemsMasterPage() {
 
           {/* Refresh Button (⟳) */}
           <button
-            onClick={activeTab === 'item_groups' ? fetchItemGroups : fetchItems}
+            onClick={async () => {
+              await Promise.all([fetchItemGroups(), fetchItems()]);
+              showNotification('Refreshed data');
+            }}
             disabled={loading}
             title="Refresh"
             className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
@@ -1446,9 +1477,18 @@ export default function ItemsMasterPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3 border-r border-slate-200 text-center font-bold text-slate-800">
-                          <span className="inline-block min-w-[24px] px-1.5 py-0.5 bg-slate-100 rounded text-xs font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedGroupFilter(g.id);
+                              setActiveTab('items');
+                              setShowFilterBar(true);
+                            }}
+                            title={`Click to view items in ${g.name} (${g.code})`}
+                            className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-900 border border-blue-200 rounded text-xs font-bold cursor-pointer transition-colors"
+                          >
                             {g.items_count || 0}
-                          </span>
+                          </button>
                         </td>
                         <td className="px-4 py-3 border-r border-slate-200 text-[11px] text-slate-500 whitespace-nowrap">
                           {formatDate(g.created_at || '')}
@@ -1621,9 +1661,16 @@ export default function ItemsMasterPage() {
                             )}
 
                             {col.key === 'item_group' && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium text-[11px]">
-                                {item.item_group?.name || '-'}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {item.item_group?.code && (
+                                  <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 text-[10px]">
+                                    {item.item_group.code}
+                                  </span>
+                                )}
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium text-[11px]">
+                                  {item.item_group?.name || '-'}
+                                </span>
+                              </div>
                             )}
 
                             {col.key === 'attributes' && (
@@ -2170,12 +2217,55 @@ export default function ItemsMasterPage() {
                           newGroupAttrs[a.name] = itemFormData.groupAttributesValues[a.name] || '';
                         });
                       }
+
+                      // Linked Item Type
+                      let linkedItemType = itemFormData.item_type;
+                      if (selectedG?.item_type) {
+                        const rawType = selectedG.item_type.toUpperCase();
+                        if (rawType === 'RM' || rawType === 'RAW_MATERIAL') {
+                          linkedItemType = 'RAW_MATERIAL';
+                        } else if (rawType === 'MANUFACTURED' || rawType === 'FG') {
+                          linkedItemType = 'MANUFACTURED';
+                        } else if (rawType === 'TRADING') {
+                          linkedItemType = 'TRADING';
+                        } else if (rawType === 'SERVICE') {
+                          linkedItemType = 'SERVICE';
+                        }
+                      }
+
+                      // Linked Unit
+                      const linkedUnit = selectedG?.unit || itemFormData.unit;
+
+                      // Linked Site: If group has an assigned site, adopt it
+                      const linkedSiteId = selectedG?.site_id || itemFormData.site_id;
+
+                      // Linked Tolerance
+                      const linkedTolerance =
+                        selectedG?.tolerance !== undefined && selectedG?.tolerance !== null && selectedG.tolerance > 0
+                          ? selectedG.tolerance
+                          : itemFormData.inward_tolerance;
+
+                      // Linked Code suggestion: if empty or starts with ITM- or old group code
+                      let nextCode = itemFormData.item_code;
+                      const oldGroupCode = itemGroups.find((g) => g.id === itemFormData.item_group_id)?.code;
+                      if (!nextCode || nextCode.startsWith('ITM-') || (oldGroupCode && nextCode.startsWith(oldGroupCode))) {
+                        if (selectedG?.code) {
+                          nextCode = `${selectedG.code}-`;
+                        }
+                      }
+
                       setItemFormData((prev) => ({
                         ...prev,
                         item_group_id: newGroupId,
-                        unit: selectedG?.unit || prev.unit,
+                        item_code: nextCode,
+                        unit: linkedUnit,
+                        item_type: linkedItemType,
+                        site_id: linkedSiteId,
+                        inward_tolerance: linkedTolerance,
                         groupAttributesValues: newGroupAttrs,
-                        uom_relation: prev.alt_uom?.trim() ? `1 ${prev.alt_uom.trim()} = ${prev.uom_conversion || 1} ${selectedG?.unit || prev.unit}` : '',
+                        uom_relation: prev.alt_uom?.trim()
+                          ? `1 ${prev.alt_uom.trim()} = ${prev.uom_conversion || 1} ${linkedUnit}`
+                          : '',
                       }));
                     }}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
@@ -2470,8 +2560,15 @@ export default function ItemsMasterPage() {
                                   },
                                 }))
                               }
-                              className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded bg-white focus:ring-1 focus:ring-blue-500"
+                              className={`w-full h-8 px-2.5 text-xs border rounded bg-white focus:ring-1 focus:ring-blue-500 ${
+                                itemFormErrors[`group_attr_${attr.name}`] ? 'border-rose-400 bg-rose-50/20' : 'border-slate-300'
+                              }`}
                             />
+                          )}
+                          {itemFormErrors[`group_attr_${attr.name}`] && (
+                            <span className="text-[10px] text-rose-500 mt-1 block font-medium">
+                              {itemFormErrors[`group_attr_${attr.name}`]}
+                            </span>
                           )}
                         </div>
                       ))}
