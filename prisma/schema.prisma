@@ -311,6 +311,8 @@ model Item {
   attributes       String?    @default("{}") // JSON string e.g. {"Grade":"IS 2062", "Size":"50x50x5"}
   unit             String     @default("Pcs") // Pcs | Kg | Ton | Meter | Set
   altUom           String?    @map("alt_uom") // e.g. Box, Bundle, Pack
+  uomConversion    Float?     @default(1) @map("uom_conversion") // 1 Alt UOM = X Base UOM
+  uomRelation      String?    @map("uom_relation") // e.g. "1 Box = 50 Pcs"
   itemType         String     @default("RAW_MATERIAL") @map("item_type") // RAW_MATERIAL | MANUFACTURED | TRADING | SERVICE
   purchaseCategory String?    @map("purchase_category")
   saleCategory     String?    @map("sale_category")

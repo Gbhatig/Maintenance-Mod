@@ -108,6 +108,8 @@ export async function GET(request: NextRequest) {
       attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
       unit: item.unit,
       alt_uom: item.altUom,
+      uom_conversion: item.uomConversion,
+      uom_relation: item.uomRelation,
       item_type: item.itemType,
       purchase_category: item.purchaseCategory,
       sale_category: item.saleCategory,
@@ -152,6 +154,8 @@ export async function POST(request: NextRequest) {
       attributes = {},
       unit = 'Pcs',
       alt_uom,
+      uom_conversion = 1,
+      uom_relation,
       item_type = 'RAW_MATERIAL',
       purchase_category,
       sale_category,
@@ -205,6 +209,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const convVal = uom_conversion !== undefined && uom_conversion !== null ? parseFloat(uom_conversion) : 1;
+    const relVal = uom_relation?.trim() || (alt_uom?.trim() ? `1 ${alt_uom.trim()} = ${convVal} ${unit}` : null);
+
     const item = await prisma.item.create({
       data: {
         itemCode: code,
@@ -216,6 +223,8 @@ export async function POST(request: NextRequest) {
         attributes: typeof attributes === 'string' ? attributes : JSON.stringify(attributes),
         unit,
         altUom: alt_uom?.trim() || null,
+        uomConversion: convVal,
+        uomRelation: relVal,
         itemType: item_type,
         purchaseCategory: purchase_category?.trim() || null,
         saleCategory: sale_category?.trim() || null,

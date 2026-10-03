@@ -75,6 +75,8 @@ interface Item {
   attributes: Record<string, string>;
   unit: string;
   alt_uom?: string | null;
+  uom_conversion?: number | null;
+  uom_relation?: string | null;
   item_type: string;
   purchase_category?: string | null;
   sale_category?: string | null;
@@ -103,6 +105,7 @@ const DEFAULT_COLUMNS: ColumnConfig[] = [
   { key: 'attributes', label: 'Attributes', visible: true, canHide: true },
   { key: 'units', label: 'Units', visible: true, canHide: true },
   { key: 'alt_uom', label: 'Alt UOM (Purchase)', visible: false, canHide: true },
+  { key: 'uom_relation', label: 'UOM Relation', visible: true, canHide: true },
   { key: 'hsn_sac_code', label: 'HSN/SAC Code', visible: false, canHide: true },
   { key: 'gst_rate', label: 'GST Rate', visible: false, canHide: true },
   { key: 'linked_partners', label: 'Linked Partners', visible: false, canHide: true },
@@ -161,12 +164,15 @@ export default function ItemsMasterPage() {
     site_id: '',
     unit: 'Pcs',
     alt_uom: '',
+    uom_conversion: 1,
+    uom_relation: '',
     item_type: 'RAW_MATERIAL',
     inward_tolerance: 0,
     hsn_sac_code: '',
     gst_rate: 18,
     linked_partners: '',
     subcontracted: false,
+    groupAttributesValues: {} as Record<string, string>,
     attributesList: [{ key: '', value: '' }],
   });
   const [itemFormErrors, setItemFormErrors] = useState<Record<string, string>>({});
@@ -464,6 +470,9 @@ export default function ItemsMasterPage() {
             case 'alt_uom':
               val = item.alt_uom || '';
               break;
+            case 'uom_relation':
+              val = item.uom_relation || (item.alt_uom ? `1 ${item.alt_uom} = ${item.uom_conversion || 1} ${item.unit}` : '');
+              break;
             case 'hsn_sac_code':
               val = item.hsn_sac_code || '';
               break;
@@ -692,21 +701,32 @@ export default function ItemsMasterPage() {
   // 4. ADD / EDIT / DUPLICATE ITEM
   const handleOpenCreateItem = () => {
     setEditingItemId(null);
+    const firstGroup = itemGroups[0];
+    const initialGroupAttrs: Record<string, string> = {};
+    if (firstGroup?.attributes && Array.isArray(firstGroup.attributes)) {
+      firstGroup.attributes.forEach((a) => {
+        initialGroupAttrs[a.name] = '';
+      });
+    }
+
     setItemFormData({
       item_code: '',
       name: '',
       short_name: '',
       description: '',
-      item_group_id: itemGroups[0]?.id || '',
+      item_group_id: firstGroup?.id || '',
       site_id: selectedSiteId !== 'ALL' ? selectedSiteId : sites[0]?.id || '',
-      unit: 'Pcs',
+      unit: firstGroup?.unit || 'Pcs',
       alt_uom: '',
-      item_type: 'RAW_MATERIAL',
+      uom_conversion: 1,
+      uom_relation: '',
+      item_type: firstGroup?.item_type || 'RAW_MATERIAL',
       inward_tolerance: 0,
       hsn_sac_code: '',
       gst_rate: 18,
       linked_partners: '',
       subcontracted: false,
+      groupAttributesValues: initialGroupAttrs,
       attributesList: [{ key: '', value: '' }],
     });
     setItemFormErrors({});
@@ -715,10 +735,26 @@ export default function ItemsMasterPage() {
 
   const handleOpenEditItem = (item: Item) => {
     setEditingItemId(item.id);
-    const attrEntries = Object.entries(item.attributes || {}).map(([key, value]) => ({
-      key,
-      value: String(value),
-    }));
+    const itemGroup = itemGroups.find((g) => g.id === item.item_group_id);
+    const groupAttrNames = new Set((itemGroup?.attributes || []).map((a) => a.name));
+
+    const groupAttrsVal: Record<string, string> = {};
+    const customAttrList: { key: string; value: string }[] = [];
+
+    // Pre-populate group attributes
+    if (itemGroup?.attributes && Array.isArray(itemGroup.attributes)) {
+      itemGroup.attributes.forEach((a) => {
+        groupAttrsVal[a.name] = (item.attributes && item.attributes[a.name]) ? String(item.attributes[a.name]) : '';
+      });
+    }
+
+    // Put remaining into custom attributes
+    Object.entries(item.attributes || {}).forEach(([key, value]) => {
+      if (!groupAttrNames.has(key)) {
+        customAttrList.push({ key, value: String(value) });
+      }
+    });
+
     setItemFormData({
       item_code: item.item_code,
       name: item.name,
@@ -728,13 +764,16 @@ export default function ItemsMasterPage() {
       site_id: item.site_id || '',
       unit: item.unit,
       alt_uom: item.alt_uom || '',
+      uom_conversion: item.uom_conversion || 1,
+      uom_relation: item.uom_relation || (item.alt_uom ? `1 ${item.alt_uom} = ${item.uom_conversion || 1} ${item.unit}` : ''),
       item_type: item.item_type,
       inward_tolerance: item.inward_tolerance || 0,
       hsn_sac_code: item.hsn_sac_code || '',
       gst_rate: item.gst_rate ?? 18,
       linked_partners: item.linked_partners || '',
       subcontracted: item.subcontracted,
-      attributesList: attrEntries.length > 0 ? attrEntries : [{ key: '', value: '' }],
+      groupAttributesValues: groupAttrsVal,
+      attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
     setItemFormErrors({});
     setIsItemModalOpen(true);
@@ -742,10 +781,24 @@ export default function ItemsMasterPage() {
 
   const handleDuplicateItem = (item: Item) => {
     setEditingItemId(null);
-    const attrEntries = Object.entries(item.attributes || {}).map(([key, value]) => ({
-      key,
-      value: String(value),
-    }));
+    const itemGroup = itemGroups.find((g) => g.id === item.item_group_id);
+    const groupAttrNames = new Set((itemGroup?.attributes || []).map((a) => a.name));
+
+    const groupAttrsVal: Record<string, string> = {};
+    const customAttrList: { key: string; value: string }[] = [];
+
+    if (itemGroup?.attributes && Array.isArray(itemGroup.attributes)) {
+      itemGroup.attributes.forEach((a) => {
+        groupAttrsVal[a.name] = (item.attributes && item.attributes[a.name]) ? String(item.attributes[a.name]) : '';
+      });
+    }
+
+    Object.entries(item.attributes || {}).forEach(([key, value]) => {
+      if (!groupAttrNames.has(key)) {
+        customAttrList.push({ key, value: String(value) });
+      }
+    });
+
     setItemFormData({
       item_code: `${item.item_code}-COPY`,
       name: `${item.name} (Copy)`,
@@ -755,13 +808,16 @@ export default function ItemsMasterPage() {
       site_id: item.site_id || '',
       unit: item.unit,
       alt_uom: item.alt_uom || '',
+      uom_conversion: item.uom_conversion || 1,
+      uom_relation: item.uom_relation || (item.alt_uom ? `1 ${item.alt_uom} = ${item.uom_conversion || 1} ${item.unit}` : ''),
       item_type: item.item_type,
       inward_tolerance: item.inward_tolerance || 0,
       hsn_sac_code: item.hsn_sac_code || '',
       gst_rate: item.gst_rate ?? 18,
       linked_partners: item.linked_partners || '',
       subcontracted: item.subcontracted,
-      attributesList: attrEntries.length > 0 ? attrEntries : [{ key: '', value: '' }],
+      groupAttributesValues: groupAttrsVal,
+      attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
     setItemFormErrors({});
     setIsItemModalOpen(true);
@@ -782,6 +838,13 @@ export default function ItemsMasterPage() {
     }
 
     const attrMap: Record<string, string> = {};
+    // Merge group attributes
+    Object.entries(itemFormData.groupAttributesValues || {}).forEach(([key, value]) => {
+      if (key.trim() && value.trim()) {
+        attrMap[key.trim()] = value.trim();
+      }
+    });
+    // Merge custom attributes
     itemFormData.attributesList.forEach(({ key, value }) => {
       if (key.trim() && value.trim()) {
         attrMap[key.trim()] = value.trim();
@@ -790,6 +853,9 @@ export default function ItemsMasterPage() {
 
     setSubmittingItem(true);
     try {
+      const conv = Number(itemFormData.uom_conversion) || 1;
+      const rel = itemFormData.uom_relation?.trim() || (itemFormData.alt_uom?.trim() ? `1 ${itemFormData.alt_uom.trim()} = ${conv} ${itemFormData.unit.trim()}` : null);
+
       const payload = {
         item_code: itemFormData.item_code.trim(),
         name: itemFormData.name.trim(),
@@ -800,6 +866,8 @@ export default function ItemsMasterPage() {
         attributes: attrMap,
         unit: itemFormData.unit.trim(),
         alt_uom: itemFormData.alt_uom.trim() || null,
+        uom_conversion: conv,
+        uom_relation: rel,
         item_type: itemFormData.item_type,
         inward_tolerance: Number(itemFormData.inward_tolerance) || 0,
         hsn_sac_code: itemFormData.hsn_sac_code.trim() || null,
@@ -1583,6 +1651,22 @@ export default function ItemsMasterPage() {
                               <span className="text-slate-600">{item.alt_uom || '-'}</span>
                             )}
 
+                            {col.key === 'uom_relation' && (
+                              <span className="font-medium text-slate-700">
+                                {item.uom_relation ? (
+                                  <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono">
+                                    {item.uom_relation}
+                                  </span>
+                                ) : item.alt_uom ? (
+                                  <span className="inline-block px-2 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-mono">
+                                    1 {item.alt_uom} = {item.uom_conversion || 1} {item.unit}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </span>
+                            )}
+
                             {col.key === 'hsn_sac_code' && (
                               <span className="font-mono text-slate-600">{item.hsn_sac_code || '-'}</span>
                             )}
@@ -2077,7 +2161,23 @@ export default function ItemsMasterPage() {
                   </div>
                   <select
                     value={itemFormData.item_group_id}
-                    onChange={(e) => setItemFormData({ ...itemFormData, item_group_id: e.target.value })}
+                    onChange={(e) => {
+                      const newGroupId = e.target.value;
+                      const selectedG = itemGroups.find((g) => g.id === newGroupId);
+                      const newGroupAttrs: Record<string, string> = {};
+                      if (selectedG?.attributes && Array.isArray(selectedG.attributes)) {
+                        selectedG.attributes.forEach((a) => {
+                          newGroupAttrs[a.name] = itemFormData.groupAttributesValues[a.name] || '';
+                        });
+                      }
+                      setItemFormData((prev) => ({
+                        ...prev,
+                        item_group_id: newGroupId,
+                        unit: selectedG?.unit || prev.unit,
+                        groupAttributesValues: newGroupAttrs,
+                        uom_relation: prev.alt_uom?.trim() ? `1 ${prev.alt_uom.trim()} = ${prev.uom_conversion || 1} ${selectedG?.unit || prev.unit}` : '',
+                      }));
+                    }}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="">Select Item Group</option>
@@ -2087,6 +2187,17 @@ export default function ItemsMasterPage() {
                       </option>
                     ))}
                   </select>
+                  {/* Group Code section */}
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                    <span className="text-slate-500 font-medium">Group Code:</span>
+                    {itemGroups.find((g) => g.id === itemFormData.item_group_id) ? (
+                      <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                        {itemGroups.find((g) => g.id === itemFormData.item_group_id)?.code}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">No group selected</span>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Item Type</label>
@@ -2126,7 +2237,14 @@ export default function ItemsMasterPage() {
                   </label>
                   <select
                     value={itemFormData.unit}
-                    onChange={(e) => setItemFormData({ ...itemFormData, unit: e.target.value })}
+                    onChange={(e) => {
+                      const newUnit = e.target.value;
+                      setItemFormData((prev) => ({
+                        ...prev,
+                        unit: newUnit,
+                        uom_relation: prev.alt_uom?.trim() ? `1 ${prev.alt_uom.trim()} = ${prev.uom_conversion || 1} ${newUnit}` : '',
+                      }));
+                    }}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="Pcs">Pcs</option>
@@ -2136,6 +2254,7 @@ export default function ItemsMasterPage() {
                     <option value="Meter">Meter</option>
                     <option value="Ltr">Ltr</option>
                     <option value="Set">Set</option>
+                    <option value="Box">Box</option>
                   </select>
                 </div>
                 <div>
@@ -2144,7 +2263,14 @@ export default function ItemsMasterPage() {
                     type="text"
                     placeholder="e.g. Box, Bundle, Pack"
                     value={itemFormData.alt_uom}
-                    onChange={(e) => setItemFormData({ ...itemFormData, alt_uom: e.target.value })}
+                    onChange={(e) => {
+                      const newAlt = e.target.value;
+                      setItemFormData((prev) => ({
+                        ...prev,
+                        alt_uom: newAlt,
+                        uom_relation: newAlt.trim() ? `1 ${newAlt.trim()} = ${prev.uom_conversion || 1} ${prev.unit}` : '',
+                      }));
+                    }}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
@@ -2162,6 +2288,52 @@ export default function ItemsMasterPage() {
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
+              </div>
+
+              {/* UOM Relation Section: Units <=> Alt UOM */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-800 text-xs">
+                      UOM Relation / Conversion
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Define the conversion: how many {itemFormData.unit || 'units'} equal 1 {itemFormData.alt_uom || 'Alt UOM'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 bg-white px-3 py-1.5 border border-slate-300 rounded-md shadow-sm">
+                    <span className="font-semibold text-slate-700 text-xs whitespace-nowrap">
+                      1 {itemFormData.alt_uom?.trim() || 'Alt UOM'} =
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.0001"
+                      placeholder="1"
+                      value={itemFormData.uom_conversion ?? 1}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value) || 1;
+                        setItemFormData((prev) => ({
+                          ...prev,
+                          uom_conversion: val,
+                          uom_relation: prev.alt_uom?.trim() ? `1 ${prev.alt_uom.trim()} = ${val} ${prev.unit}` : '',
+                        }));
+                      }}
+                      className="w-20 h-7 px-2 text-xs border border-slate-300 rounded text-center font-bold text-blue-600 focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="font-semibold text-slate-700 text-xs whitespace-nowrap">
+                      {itemFormData.unit || 'Units'}
+                    </span>
+                  </div>
+                </div>
+                {itemFormData.alt_uom?.trim() && (
+                  <div className="mt-2 flex items-center gap-2 text-[11px] text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+                    <span className="font-medium">Active Relation:</span>
+                    <span className="font-mono font-bold">
+                      1 {itemFormData.alt_uom.trim()} = {itemFormData.uom_conversion || 1} {itemFormData.unit}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Row 4: HSN/SAC, GST Rate, Subcontracted */}
@@ -2218,10 +2390,100 @@ export default function ItemsMasterPage() {
                 />
               </div>
 
+              {/* Linked Group Attributes */}
+              {(() => {
+                const currentGroup = itemGroups.find((g) => g.id === itemFormData.item_group_id);
+                if (!currentGroup || !currentGroup.attributes || currentGroup.attributes.length === 0) return null;
+                return (
+                  <div className="border border-blue-200 rounded-lg p-3 bg-blue-50/40">
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-blue-100">
+                      <div className="flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5 text-blue-600" />
+                        <span className="font-semibold text-slate-800 text-xs">
+                          Group Attributes ({currentGroup.name})
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full font-medium">
+                        Linked from {currentGroup.code}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {currentGroup.attributes.map((attr, idx) => (
+                        <div key={idx}>
+                          <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                            {attr.name}
+                            {attr.required && <span className="text-rose-500 ml-0.5">*</span>}
+                            <span className="text-[10px] text-slate-400 font-normal ml-1.5">({attr.type})</span>
+                          </label>
+                          {attr.values && attr.values.length > 0 ? (
+                            <div>
+                              <input
+                                type="text"
+                                list={`group-attr-opts-${idx}`}
+                                placeholder={`Select or type ${attr.name}`}
+                                value={itemFormData.groupAttributesValues[attr.name] || ''}
+                                onChange={(e) =>
+                                  setItemFormData((prev) => ({
+                                    ...prev,
+                                    groupAttributesValues: {
+                                      ...prev.groupAttributesValues,
+                                      [attr.name]: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded bg-white focus:ring-1 focus:ring-blue-500"
+                              />
+                              <datalist id={`group-attr-opts-${idx}`}>
+                                {attr.values.map((val, vi) => (
+                                  <option key={vi} value={val} />
+                                ))}
+                              </datalist>
+                            </div>
+                          ) : attr.type === 'Number' ? (
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder={`Enter ${attr.name}`}
+                              value={itemFormData.groupAttributesValues[attr.name] || ''}
+                              onChange={(e) =>
+                                setItemFormData((prev) => ({
+                                  ...prev,
+                                  groupAttributesValues: {
+                                    ...prev.groupAttributesValues,
+                                    [attr.name]: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded bg-white focus:ring-1 focus:ring-blue-500"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder={`Enter ${attr.name}`}
+                              value={itemFormData.groupAttributesValues[attr.name] || ''}
+                              onChange={(e) =>
+                                setItemFormData((prev) => ({
+                                  ...prev,
+                                  groupAttributesValues: {
+                                    ...prev.groupAttributesValues,
+                                    [attr.name]: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded bg-white focus:ring-1 focus:ring-blue-500"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Dynamic Attributes (Key-Value) */}
               <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="font-semibold text-slate-700">Custom Attributes</span>
+                  <span className="font-semibold text-slate-700">Additional Custom Attributes</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -2341,8 +2603,23 @@ export default function ItemsMasterPage() {
             )}
 
             <form onSubmit={handleSaveGroup} className="space-y-6">
-              {/* Row 1 — Title, Profile, Item Type, Unit, Sites */}
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              {/* Row 1 — Group Code, Title, Profile, Item Type, Unit, Sites */}
+              <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Group Code
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. GRP-001 (Auto)"
+                    value={groupFormData.code}
+                    onChange={(e) => setGroupFormData({ ...groupFormData, code: e.target.value.toUpperCase() })}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md font-mono uppercase focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                  {groupFormErrors.code && (
+                    <p className="text-rose-500 text-[11px] mt-0.5">{groupFormErrors.code}</p>
+                  )}
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Title<span className="text-rose-500">*</span>

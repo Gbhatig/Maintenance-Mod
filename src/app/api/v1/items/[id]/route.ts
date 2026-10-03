@@ -24,6 +24,8 @@ export async function GET(
         ...item,
         short_name: item.shortName,
         alt_uom: item.altUom,
+        uom_conversion: item.uomConversion,
+        uom_relation: item.uomRelation,
         hsn_sac_code: item.hsnSacCode,
         gst_rate: item.gstRate,
         inward_tolerance: item.inwardTolerance,
@@ -59,6 +61,8 @@ export async function PUT(
       attributes = {},
       unit = 'Pcs',
       alt_uom,
+      uom_conversion,
+      uom_relation,
       item_type = 'RAW_MATERIAL',
       purchase_category,
       sale_category,
@@ -88,6 +92,9 @@ export async function PUT(
       );
     }
 
+    const convVal = uom_conversion !== undefined && uom_conversion !== null ? parseFloat(uom_conversion) : undefined;
+    const relVal = uom_relation !== undefined ? (uom_relation?.trim() || null) : (alt_uom?.trim() && convVal !== undefined ? `1 ${alt_uom.trim()} = ${convVal} ${unit}` : undefined);
+
     const updated = await prisma.item.update({
       where: { id },
       data: {
@@ -99,7 +106,9 @@ export async function PUT(
         siteId: site_id || null,
         attributes: typeof attributes === 'string' ? attributes : JSON.stringify(attributes),
         unit,
-        altUom: alt_uom?.trim() || null,
+        altUom: alt_uom !== undefined ? (alt_uom?.trim() || null) : undefined,
+        uomConversion: convVal,
+        uomRelation: relVal,
         itemType: item_type,
         purchaseCategory: purchase_category?.trim() || null,
         saleCategory: sale_category?.trim() || null,
