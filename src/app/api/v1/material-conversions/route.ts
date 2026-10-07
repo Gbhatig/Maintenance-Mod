@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const siteId = searchParams.get('site_id');
+
+    const where: any = {};
+    if (siteId && siteId !== 'ALL') {
+      where.siteId = siteId;
+    }
+
     const data = await prisma.materialConversion.findMany({
+      where,
       include: {
         item: true,
         machine: true,
@@ -23,11 +32,12 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { process, machine_id, item_id, attributes = {}, qty = 0 } = body;
+    const { site_id, process, machine_id, item_id, attributes = {}, qty = 0 } = body;
 
-    if (!process || !item_id) {
+    const numQty = parseFloat(qty);
+    if (!process || !process.trim() || !item_id || isNaN(numQty) || numQty <= 0) {
       return NextResponse.json(
-        { error: { message: 'process and item_id are required' } },
+        { error: { message: 'process, item_id, and valid positive qty are required' } },
         { status: 400 }
       );
     }
@@ -35,6 +45,7 @@ export async function POST(request: NextRequest) {
     const record = await prisma.materialConversion.create({
       data: {
         process,
+        siteId: site_id || null,
         machineId: machine_id || null,
         itemId: item_id,
         attributes: typeof attributes === 'string' ? attributes : JSON.stringify(attributes),

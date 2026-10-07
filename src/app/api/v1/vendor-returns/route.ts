@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const siteId = searchParams.get('site_id');
+
+    const where: any = {};
+    if (siteId && siteId !== 'ALL') {
+      where.siteId = siteId;
+    }
+
     const data = await prisma.vendorReturn.findMany({
+      where,
       include: {
         item: true,
       },
@@ -23,18 +32,20 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const {
+      site_id,
       vendor_name,
       item_id,
       qty = 0,
-      inspected_by = 'Quality In-charge',
-      requested_by = 'Saurav Khari',
+      inspected_by,
+      requested_by,
       approved_by,
       status = 'DRAFT',
     } = body;
 
-    if (!vendor_name) {
+    const numQty = parseFloat(qty);
+    if (!vendor_name || !vendor_name.trim() || !item_id || isNaN(numQty) || numQty <= 0) {
       return NextResponse.json(
-        { error: { message: 'vendor_name is required' } },
+        { error: { message: 'vendor_name, item_id, and valid positive qty are required' } },
         { status: 400 }
       );
     }
@@ -45,11 +56,12 @@ export async function POST(request: NextRequest) {
     const record = await prisma.vendorReturn.create({
       data: {
         returnNoteNo,
+        siteId: site_id || null,
         vendorName: vendor_name,
         itemId: item_id || null,
         qty: Number(qty),
-        inspectedBy: inspected_by,
-        requestedBy: requested_by,
+        inspectedBy: inspected_by || null,
+        requestedBy: requested_by || null,
         approvedBy: approved_by || null,
         status,
         returnDate: new Date(),

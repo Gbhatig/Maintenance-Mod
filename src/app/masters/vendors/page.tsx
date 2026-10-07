@@ -23,6 +23,8 @@ import {
   Building,
 } from 'lucide-react';
 
+import { useSiteContext } from '@/context/SiteContext';
+
 const INDIAN_STATES = [
   { code: '27', name: 'Maharashtra' },
   { code: '24', name: 'Gujarat' },
@@ -73,6 +75,7 @@ interface Vendor {
 }
 
 export default function VendorsMasterPage() {
+  const { activeSiteId } = useSiteContext();
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -95,10 +98,10 @@ export default function VendorsMasterPage() {
     pan: '',
     address: '',
     city: '',
-    state: 'Maharashtra',
-    payment_terms: 'Net 30 Days',
-    currency: 'INR',
-    status: 'ACTIVE',
+    state: '',
+    payment_terms: '',
+    currency: '',
+    status: '',
   });
 
   // Notifications
@@ -112,7 +115,8 @@ export default function VendorsMasterPage() {
   const fetchVendors = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/vendors');
+      const url = activeSiteId && activeSiteId !== 'ALL' ? `/api/v1/vendors?site_id=${activeSiteId}` : '/api/v1/vendors';
+      const res = await fetch(url);
       if (res.ok) {
         const d = await res.json();
         setVendors(d.data || []);
@@ -127,7 +131,7 @@ export default function VendorsMasterPage() {
 
   useEffect(() => {
     fetchVendors();
-  }, []);
+  }, [activeSiteId]);
 
   const openAddModal = () => {
     setEditingVendor(null);
@@ -141,10 +145,10 @@ export default function VendorsMasterPage() {
       pan: '',
       address: '',
       city: '',
-      state: 'Maharashtra',
-      payment_terms: 'Net 30 Days',
-      currency: 'INR',
-      status: 'ACTIVE',
+      state: '',
+      payment_terms: '',
+      currency: '',
+      status: '',
     });
     setIsModalOpen(true);
   };
@@ -192,16 +196,30 @@ export default function VendorsMasterPage() {
       showNotification('Vendor legal name is required', 'error');
       return;
     }
+    if (!formData.state?.trim()) {
+      showNotification('State is required for Indian tax compliance', 'error');
+      return;
+    }
+    const targetSite = activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : null;
+    if (!targetSite) {
+      showNotification('Please select a Site from the top ribbon', 'error');
+      return;
+    }
 
     setSubmitting(true);
     try {
       const url = editingVendor ? `/api/v1/vendors/${editingVendor.id}` : '/api/v1/vendors';
       const method = editingVendor ? 'PUT' : 'POST';
 
+      const payload = {
+        ...formData,
+        site_id: targetSite,
+      };
+
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -256,7 +274,7 @@ export default function VendorsMasterPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div className="w-full px-6 py-6 space-y-6">
       {/* Toast Notification */}
       {notification && (
         <div
@@ -611,12 +629,16 @@ export default function VendorsMasterPage() {
                   </div>
 
                   <div>
-                    <label className="block font-medium text-slate-700 mb-1">Registered State</label>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Registered State <span className="text-rose-500">*</span>
+                    </label>
                     <select
+                      required
                       value={formData.state}
                       onChange={(e) => setFormData({ ...formData, state: e.target.value })}
                       className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                     >
+                      <option value="">Select State *</option>
                       {INDIAN_STATES.map((s) => (
                         <option key={s.code} value={s.name}>
                           {s.name} ({s.code})
@@ -694,6 +716,7 @@ export default function VendorsMasterPage() {
                     onChange={(e) => setFormData({ ...formData, payment_terms: e.target.value })}
                     className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Payment Terms</option>
                     <option value="Net 30 Days">Net 30 Days</option>
                     <option value="Net 15 Days">Net 15 Days</option>
                     <option value="Net 45 Days">Net 45 Days</option>
@@ -707,9 +730,10 @@ export default function VendorsMasterPage() {
                   <label className="block font-medium text-slate-700 mb-1">Currency</label>
                   <input
                     type="text"
-                    disabled
-                    value="INR - Indian Rupee (₹)"
-                    className="w-full h-8 px-2.5 border border-slate-200 bg-slate-100 text-slate-600 rounded font-medium"
+                    placeholder="e.g. INR"
+                    value={formData.currency}
+                    onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded font-medium focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
                 <div>
@@ -719,6 +743,7 @@ export default function VendorsMasterPage() {
                     onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                     className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Status</option>
                     <option value="ACTIVE">Active (Available in PO)</option>
                     <option value="INACTIVE">Inactive (Hidden)</option>
                   </select>

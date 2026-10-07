@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 export interface PreApprovalParam {
   id?: string;
@@ -70,6 +70,12 @@ export interface Site {
   email_id?: string | null;
   email?: string | null;
   status: string;
+  is_global?: boolean;
+  isGlobal?: boolean;
+  parent_site_id?: string | null;
+  parent_site?: { id: string; name: string; code: string } | null;
+  sub_sites?: Array<{ id: string; name: string; code: string }>;
+  sub_sites_count?: number;
   warehouses: Warehouse[];
   warehouses_count: number;
   employees_count: number;
@@ -83,6 +89,15 @@ interface SiteContextType {
   selectedSite: Site | null;
   selectedWarehouseId: string; // 'ALL' or UUID
   selectedWarehouse: Warehouse | null;
+  selectedWarehouseIds: string[];
+  activeWarehouseIds: string[];
+  activeWarehouses: Warehouse[];
+  isWarehouseActive: (warehouseId: string) => boolean;
+  toggleWarehouseActive: (warehouseId: string, siteId?: string) => void;
+  setWarehouseActive: (warehouseId: string, active: boolean) => void;
+  setAllWarehousesActiveInSite: (siteId: string, active: boolean) => void;
+  setAllWarehousesActiveGlobally: (active: boolean) => void;
+  setSelectedWarehouseIds: (ids: string[]) => void;
   activeSiteId: string | null;
   activeSite: Site | null;
   activeWarehouseId: string | null;
@@ -103,6 +118,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [selectedSiteId, setSelectedSiteIdState] = useState<string>('ALL');
   const [selectedWarehouseId, setSelectedWarehouseIdState] = useState<string>('ALL');
+  const [selectedWarehouseIds, setSelectedWarehouseIdsState] = useState<string[]>(['ALL']);
 
   // Load saved site preference from localStorage
   useEffect(() => {
@@ -111,9 +127,19 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       if (savedSite) {
         setSelectedSiteIdState(savedSite);
       }
-      const savedWh = localStorage.getItem('mm_active_warehouse_id');
-      if (savedWh) {
-        setSelectedWarehouseIdState(savedWh);
+      const savedWhs = localStorage.getItem('mm_active_warehouse_ids');
+      if (savedWhs) {
+        const parsed = JSON.parse(savedWhs);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSelectedWarehouseIdsState(parsed);
+          setSelectedWarehouseIdState(parsed.length === 1 ? parsed[0] : 'ALL');
+        }
+      } else {
+        const savedWh = localStorage.getItem('mm_active_warehouse_id');
+        if (savedWh) {
+          setSelectedWarehouseIdState(savedWh);
+          setSelectedWarehouseIdsState(savedWh === 'ALL' ? ['ALL'] : [savedWh]);
+        }
       }
     } catch {
       // ignore
@@ -155,23 +181,129 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
 
   const setSelectedSiteId = (id: string) => {
     setSelectedSiteIdState(id);
-    setSelectedWarehouseIdState('ALL');
     try {
       localStorage.setItem('mm_active_site_id', id);
-      localStorage.setItem('mm_active_warehouse_id', 'ALL');
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveWarehouseIds = (newIds: string[]) => {
+    setSelectedWarehouseIdsState(newIds);
+    const legacySingle = newIds.length === 1 ? newIds[0] : (newIds.length === 0 ? 'NONE' : 'ALL');
+    setSelectedWarehouseIdState(legacySingle);
+    try {
+      localStorage.setItem('mm_active_warehouse_ids', JSON.stringify(newIds));
+      localStorage.setItem('mm_active_warehouse_id', legacySingle);
     } catch {
       // ignore
     }
   };
 
   const setSelectedWarehouseId = (id: string) => {
-    setSelectedWarehouseIdState(id);
-    try {
-      localStorage.setItem('mm_active_warehouse_id', id);
-    } catch {
-      // ignore
+    if (id === 'ALL') {
+      saveWarehouseIds(['ALL']);
+    } else {
+      saveWarehouseIds([id]);
     }
   };
+
+  // Collect all warehouses across all sites
+  const allWarehouses = useMemo(() => {
+    return sites.flatMap((s) => s.warehouses || []);
+  }, [sites]);
+
+  // Compute active warehouse IDs
+  const activeWarehouseIds = useMemo(() => {
+    if (selectedWarehouseIds.includes('ALL')) {
+      if (selectedSiteId === 'ALL') {
+        return allWarehouses.map((w) => w.id);
+      }
+      const currentSite = sites.find((s) => s.id === selectedSiteId);
+      return (currentSite?.warehouses || []).map((w) => w.id);
+    }
+    return selectedWarehouseIds;
+  }, [selectedWarehouseIds, selectedSiteId, allWarehouses, sites]);
+
+  // Compute active warehouse objects
+  const activeWarehouses = useMemo(() => {
+    return allWarehouses.filter((w) => activeWarehouseIds.includes(w.id));
+  }, [allWarehouses, activeWarehouseIds]);
+
+  const isWarehouseActive = useCallback(
+    (warehouseId: string) => {
+      if (selectedWarehouseIds.includes('ALL')) {
+        return true;
+      }
+      return selectedWarehouseIds.includes(warehouseId);
+    },
+    [selectedWarehouseIds]
+  );
+
+  const toggleWarehouseActive = useCallback(
+    (warehouseId: string) => {
+      let current = [...selectedWarehouseIds];
+      if (current.includes('ALL')) {
+        current = allWarehouses.map((w) => w.id).filter((id) => id !== warehouseId);
+      } else if (current.includes(warehouseId)) {
+        current = current.filter((id) => id !== warehouseId);
+      } else {
+        current.push(warehouseId);
+      }
+      saveWarehouseIds(current);
+    },
+    [selectedWarehouseIds, allWarehouses]
+  );
+
+  const setWarehouseActive = useCallback(
+    (warehouseId: string, active: boolean) => {
+      let current = selectedWarehouseIds.includes('ALL')
+        ? allWarehouses.map((w) => w.id)
+        : [...selectedWarehouseIds];
+      if (active && !current.includes(warehouseId)) {
+        current.push(warehouseId);
+      } else if (!active && current.includes(warehouseId)) {
+        current = current.filter((id) => id !== warehouseId);
+      }
+      saveWarehouseIds(current);
+    },
+    [selectedWarehouseIds, allWarehouses]
+  );
+
+  const setAllWarehousesActiveInSite = useCallback(
+    (siteId: string, active: boolean) => {
+      const site = sites.find((s) => s.id === siteId);
+      const siteWhIds = (site?.warehouses || []).map((w) => w.id);
+      let current = selectedWarehouseIds.includes('ALL')
+        ? allWarehouses.map((w) => w.id)
+        : [...selectedWarehouseIds];
+
+      if (active) {
+        siteWhIds.forEach((id) => {
+          if (!current.includes(id)) current.push(id);
+        });
+      } else {
+        current = current.filter((id) => !siteWhIds.includes(id));
+      }
+      saveWarehouseIds(current);
+    },
+    [selectedWarehouseIds, sites, allWarehouses]
+  );
+
+  const setAllWarehousesActiveGlobally = useCallback(
+    (active: boolean) => {
+      if (active) {
+        saveWarehouseIds(['ALL']);
+      } else {
+        saveWarehouseIds([]);
+      }
+    },
+    []
+  );
+
+  const setSelectedWarehouseIds = useCallback((ids: string[]) => {
+    saveWarehouseIds(ids);
+  }, []);
 
   const createWarehouse = async (
     siteId: string,
@@ -216,18 +348,32 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
 
   const selectedSite = selectedSiteId === 'ALL' ? null : sites.find((s) => s.id === selectedSiteId) || null;
   const selectedWarehouse =
-    selectedWarehouseId === 'ALL' || !selectedSite
-      ? null
-      : selectedSite.warehouses.find((w) => w.id === selectedWarehouseId) || null;
+    activeWarehouses.length === 1
+      ? activeWarehouses[0]
+      : null;
 
   const activeSiteId = selectedSite ? selectedSite.id : null;
-  const activeWarehouseId = selectedWarehouseId === 'ALL' ? null : selectedWarehouseId;
+  const activeWarehouseId =
+    selectedWarehouseIds.includes('ALL')
+      ? null
+      : selectedWarehouseIds.length === 1
+      ? selectedWarehouseIds[0]
+      : selectedWarehouseIds.length > 1
+      ? selectedWarehouseIds.join(',')
+      : null;
+
   const setActiveSiteId = useCallback((id: string | null) => {
     setSelectedSiteId(id || 'ALL');
   }, [setSelectedSiteId]);
+
   const setActiveWarehouseId = useCallback((id: string | null) => {
-    setSelectedWarehouseId(id || 'ALL');
-  }, [setSelectedWarehouseId]);
+    if (!id || id === 'ALL') {
+      saveWarehouseIds(['ALL']);
+    } else {
+      const ids = id.split(',').filter(Boolean);
+      saveWarehouseIds(ids);
+    }
+  }, []);
 
   return (
     <SiteContext.Provider
@@ -238,6 +384,15 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
         selectedSite,
         selectedWarehouseId,
         selectedWarehouse,
+        selectedWarehouseIds,
+        activeWarehouseIds,
+        activeWarehouses,
+        isWarehouseActive,
+        toggleWarehouseActive,
+        setWarehouseActive,
+        setAllWarehousesActiveInSite,
+        setAllWarehousesActiveGlobally,
+        setSelectedWarehouseIds,
         activeSiteId,
         activeSite: selectedSite,
         activeWarehouseId,

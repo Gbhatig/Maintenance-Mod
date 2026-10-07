@@ -12,6 +12,7 @@ import {
   ShoppingCart, TrendingUp, Activity, RefreshCw,
   AlertTriangle, CheckCircle2, Clock, XCircle,
 } from 'lucide-react';
+import { useSiteContext } from '@/context/SiteContext';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface DashboardData {
@@ -127,6 +128,7 @@ const PO_BADGE: Record<string,string> = {
 
 // ─── PAGE ─────────────────────────────────────────────────────────────────────
 export default function DashboardPage() {
+  const { activeSiteId } = useSiteContext();
   const [data, setData] = useState<DashboardData>(FALLBACK);
   const [loading, setLoading] = useState(true);
   const [ts, setTs] = useState<Date | null>(null);
@@ -134,13 +136,14 @@ export default function DashboardPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const r = await fetch('/api/v1/dashboard');
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
+      const r = await fetch(`/api/v1/dashboard${siteQuery}`);
       if (r.ok) setData(await r.json());
     } catch {}
     finally { setLoading(false); setTs(new Date()); }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [activeSiteId]);
 
   const { kpis, poStatus, poTrend, txTypes, txStatus,
           inventoryBySite, inventoryByStage, vendorByState,
@@ -173,7 +176,7 @@ export default function DashboardPage() {
         </button>
       </div>
 
-      <div className="max-w-[1440px] mx-auto px-6 py-6 space-y-6">
+      <div className="w-full px-6 py-6 space-y-6">
 
         {/* ── Row 0: KPI Cards ────────────────────────────────── */}
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -391,7 +394,7 @@ export default function DashboardPage() {
         </div>
 
         <p className="text-center text-[11px] text-slate-300 pb-4">
-          Manufacturing ERP v2.0 • All data sourced live from database via Prisma ORM
+          TGS Invent • All data sourced live from database via Prisma ORM
         </p>
       </div>
     </div>

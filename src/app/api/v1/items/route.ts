@@ -21,9 +21,7 @@ export async function GET(request: NextRequest) {
     const andConditions: any[] = [{ isDeleted: false }];
 
     if (siteId && siteId !== 'ALL') {
-      andConditions.push({
-        OR: [{ siteId }, { siteId: null }],
-      });
+      andConditions.push({ siteId });
     }
 
     if (itemGroupId && itemGroupId !== 'ALL') {
@@ -114,37 +112,63 @@ export async function GET(request: NextRequest) {
       include: {
         itemGroup: true,
         site: true,
+        liveInventories: {
+          select: {
+            currentStock: true,
+            stage: true,
+            warehouse: {
+              select: {
+                siteId: true,
+              },
+            },
+          },
+        },
       },
     });
 
-    const data = items.map((item) => ({
-      id: item.id,
-      item_code: item.itemCode,
-      name: item.name,
-      short_name: item.shortName,
-      description: item.description,
-      item_group_id: item.itemGroupId,
-      item_group: item.itemGroup,
-      site_id: item.siteId,
-      site: item.site,
-      attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
-      unit: item.unit,
-      alt_uom: item.altUom,
-      uom_conversion: item.uomConversion,
-      uom_relation: item.uomRelation,
-      item_type: item.itemType,
-      purchase_category: item.purchaseCategory,
-      sale_category: item.saleCategory,
-      inward_tolerance: item.inwardTolerance,
-      hsn_sac_code: item.hsnSacCode,
-      gst_rate: item.gstRate,
-      linked_partners: item.linkedPartners,
-      subcontracted: item.subcontracted,
-      created_by: item.createdBy || 'Saurav Khari',
-      updated_by: item.updatedBy || 'Saurav Khari',
-      created_at: item.createdAt,
-      updated_at: item.updatedAt,
-    }));
+    const data = items.map((item) => {
+      // Calculate current stock (RM or total on-hand)
+      const totalStock = (item.liveInventories || []).reduce(
+        (sum, inv) => sum + (inv.currentStock || 0),
+        0
+      );
+      const siteStock = siteId && siteId !== 'ALL'
+        ? (item.liveInventories || [])
+            .filter((inv) => inv.warehouse?.siteId === siteId)
+            .reduce((sum, inv) => sum + (inv.currentStock || 0), 0)
+        : totalStock;
+
+      return {
+        id: item.id,
+        item_code: item.itemCode,
+        name: item.name,
+        short_name: item.shortName,
+        description: item.description,
+        item_group_id: item.itemGroupId,
+        item_group: item.itemGroup,
+        site_id: item.siteId,
+        site: item.site,
+        attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
+        unit: item.unit,
+        alt_uom: item.altUom,
+        uom_conversion: item.uomConversion,
+        uom_relation: item.uomRelation,
+        item_type: item.itemType,
+        purchase_category: item.purchaseCategory,
+        sale_category: item.saleCategory,
+        inward_tolerance: item.inwardTolerance,
+        hsn_sac_code: item.hsnSacCode,
+        gst_rate: item.gstRate,
+        linked_partners: item.linkedPartners,
+        subcontracted: item.subcontracted,
+        current_stock: siteStock,
+        total_stock: totalStock,
+        created_by: item.createdBy || 'Saurav Khari',
+        updated_by: item.updatedBy || 'Saurav Khari',
+        created_at: item.createdAt,
+        updated_at: item.updatedAt,
+      };
+    });
 
     return NextResponse.json({
       data,
@@ -174,11 +198,11 @@ export async function POST(request: NextRequest) {
       item_group_id,
       site_id,
       attributes = {},
-      unit = 'Pcs',
+      unit,
       alt_uom,
       uom_conversion = 1,
       uom_relation,
-      item_type = 'RAW_MATERIAL',
+      item_type,
       purchase_category,
       sale_category,
       inward_tolerance = 0,
@@ -193,14 +217,32 @@ export async function POST(request: NextRequest) {
     const fieldsErr: Record<string, string> = {};
     if (!name || !name.trim()) fieldsErr.name = 'Item Name is required';
     if (!item_group_id) fieldsErr.item_group_id = 'Item Group is required';
-    if (!unit) fieldsErr.unit = 'Unit is required';
+    if (!unit || !unit.trim()) fieldsErr.unit = 'Unit is required';
+    if (!item_type || !item_type.trim()) fieldsErr.item_type = 'Item Type is required';
+    if (!site_id) fieldsErr.site_id = 'Site is required';
+
+    if (item_group_id) {
+      const parentGroup = await prisma.itemGroup.findUnique({ where: { id: item_group_id } });
+      if (parentGroup?.attributes) {
+        try {
+          const parsed = typeof parentGroup.attributes === 'string' ? JSON.parse(parentGroup.attributes) : parentGroup.attributes;
+          if (Array.isArray(parsed)) {
+            for (const a of parsed) {
+              if (a.required && (!attributes || !attributes[a.name] || !String(attributes[a.name]).trim())) {
+                fieldsErr[`group_attr_${a.name}`] = `${a.name} is required by ${parentGroup.name}`;
+              }
+            }
+          }
+        } catch {}
+      }
+    }
 
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
         {
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'One or more fields are invalid.',
+            message: 'One or more required fields are missing or invalid.',
             fields: fieldsErr,
           },
         },

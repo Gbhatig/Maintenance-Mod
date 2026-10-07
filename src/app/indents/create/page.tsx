@@ -21,6 +21,9 @@ interface ItemOption {
   name: string;
   unit: string;
   alt_uom?: string | null;
+  uom_conversion?: number | null;
+  current_stock?: number;
+  total_stock?: number;
 }
 
 interface IndentRow {
@@ -28,10 +31,45 @@ interface IndentRow {
   item_id: string;
   item_code: string;
   item_name: string;
+  current_stock: number;
+  unit_stock: string;
   qty_alt: string;
+  unit_alt: string;
   qty_primary: string;
+  unit_primary: string;
   remarks: string;
 }
+
+const COMMON_UNITS = [
+  'Kg',
+  'Pcs',
+  'Nos',
+  'Ton',
+  'Meter',
+  'Ltr',
+  'Box',
+  'Bundle',
+  'Pack',
+  'Set',
+  'Roll',
+  'Pair',
+  'Dozen',
+  'Gram',
+  'Sq.Ft',
+  'Sq.M',
+  'Cu.M',
+  'Drum',
+  'Bag',
+  'Sheet',
+  'Length',
+];
+
+const getUnitOptions = (currentVal?: string) => {
+  if (currentVal && !COMMON_UNITS.includes(currentVal)) {
+    return [currentVal, ...COMMON_UNITS];
+  }
+  return COMMON_UNITS;
+};
 
 export default function CreateIndentPage() {
   const router = useRouter();
@@ -43,18 +81,27 @@ export default function CreateIndentPage() {
   const [loading, setLoading] = useState(false);
 
   // Form Fields
-  const [indentType, setIndentType] = useState('Make to Stock');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [indentType, setIndentType] = useState('');
+  const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [department, setDepartment] = useState('');
   const [remarks, setRemarks] = useState('');
 
-  // Rows state: start with 4 rows matching the reference screenshot
+  // Rows state
   const [rows, setRows] = useState<IndentRow[]>([
-    { id: '1', item_id: '', item_code: '', item_name: '-', qty_alt: '', qty_primary: '', remarks: '' },
-    { id: '2', item_id: '', item_code: '', item_name: '-', qty_alt: '', qty_primary: '', remarks: '' },
-    { id: '3', item_id: '', item_code: '', item_name: '-', qty_alt: '', qty_primary: '', remarks: '' },
-    { id: '4', item_id: '', item_code: '', item_name: '-', qty_alt: '', qty_primary: '', remarks: '' },
+    {
+      id: '1',
+      item_id: '',
+      item_code: '',
+      item_name: '',
+      current_stock: 0,
+      unit_stock: 'Pcs',
+      qty_alt: '',
+      unit_alt: 'Pcs',
+      qty_primary: '',
+      unit_primary: 'Pcs',
+      remarks: '',
+    },
   ]);
 
   const [addRowsCount, setAddRowsCount] = useState<number>(1);
@@ -69,16 +116,16 @@ export default function CreateIndentPage() {
   useEffect(() => {
     async function loadData() {
       try {
+        const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
         const [deptRes, itemRes] = await Promise.all([
           fetch('/api/v1/departments'),
-          fetch('/api/v1/items?page_size=200'),
+          fetch(`/api/v1/items?page_size=200${siteQuery ? `&${siteQuery}` : ''}`),
         ]);
 
         if (deptRes.ok) {
           const d = await deptRes.json();
           const deptList = d.data || [];
           setDepartments(deptList);
-          if (deptList.length > 0) setDepartment(deptList[0].name);
         }
 
         if (itemRes.ok) {
@@ -90,7 +137,7 @@ export default function CreateIndentPage() {
       }
     }
     loadData();
-  }, []);
+  }, [activeSiteId]);
 
   const handleItemSelect = (rowId: string, itemCode: string) => {
     const selected = itemsCatalog.find((i) => i.item_code === itemCode);
@@ -102,6 +149,10 @@ export default function CreateIndentPage() {
             item_code: itemCode,
             item_id: selected?.id || '',
             item_name: selected ? selected.name : '-',
+            current_stock: selected?.current_stock ?? 0,
+            unit_stock: selected?.unit || 'Pcs',
+            unit_primary: selected?.unit || r.unit_primary || 'Pcs',
+            unit_alt: selected?.alt_uom || selected?.unit || r.unit_alt || 'Pcs',
           };
         }
         return r;
@@ -118,7 +169,21 @@ export default function CreateIndentPage() {
   const handleDeleteRow = (rowId: string) => {
     if (rows.length === 1) {
       // Reset if last row
-      setRows([{ id: '1', item_id: '', item_code: '', item_name: '-', qty_alt: '', qty_primary: '', remarks: '' }]);
+      setRows([
+        {
+          id: '1',
+          item_id: '',
+          item_code: '',
+          item_name: '-',
+          current_stock: 0,
+          unit_stock: 'Pcs',
+          qty_alt: '',
+          unit_alt: 'Pcs',
+          qty_primary: '',
+          unit_primary: 'Pcs',
+          remarks: '',
+        },
+      ]);
       return;
     }
     setRows((prev) => prev.filter((r) => r.id !== rowId));
@@ -131,20 +196,54 @@ export default function CreateIndentPage() {
       item_id: '',
       item_code: '',
       item_name: '-',
+      current_stock: 0,
+      unit_stock: 'Pcs',
       qty_alt: '',
+      unit_alt: 'Pcs',
       qty_primary: '',
+      unit_primary: 'Pcs',
       remarks: '',
     }));
     setRows((prev) => [...prev, ...newRows]);
   };
 
   // Calculations
-  const validItemsCount = rows.filter((r) => r.item_code && (r.qty_primary || r.qty_alt)).length;
-  const totalQtyAlt = rows.reduce((sum, r) => sum + (Number(r.qty_alt) || 0), 0);
+  const validItemsCount = rows.filter((r) => r.item_code && r.qty_primary).length;
   const totalQtyPrimary = rows.reduce((sum, r) => sum + (Number(r.qty_primary) || 0), 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const targetSite = (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : null;
+    if (!targetSite) {
+      showNotification('Please select a Site from the top ribbon', 'error');
+      return;
+    }
+
+    if (!indentType) {
+      showNotification('Please select an Indent Type', 'error');
+      return;
+    }
+
+    if (!department) {
+      showNotification('Please select a Department', 'error');
+      return;
+    }
+
+    if (!startDate) {
+      showNotification('Please select a Start Date', 'error');
+      return;
+    }
+
+    if (!endDate) {
+      showNotification('Please select an Expected Delivery Date', 'error');
+      return;
+    }
+
+    if (new Date(endDate) < new Date(startDate)) {
+      showNotification('Expected Delivery Date cannot be earlier than Start Date', 'error');
+      return;
+    }
 
     const filledItems = rows.filter((r) => r.item_code.trim() !== '');
     if (filledItems.length === 0) {
@@ -152,12 +251,22 @@ export default function CreateIndentPage() {
       return;
     }
 
+    for (const r of filledItems) {
+      const qPrim = Number(r.qty_primary) || 0;
+      if (qPrim <= 0) {
+        showNotification(`Please enter a valid positive Primary Quantity for item ${r.item_code}`, 'error');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const payload = {
+        site_id: targetSite,
         indent_type: indentType,
         start_date: startDate,
-        end_date: endDate || null,
+        end_date: endDate,
+        expected_delivery_date: endDate,
         department,
         remarks,
         requested_by: currentUser?.name || 'SAM',
@@ -168,6 +277,8 @@ export default function CreateIndentPage() {
           item_name: r.item_name !== '-' ? r.item_name : 'Standard Item',
           qty_alt: Number(r.qty_alt) || 0,
           qty_primary: Number(r.qty_primary) || 0,
+          unit_alt: r.unit_alt || null,
+          unit_primary: r.unit_primary || null,
           remarks: r.remarks,
         })),
       };
@@ -215,7 +326,7 @@ export default function CreateIndentPage() {
       )}
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+      <div className="w-full px-6 py-6 space-y-6">
         {/* Back Link & Title (Exact match: < Create Indent) */}
         <div className="flex items-center gap-1.5 text-slate-900">
           <Link
@@ -237,10 +348,12 @@ export default function CreateIndentPage() {
               </label>
               <div className="relative">
                 <select
+                  required
                   value={indentType}
                   onChange={(e) => setIndentType(e.target.value)}
                   className="w-full h-10 px-3 pr-8 bg-white border border-slate-300 rounded-[6px] text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-2xs"
                 >
+                  <option value="">Select Type</option>
                   <option value="Make to Stock">Make to Stock</option>
                   <option value="Job Order">Job Order</option>
                   <option value="Consumables">Consumables</option>
@@ -266,17 +379,18 @@ export default function CreateIndentPage() {
               </div>
             </div>
 
-            {/* End Date * */}
+            {/* Expected Delivery Date * */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                End Date <span className="text-rose-500">*</span>
+                Expected Delivery Date <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <input
                   type="date"
+                  required
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  placeholder="Select date"
+                  placeholder="Select expected delivery date"
                   className="w-full h-10 px-3 border border-slate-300 rounded-[6px] text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
                 />
               </div>
@@ -289,10 +403,12 @@ export default function CreateIndentPage() {
               </label>
               <div className="relative">
                 <select
+                  required
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
                   className="w-full h-10 px-3 pr-8 bg-white border border-slate-300 rounded-[6px] text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-2xs"
                 >
+                  <option value="">Select Department</option>
                   {departments.length > 0 ? (
                     departments.map((d) => (
                       <option key={d.id} value={d.name}>
@@ -301,7 +417,6 @@ export default function CreateIndentPage() {
                     ))
                   ) : (
                     <>
-                      <option value="17">17</option>
                       <option value="Production">Production</option>
                       <option value="Quality">Quality</option>
                       <option value="Maintenance">Maintenance</option>
@@ -340,8 +455,8 @@ export default function CreateIndentPage() {
                       </div>
                     </th>
                     <th className="py-3 px-4 w-72">Item Name</th>
-                    <th className="py-3 px-4 w-44">Quantity (Alt)</th>
-                    <th className="py-3 px-4 w-44">Quantity (Primary)</th>
+                    <th className="py-3 px-4 w-40 min-w-[130px]">Current Stock</th>
+                    <th className="py-3 px-4 w-56 min-w-[200px]">Quantity (Primary)</th>
                     <th className="py-3 px-4">Remarks</th>
                     <th className="py-3 px-4 text-center w-20">Actions</th>
                   </tr>
@@ -378,28 +493,46 @@ export default function CreateIndentPage() {
                         />
                       </td>
 
-                      {/* Quantity (Alt) */}
+                      {/* Current Stock */}
                       <td className="py-2.5 px-4">
-                        <input
-                          type="number"
-                          step="any"
-                          value={row.qty_alt}
-                          onChange={(e) => handleRowChange(row.id, 'qty_alt', e.target.value)}
-                          placeholder=""
-                          className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-[6px] text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
-                        />
+                        {row.item_code ? (
+                          <div
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border text-xs font-mono font-bold ${
+                              row.current_stock > 0
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                            title={`Available Stock: ${row.current_stock} ${row.unit_stock || 'Pcs'}`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                row.current_stock > 0 ? 'bg-emerald-500' : 'bg-rose-500'
+                              }`}
+                            />
+                            <span>
+                              {row.current_stock} {row.unit_stock || 'Pcs'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 font-mono text-xs">-</span>
+                        )}
                       </td>
 
                       {/* Quantity (Primary) */}
                       <td className="py-2.5 px-4">
-                        <input
-                          type="number"
-                          step="any"
-                          value={row.qty_primary}
-                          onChange={(e) => handleRowChange(row.id, 'qty_primary', e.target.value)}
-                          placeholder=""
-                          className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-[6px] text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
-                        />
+                        <div className="bg-slate-50 border border-slate-200 rounded-[6px] focus-within:bg-white focus-within:ring-1 focus-within:ring-blue-500 focus-within:border-blue-500 transition-all overflow-hidden">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            required
+                            onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
+                            value={row.qty_primary}
+                            onChange={(e) => handleRowChange(row.id, 'qty_primary', e.target.value)}
+                            placeholder=""
+                            className="w-full h-9 px-3 bg-transparent text-xs text-slate-800 focus:outline-none font-mono"
+                          />
+                        </div>
                       </td>
 
                       {/* Remarks */}
@@ -457,10 +590,6 @@ export default function CreateIndentPage() {
 
               {/* Column Summary Totals */}
               <div className="flex items-center gap-12 pr-28 text-slate-600 font-semibold">
-                <div className="text-right">
-                  <span className="text-[10px] block text-slate-400 font-normal uppercase">Alt Total</span>
-                  <span>{totalQtyAlt > 0 ? totalQtyAlt : '-'}</span>
-                </div>
                 <div className="text-right">
                   <span className="text-[10px] block text-slate-400 font-normal uppercase">Primary Total</span>
                   <span>{totalQtyPrimary > 0 ? totalQtyPrimary : '-'}</span>

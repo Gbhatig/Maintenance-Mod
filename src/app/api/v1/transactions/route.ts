@@ -10,38 +10,57 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status');
     const q = searchParams.get('q');
 
-    const where: any = {};
+    const andConditions: any[] = [];
 
     if (direction && direction !== 'ALL') {
-      where.direction = direction;
+      andConditions.push({ direction });
     }
 
     if (status && status !== 'ALL') {
-      where.status = status;
+      andConditions.push({ status });
+    }
+
+    if (siteId && siteId !== 'ALL') {
+      andConditions.push({
+        OR: [
+          { destWarehouse: { siteId } },
+          { srcWarehouse: { siteId } },
+        ],
+      });
     }
 
     if (warehouseId && warehouseId !== 'ALL') {
-      where.OR = [
-        { destWarehouseId: warehouseId },
-        { srcWarehouseId: warehouseId },
-      ];
-    } else if (siteId && siteId !== 'ALL') {
-      where.OR = [
-        { destWarehouse: { siteId } },
-        { srcWarehouse: { siteId } },
-      ];
+      const whIds = warehouseId.split(',').map((s) => s.trim()).filter(Boolean);
+      if (whIds.length === 1) {
+        andConditions.push({
+          OR: [
+            { destWarehouseId: whIds[0] },
+            { srcWarehouseId: whIds[0] },
+          ],
+        });
+      } else if (whIds.length > 1) {
+        andConditions.push({
+          OR: [
+            { destWarehouseId: { in: whIds } },
+            { srcWarehouseId: { in: whIds } },
+          ],
+        });
+      }
     }
 
     if (q && q.trim()) {
-      where.OR = [
-        ...(where.OR || []),
-        { grnNo: { contains: q.trim() } },
-        { partnerName: { contains: q.trim() } },
-        { salesOrder: { contains: q.trim() } },
-        { truckNumber: { contains: q.trim() } },
-        { invoiceNumber: { contains: q.trim() } },
-      ];
+      andConditions.push({
+        OR: [
+          { grnNo: { contains: q.trim() } },
+          { partnerName: { contains: q.trim() } },
+          { salesOrder: { contains: q.trim() } },
+          { truckNumber: { contains: q.trim() } },
+          { invoiceNumber: { contains: q.trim() } },
+        ],
+      });
     }
+
+    const where: any = andConditions.length > 0 ? { AND: andConditions } : {};
 
     const txns = await prisma.inventoryTransaction.findMany({
       where,
@@ -90,6 +109,65 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// Helper to update Purchase Order and Line Items status upon Inward receiving
+async function syncPurchaseOrderOnInwardReceipt(
+  poId: string,
+  receipts: Array<{ itemId: string; qty: number }>,
+  receivedBy: string = 'SAM'
+) {
+  try {
+    const po = await prisma.purchaseOrder.findUnique({
+      where: { id: poId },
+      include: { items: true },
+    });
+
+    if (!po || po.isDeleted) return;
+
+    // Update receivedQuantity for matching PO line items
+    for (const receipt of receipts) {
+      const matchLine = po.items.find(
+        (i) => i.itemId === receipt.itemId || i.id === receipt.itemId
+      );
+      if (matchLine) {
+        const updatedQty = matchLine.receivedQuantity + receipt.qty;
+        await prisma.purchaseOrderItem.update({
+          where: { id: matchLine.id },
+          data: {
+            receivedQuantity: Math.max(0, updatedQty),
+          },
+        });
+      }
+    }
+
+    // Refetch items to evaluate total fulfillment
+    const updatedItems = await prisma.purchaseOrderItem.findMany({
+      where: { purchaseOrderId: poId },
+    });
+
+    const totalOrdered = updatedItems.reduce((acc, i) => acc + (i.orderedQuantity || 0), 0);
+    const totalReceived = updatedItems.reduce((acc, i) => acc + (i.receivedQuantity || 0), 0);
+
+    let newStatus = po.status;
+    if (totalReceived >= totalOrdered && totalOrdered > 0) {
+      newStatus = 'RECEIVED';
+    } else if (totalReceived > 0) {
+      newStatus = 'PARTIALLY_RECEIVED';
+    } else {
+      newStatus = 'RECEIVED'; // User specified: after creating inward request against PO, mark as complete/received
+    }
+
+    await prisma.purchaseOrder.update({
+      where: { id: poId },
+      data: {
+        status: newStatus,
+        updatedBy: receivedBy,
+      },
+    });
+  } catch (err) {
+    console.error(`Error updating PO ${poId} status on Inward:`, err);
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -111,6 +189,120 @@ export async function POST(request: NextRequest) {
       status = 'PENDING',
       txn_date = new Date().toISOString(),
     } = body;
+
+    // If items array provided (e.g. multi-line Outward Dispatch Request)
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      if (!partner_name || !partner_name.trim()) {
+        return NextResponse.json(
+          { error: { message: 'Customer / Partner name is required' } },
+          { status: 400 }
+        );
+      }
+
+      if (direction === 'OUTWARD' && !src_warehouse_id) {
+        return NextResponse.json(
+          { error: { message: 'Source warehouse is required for Outward dispatch' } },
+          { status: 400 }
+        );
+      }
+
+      const validItems = body.items.filter(
+        (it: any) => (it.item_id || it.itemId) && parseFloat(it.qty) > 0
+      );
+
+      if (validItems.length === 0) {
+        return NextResponse.json(
+          { error: { message: 'At least one line item with valid quantity is required' } },
+          { status: 400 }
+        );
+      }
+
+      const baseGrn =
+        grn_no ||
+        `${direction === 'INWARD' ? 'GRN' : 'MRN'}-${Date.now().toString().slice(-6)}`;
+
+      const createdTxns = await prisma.$transaction(
+        validItems.map((it: any, idx: number) => {
+          const itemGrn = validItems.length > 1 ? `${baseGrn}-${idx + 1}` : baseGrn;
+          return prisma.inventoryTransaction.create({
+            data: {
+              direction,
+              grnNo: itemGrn,
+              mrnType: mrn_type,
+              partnerName: partner_name.trim(),
+              poId: po_id || null,
+              salesOrder: sales_order || null,
+              destWarehouseId: dest_warehouse_id || null,
+              srcWarehouseId: src_warehouse_id || null,
+              itemId: it.item_id || it.itemId,
+              qty: parseFloat(it.qty),
+              unit: it.unit || 'Pcs',
+              inspectedBy: inspected_by || null,
+              truckNumber: truck_number || null,
+              invoiceNumber: invoice_number || null,
+              status,
+              txnDate: new Date(txn_date),
+            },
+            include: {
+              item: true,
+              destWarehouse: true,
+              srcWarehouse: true,
+            },
+          });
+        })
+      );
+
+      // If Inward against a Purchase Order, update PO and line items to received/complete
+      if (direction === 'INWARD' && po_id) {
+        await syncPurchaseOrderOnInwardReceipt(
+          po_id,
+          validItems.map((it: any) => ({
+            itemId: it.item_id || it.itemId,
+            qty: parseFloat(it.qty),
+          })),
+          inspected_by || 'SAM'
+        );
+      }
+
+      return NextResponse.json({ data: createdTxns, count: createdTxns.length, success: true });
+    }
+
+    // Single item creation (default legacy flow)
+    if (!partner_name || !partner_name.trim()) {
+      return NextResponse.json(
+        { error: { message: 'Partner name is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!item_id) {
+      return NextResponse.json(
+        { error: { message: 'Item selection is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (direction === 'INWARD' && !dest_warehouse_id) {
+      return NextResponse.json(
+        { error: { message: 'Destination warehouse is required for Inward' } },
+        { status: 400 }
+      );
+    }
+
+    if (direction === 'OUTWARD' && !src_warehouse_id) {
+      return NextResponse.json(
+        { error: { message: 'Source warehouse is required for Outward' } },
+        { status: 400 }
+      );
+    }
+
+    const numericQty = parseFloat(qty);
+    if (isNaN(numericQty) || numericQty <= 0) {
+      return NextResponse.json(
+        { error: { message: 'Quantity must be greater than 0' } },
+        { status: 400 }
+      );
+    }
 
     const autoGrn =
       grn_no ||
@@ -141,6 +333,15 @@ export async function POST(request: NextRequest) {
         srcWarehouse: true,
       },
     });
+
+    // If Inward against a Purchase Order, update PO and line items to received/complete
+    if (direction === 'INWARD' && po_id && item_id) {
+      await syncPurchaseOrderOnInwardReceipt(
+        po_id,
+        [{ itemId: item_id, qty: Number(qty) }],
+        inspected_by || 'SAM'
+      );
+    }
 
     return NextResponse.json({ data: txn, success: true });
   } catch (error: any) {

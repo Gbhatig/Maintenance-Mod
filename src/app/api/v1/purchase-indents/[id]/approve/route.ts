@@ -9,6 +9,26 @@ export async function POST(
     const { id } = params;
     const body = await request.json().catch(() => ({}));
     const approvedBy = body.approved_by || 'SAM';
+    const siteId = body.site_id;
+
+    // Check if site_id is passed and verify if it's Global Site
+    if (siteId && siteId !== 'ALL') {
+      const callerSite = await prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, isGlobal: true, name: true },
+      });
+      if (callerSite && !callerSite.isGlobal) {
+        return NextResponse.json(
+          {
+            error: {
+              code: 'FORBIDDEN',
+              message: `Sub Site (${callerSite.name}) cannot approve indents. Indent approvals are restricted to the Global Site.`,
+            },
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
@@ -22,6 +42,7 @@ export async function POST(
       );
     }
 
+    // Update Indent status to APPROVED (without automatically generating a PO)
     const updated = await prisma.purchaseIndent.update({
       where: { id },
       data: {
@@ -36,7 +57,7 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      message: `Purchase Indent ${updated.indentNumber} approved successfully. It is now ready to be converted into a Purchase Order.`,
+      message: `Purchase Indent ${updated.indentNumber} approved successfully and moved to PO section!`,
       data: updated,
     });
   } catch (error: any) {

@@ -73,8 +73,8 @@ export default function LoginPage() {
           <div className="inline-flex p-3 bg-[#2E3A87] text-white rounded-[8px] shadow-lg mb-2">
             <Building2 className="w-8 h-8" />
           </div>
-          <h1 className="text-2xl font-black text-[#2E3A87] tracking-tight">MANUFACTURING ERP</h1>
-          <p className="text-xs text-slate-500 font-medium">Masters Foundation v2.0 Enterprise Portal</p>
+          <h1 className="text-2xl font-black text-[#2E3A87] tracking-tight">TGS Invent</h1>
+          <p className="text-xs text-slate-500 font-medium">Enterprise Inventory & Production Portal</p>
         </div>
 
         {/* Auth Card */}

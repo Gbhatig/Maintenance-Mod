@@ -15,10 +15,17 @@ export async function GET(request: NextRequest) {
       where.stage = stage;
     }
 
-    if (warehouseId && warehouseId !== 'ALL') {
-      where.warehouseId = warehouseId;
-    } else if (siteId && siteId !== 'ALL') {
+    if (siteId && siteId !== 'ALL') {
       where.warehouse = { siteId };
+    }
+
+    if (warehouseId && warehouseId !== 'ALL') {
+      const whIds = warehouseId.split(',').map((s) => s.trim()).filter(Boolean);
+      if (whIds.length === 1) {
+        where.warehouseId = whIds[0];
+      } else if (whIds.length > 1) {
+        where.warehouseId = { in: whIds };
+      }
     }
 
     if (q && q.trim()) {
@@ -86,8 +93,8 @@ export async function POST(request: NextRequest) {
     const {
       item_id,
       warehouse_id,
-      stage = 'RM',
-      current_stock = 0,
+      stage,
+      current_stock,
       booked = 0,
       on_hand,
       subcon_qty = 0,
@@ -95,9 +102,9 @@ export async function POST(request: NextRequest) {
       max_level = 0,
     } = body;
 
-    if (!item_id || !warehouse_id) {
+    if (!item_id || !warehouse_id || !stage || current_stock === undefined || isNaN(Number(current_stock))) {
       return NextResponse.json(
-        { error: { message: 'item_id and warehouse_id are required' } },
+        { error: { message: 'item_id, warehouse_id, stage, and valid current_stock are required' } },
         { status: 400 }
       );
     }

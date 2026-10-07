@@ -47,16 +47,12 @@ export default function MachinesMasterPage() {
   const [wizardSiteId, setWizardSiteId] = useState<string>('');
   const [wizardWarehouseId, setWizardWarehouseId] = useState<string>('');
   const [wizardTreeNodes, setWizardTreeNodes] = useState<TreeNode[]>([
-    { temp_id: 'root_1', name: 'Fabrication Line 1', children: [] },
+    { temp_id: 'root_1', name: '', children: [] },
   ]);
 
-  const [prodParams, setProdParams] = useState<Array<{ metric_name: string; unit: string }>>([
-    { metric_name: 'units_per_hour', unit: 'pcs/hr' },
-  ]);
+  const [prodParams, setProdParams] = useState<Array<{ metric_name: string; unit: string }>>([]);
 
-  const [operParams, setOperParams] = useState<Array<{ parameter_name: string; min_value: string; max_value: string; unit: string }>>([
-    { parameter_name: 'Rated Line Voltage', min_value: '400', max_value: '440', unit: 'V' },
-  ]);
+  const [operParams, setOperParams] = useState<Array<{ parameter_name: string; min_value: string; max_value: string; unit: string }>>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [createdMachineIds, setCreatedMachineIds] = useState<string[]>([]);
@@ -64,7 +60,7 @@ export default function MachinesMasterPage() {
   const fetchTree = async () => {
     setLoading(true);
     try {
-      const url = selectedSiteId ? `/api/v1/machines/tree?site_id=${selectedSiteId}` : '/api/v1/machines/tree';
+      const url = selectedSiteId && selectedSiteId !== 'ALL' ? `/api/v1/machines/tree?site_id=${selectedSiteId}` : '/api/v1/machines/tree';
       const res = await fetch(url);
       if (res.ok) {
         const result = await res.json();
@@ -84,10 +80,6 @@ export default function MachinesMasterPage() {
         const result = await siteRes.json();
         const list = result.data || [];
         setSites(list);
-        if (list.length > 0 && !activeSiteId) {
-          setSelectedSiteId(list[0].id);
-          setWizardSiteId(list[0].id);
-        }
       }
       if (whRes.ok) {
         setWarehouses((await whRes.json()).data || []);
@@ -114,6 +106,10 @@ export default function MachinesMasterPage() {
   const handleSaveEditNode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingNode) return;
+    if (!editName.trim()) {
+      alert('Machine node name is required.');
+      return;
+    }
     setSubmittingEdit(true);
 
     try {
@@ -121,7 +117,7 @@ export default function MachinesMasterPage() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: editName,
+          name: editName.trim(),
           warehouse_id: editWhId || null,
         }),
       });
@@ -148,9 +144,13 @@ export default function MachinesMasterPage() {
   };
 
   const handleWizardStep1Submit = async () => {
+    if (!wizardSiteId) {
+      alert('Please select a Site for the machine.');
+      return;
+    }
     const flattened = flattenTree(wizardTreeNodes);
-    if (flattened.length === 0) {
-      alert('Please enter at least one machine node name.');
+    if (flattened.length === 0 || flattened.some((n) => !n.name || !n.name.trim())) {
+      alert('Please enter a valid, non-empty name for every machine node.');
       return;
     }
 
@@ -221,6 +221,9 @@ export default function MachinesMasterPage() {
       }
       setViewMode('TREE');
       setWizardStep(1);
+      setWizardTreeNodes([{ temp_id: 'root_1', name: '', children: [] }]);
+      setProdParams([]);
+      setOperParams([]);
       fetchTree();
     } catch (err: any) {
       alert(err.message);
@@ -291,7 +294,7 @@ export default function MachinesMasterPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-6 space-y-6 w-full">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-[6px] border border-[#E0E3E8] shadow-sm">
         <div className="flex items-center space-x-3">
@@ -307,7 +310,15 @@ export default function MachinesMasterPage() {
         <div className="flex items-center space-x-3">
           {viewMode === 'TREE' ? (
             <button
-              onClick={() => setViewMode('WIZARD')}
+              onClick={() => {
+                setWizardSiteId(activeSiteId || (selectedSiteId !== 'ALL' ? selectedSiteId : ''));
+                setWizardWarehouseId('');
+                setWizardTreeNodes([{ temp_id: 'root_1', name: '', children: [] }]);
+                setProdParams([]);
+                setOperParams([]);
+                setWizardStep(1);
+                setViewMode('WIZARD');
+              }}
               className="px-4 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white text-xs font-bold rounded-[4px] shadow-sm flex items-center space-x-1.5 transition-colors"
             >
               <Plus className="w-4 h-4" />

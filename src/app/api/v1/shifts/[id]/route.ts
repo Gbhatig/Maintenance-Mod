@@ -19,7 +19,7 @@ export async function PUT(
       start_time,
       end_time,
       break_minutes = 0,
-      working_days = [1, 2, 3, 4, 5],
+      working_days,
     } = body;
 
     const fieldsErr: Record<string, string> = {};
@@ -30,6 +30,10 @@ export async function PUT(
 
     if (start_time && end_time && start_time === end_time) {
       fieldsErr.end_time = 'Start and end time cannot be identical';
+    }
+
+    if (!Array.isArray(working_days) || working_days.length === 0) {
+      fieldsErr.working_days = 'At least one working day is required';
     }
 
     if (Object.keys(fieldsErr).length > 0) {

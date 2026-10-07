@@ -24,11 +24,13 @@ export async function GET(request: NextRequest) {
       orderBy: { [sortBy]: sortDir },
       include: {
         warehouses: { where: { isDeleted: false } },
+        parentSite: { select: { id: true, name: true, code: true } },
+        subSites: { where: { isDeleted: false }, select: { id: true, name: true, code: true } },
         _count: {
           select: {
-            warehouses: true,
             employees: true,
             machines: true,
+            subSites: true,
           },
         },
       },
@@ -49,12 +51,18 @@ export async function GET(request: NextRequest) {
       email: s.emailId,
       timezone: s.timezone,
       status: s.status,
+      is_global: s.isGlobal,
+      isGlobal: s.isGlobal,
+      parent_site_id: s.parentSiteId,
+      parent_site: s.parentSite,
+      sub_sites: s.subSites || [],
       created_at: s.createdAt,
       updated_at: s.updatedAt,
       warehouses: s.warehouses || [],
-      warehouses_count: s._count.warehouses,
+      warehouses_count: s.warehouses.length, // derived from isDeleted:false filtered array
       employees_count: s._count.employees,
       machines_count: s._count.machines,
+      sub_sites_count: s._count.subSites,
     }));
 
     return NextResponse.json({
@@ -88,6 +96,8 @@ export async function POST(request: NextRequest) {
       gst_no,
       email_id,
       email,
+      is_global = false,
+      parent_site_id,
     } = body;
 
     // Field Validation
@@ -135,11 +145,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // If making this site global, reset any other site's isGlobal flag
+    if (is_global) {
+      await prisma.site.updateMany({
+        where: { isGlobal: true },
+        data: { isGlobal: false },
+      });
+    }
+
     // Generate site code STE-000X
     const count = await prisma.site.count();
     const code = `STE-${String(count + 1).padStart(4, '0')}`;
 
     const resolvedAddress = address || delivery_address || invoice_address || null;
+
+    // If not global, link parentSiteId to the current global site if available
+    let resolvedParentSiteId = parent_site_id || null;
+    if (!is_global && !resolvedParentSiteId) {
+      const currentGlobal = await prisma.site.findFirst({ where: { isGlobal: true, isDeleted: false } });
+      if (currentGlobal) {
+        resolvedParentSiteId = currentGlobal.id;
+      }
+    }
 
     const site = await prisma.site.create({
       data: {
@@ -153,6 +180,8 @@ export async function POST(request: NextRequest) {
         country: country.toUpperCase(),
         gstNo: gst_no ? gst_no.trim() : null,
         emailId: resolvedEmail || null,
+        isGlobal: Boolean(is_global),
+        parentSiteId: is_global ? null : resolvedParentSiteId,
       },
     });
 

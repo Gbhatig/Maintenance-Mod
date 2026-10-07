@@ -30,6 +30,9 @@ export async function POST(request: NextRequest) {
         level = p.level + 1;
       }
 
+      if (!node.name || !node.name.trim()) {
+        throw new Error('Machine node name is required');
+      }
       const nodeName = node.name.trim();
       const fullPath = parentPath ? `${parentPath} / ${nodeName}` : nodeName;
 

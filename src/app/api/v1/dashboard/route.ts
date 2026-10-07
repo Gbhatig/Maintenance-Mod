@@ -1,10 +1,23 @@
-import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
 
-const prisma = new PrismaClient();
+export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const siteId = searchParams.get('site_id');
+    const isSiteScoped = Boolean(siteId && siteId !== 'ALL');
+
+    const poWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+    const empWhere: any = { isDeleted: false, ...(isSiteScoped ? { sites: { some: { siteId } } } : {}) };
+    const machineWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+    const itemWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+    const vendorWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+    const invWhere: any = isSiteScoped ? { warehouse: { siteId } } : {};
+    const txWhere: any = isSiteScoped ? { OR: [{ destWarehouse: { siteId } }, { srcWarehouse: { siteId } }] } : {};
+    const indentWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+
     // ── KPI counts ──────────────────────────────────────────────
     const [
       totalSites,
@@ -14,19 +27,19 @@ export async function GET() {
       totalVendors,
       totalInventoryRecords,
     ] = await Promise.all([
-      prisma.site.count({ where: { isDeleted: false } }),
-      prisma.employee.count({ where: { isDeleted: false } }),
-      prisma.machine.count({ where: { isDeleted: false } }),
-      prisma.item.count({ where: { isDeleted: false } }),
-      prisma.vendor.count({ where: { isDeleted: false } }),
-      prisma.liveInventory.count(),
+      isSiteScoped ? 1 : prisma.site.count({ where: { isDeleted: false } }),
+      prisma.employee.count({ where: empWhere }),
+      prisma.machine.count({ where: machineWhere }),
+      prisma.item.count({ where: itemWhere }),
+      prisma.vendor.count({ where: vendorWhere }),
+      prisma.liveInventory.count({ where: invWhere }),
     ]);
 
     // ── PO status breakdown ──────────────────────────────────────
     const poStatusRaw = await prisma.purchaseOrder.groupBy({
       by: ['status'],
       _count: { _all: true },
-      where: { isDeleted: false },
+      where: poWhere,
     });
     const poStatus = poStatusRaw.map((r) => ({ name: r.status, value: r._count._all }));
 
@@ -34,7 +47,7 @@ export async function GET() {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
     const recentPOs = await prisma.purchaseOrder.findMany({
-      where: { issueDate: { gte: sixMonthsAgo }, isDeleted: false },
+      where: { ...poWhere, issueDate: { gte: sixMonthsAgo } },
       select: { issueDate: true, poTotal: true },
       orderBy: { issueDate: 'asc' },
     });
@@ -51,13 +64,17 @@ export async function GET() {
 
     // ── Transaction direction (INWARD / OUTWARD) ─────────────────
     const txDirRaw = await prisma.inventoryTransaction.groupBy({
-      by: ['direction'], _count: { _all: true },
+      by: ['direction'],
+      _count: { _all: true },
+      where: isSiteScoped ? txWhere : undefined,
     });
     const txTypes = txDirRaw.map((r) => ({ name: r.direction, count: r._count._all }));
 
     // ── Transaction status breakdown ─────────────────────────────
     const txStatusRaw = await prisma.inventoryTransaction.groupBy({
-      by: ['status'], _count: { _all: true },
+      by: ['status'],
+      _count: { _all: true },
+      where: isSiteScoped ? txWhere : undefined,
     });
     const txStatus = txStatusRaw.map((r) => ({ name: r.status, count: r._count._all }));
 
@@ -66,6 +83,7 @@ export async function GET() {
       by: ['warehouseId'],
       _count: { _all: true },
       _sum: { currentStock: true },
+      where: invWhere,
     });
     const whIds = invByWarehouse.map((r) => r.warehouseId);
     const warehouses = await prisma.warehouse.findMany({
@@ -84,6 +102,7 @@ export async function GET() {
       by: ['stage'],
       _count: { _all: true },
       _sum: { currentStock: true },
+      where: invWhere,
     });
     const inventoryByStage = invByStageRaw.map((r) => ({
       stage: r.stage, items: r._count._all,
@@ -92,16 +111,16 @@ export async function GET() {
 
     // ── Vendor by state ──────────────────────────────────────────
     const vendorByStateRaw = await prisma.vendor.groupBy({
-      by: ['state'], _count: { _all: true }, where: { isDeleted: false },
+      by: ['state'], _count: { _all: true }, where: vendorWhere,
     });
     const vendorByState = vendorByStateRaw
       .filter((r) => r.state)
       .map((r) => ({ state: r.state ?? 'Unknown', count: r._count._all }))
       .slice(0, 8);
 
-    // ── Machine by site (since no status field on machine) ────────
+    // ── Machine by site ──────────────────────────────────────────
     const machineBySiteRaw = await prisma.machine.groupBy({
-      by: ['siteId'], _count: { _all: true }, where: { isDeleted: false },
+      by: ['siteId'], _count: { _all: true }, where: machineWhere,
     });
     const siteIds = machineBySiteRaw.map((r) => r.siteId);
     const machineSites = await prisma.site.findMany({
@@ -115,7 +134,7 @@ export async function GET() {
 
     // ── Employee by department (via departmentId → name) ─────────
     const empByDeptRaw = await prisma.employee.groupBy({
-      by: ['departmentId'], _count: { _all: true }, where: { isDeleted: false },
+      by: ['departmentId'], _count: { _all: true }, where: empWhere,
     });
     const deptIds = empByDeptRaw.map((r) => r.departmentId);
     const departments = await prisma.department.findMany({
@@ -129,13 +148,13 @@ export async function GET() {
 
     // ── Employee by status (ACTIVE / INACTIVE) ───────────────────
     const empByStatusRaw = await prisma.employee.groupBy({
-      by: ['status'], _count: { _all: true }, where: { isDeleted: false },
+      by: ['status'], _count: { _all: true }, where: empWhere,
     });
     const empStatus = empByStatusRaw.map((r) => ({ name: r.status, value: r._count._all }));
 
     // ── Indent status ────────────────────────────────────────────
     const indentStatusRaw = await prisma.purchaseIndent.groupBy({
-      by: ['status'], _count: { _all: true },
+      by: ['status'], _count: { _all: true }, where: indentWhere,
     });
     const indentStatus = indentStatusRaw.map((r) => ({ name: r.status, value: r._count._all }));
 
@@ -143,7 +162,7 @@ export async function GET() {
     const recentActivity = await prisma.purchaseOrder.findMany({
       take: 6,
       orderBy: { createdAt: 'desc' },
-      where: { isDeleted: false },
+      where: poWhere,
       select: {
         poNumber: true, status: true, poTotal: true, createdAt: true,
         vendor: { select: { name: true } },

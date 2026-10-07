@@ -29,6 +29,11 @@ model Site {
   updatedBy   String?  @map("updated_by")
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 
+  isGlobal    Boolean  @default(false) @map("is_global")
+  parentSiteId String?  @map("parent_site_id")
+  parentSite  Site?    @relation("SiteHierarchy", fields: [parentSiteId], references: [id], onDelete: SetNull)
+  subSites    Site[]   @relation("SiteHierarchy")
+
   warehouses  Warehouse[]
   shifts      Shift[]
   machines    Machine[]
@@ -36,6 +41,11 @@ model Site {
   items       Item[]
   itemGroups  ItemGroup[]
   purchaseOrders PurchaseOrder[]
+  vendors        Vendor[]
+  purchaseIndents PurchaseIndent[]
+  cuttingPlans   CuttingPlan[]
+  conversions    MaterialConversion[]
+  vendorReturns  VendorReturn[]
   plantHolidays PlantHoliday[]
   dayShiftOverrides DayShiftOverride[]
 
@@ -373,6 +383,7 @@ model Vendor {
   id            String   @id @default(uuid())
   code          String   @unique
   name          String
+  siteId        String?  @map("site_id")
   contactPerson String?  @map("contact_person")
   email         String?
   phone         String?
@@ -388,6 +399,7 @@ model Vendor {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
 
+  site           Site?           @relation(fields: [siteId], references: [id], onDelete: SetNull)
   purchaseOrders PurchaseOrder[]
 
   @@map("vendors")
@@ -396,6 +408,7 @@ model Vendor {
 model PurchaseIndent {
   id           String    @id @default(uuid())
   indentNumber String    @unique @map("indent_number")
+  siteId       String?   @map("site_id")
   indentType   String    @default("Make to Stock") @map("indent_type")
   startDate    DateTime  @default(now()) @map("start_date")
   endDate      DateTime? @map("end_date")
@@ -413,6 +426,7 @@ model PurchaseIndent {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
 
+  site           Site?           @relation(fields: [siteId], references: [id], onDelete: SetNull)
   purchaseOrders PurchaseOrder[]
   items          PurchaseIndentItem[]
 
@@ -572,6 +586,7 @@ model InventoryTransaction {
 
 model MaterialConversion {
   id          String   @id @default(uuid())
+  siteId      String?  @map("site_id")
   process     String
   machineId   String?  @map("machine_id")
   itemId      String   @map("item_id")
@@ -581,6 +596,7 @@ model MaterialConversion {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 
+  site        Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   machine     Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
   item        Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
 
@@ -589,6 +605,7 @@ model MaterialConversion {
 
 model VendorReturn {
   id           String   @id @default(uuid())
+  siteId       String?  @map("site_id")
   returnNoteNo String   @unique @map("return_note_no")
   vendorName   String   @map("vendor_name")
   itemId       String?  @map("item_id")
@@ -601,6 +618,7 @@ model VendorReturn {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
 
+  site         Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   item         Item?    @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
   @@map("vendor_returns")
@@ -608,6 +626,7 @@ model VendorReturn {
 
 model CuttingPlan {
   id             String   @id @default(uuid())
+  siteId         String?  @map("site_id")
   planNo         String   @unique @map("plan_no")
   status         String   @default("DRAFT") // OPEN | DRAFT | APPROVED | CONSUMED | CANCELLED
   salesOrder     String?  @map("sales_order")
@@ -620,6 +639,7 @@ model CuttingPlan {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
 
+  site           Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   stockItem      Item     @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
 
   @@map("cutting_plans")

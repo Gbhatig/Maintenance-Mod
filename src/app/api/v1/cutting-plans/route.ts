@@ -5,10 +5,14 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status');
+    const siteId = searchParams.get('site_id');
 
     const where: any = {};
     if (status && status !== 'ALL') {
       where.status = status;
+    }
+    if (siteId && siteId !== 'ALL') {
+      where.siteId = siteId;
     }
 
     const data = await prisma.cuttingPlan.findMany({
@@ -33,6 +37,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const {
+      site_id,
       sales_order,
       stock_item_id,
       stock_needed = 0,
@@ -43,9 +48,10 @@ export async function POST(request: NextRequest) {
       status = 'DRAFT',
     } = body;
 
-    if (!stock_item_id) {
+    const numericStockNeeded = parseFloat(stock_needed);
+    if (!stock_item_id || isNaN(numericStockNeeded) || numericStockNeeded <= 0) {
       return NextResponse.json(
-        { error: { message: 'stock_item_id is required' } },
+        { error: { message: 'stock_item_id and valid positive stock_needed are required' } },
         { status: 400 }
       );
     }
@@ -56,6 +62,7 @@ export async function POST(request: NextRequest) {
     const record = await prisma.cuttingPlan.create({
       data: {
         planNo,
+        siteId: site_id || null,
         salesOrder: sales_order || null,
         stockItemId: stock_item_id,
         stockNeeded: Number(stock_needed),

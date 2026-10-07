@@ -7,7 +7,7 @@ export async function GET(request: NextRequest) {
     const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
-    if (siteId) where.siteId = siteId;
+    if (siteId && siteId !== 'ALL') where.siteId = siteId;
 
     const allMachines = await prisma.machine.findMany({
       where,

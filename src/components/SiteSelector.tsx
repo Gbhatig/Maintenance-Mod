@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Check,
   Search,
-  Plus,
   Globe,
   ExternalLink,
   X,
@@ -20,19 +19,15 @@ export default function SiteSelector() {
     sites,
     selectedSiteId,
     selectedSite,
-    selectedWarehouseId,
     selectedWarehouse,
+    selectedWarehouseIds,
+    activeWarehouseIds,
     setSelectedSiteId,
     setSelectedWarehouseId,
-    createWarehouse,
   } = useSiteContext();
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [newWhSiteId, setNewWhSiteId] = useState<string | null>(null);
-  const [newWhName, setNewWhName] = useState('');
-  const [newWhType, setNewWhType] = useState('FG_YARD');
-  const [savingWh, setSavingWh] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -41,7 +36,6 @@ export default function SiteSelector() {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
-        setNewWhSiteId(null);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -57,18 +51,6 @@ export default function SiteSelector() {
       (s.city && s.city.toLowerCase().includes(q))
     );
   });
-
-  const handleAddWarehouse = async (e: React.FormEvent, siteId: string) => {
-    e.preventDefault();
-    if (!newWhName.trim()) return;
-    setSavingWh(true);
-    const ok = await createWarehouse(siteId, newWhName.trim(), newWhType);
-    setSavingWh(false);
-    if (ok) {
-      setNewWhSiteId(null);
-      setNewWhName('');
-    }
-  };
 
   const totalWarehousesCount = sites.reduce((acc, s) => acc + (s.warehouses?.length || 0), 0);
 
@@ -101,9 +83,11 @@ export default function SiteSelector() {
           <span>
             {selectedWarehouse
               ? selectedWarehouse.name
-              : selectedSite
-              ? `${selectedSite.warehouses?.length || 0} WH`
-              : `${totalWarehousesCount} WH`}
+              : selectedWarehouseIds.includes('ALL')
+              ? `${totalWarehousesCount} WH (All Active)`
+              : activeWarehouseIds.length > 0
+              ? `${activeWarehouseIds.length} Active WH`
+              : '0 Active WH'}
           </span>
         </div>
 
@@ -152,171 +136,100 @@ export default function SiteSelector() {
             </div>
           </div>
 
-          {/* Site Options List */}
-          <div className="max-h-72 overflow-y-auto px-2 py-1 space-y-1">
-            {/* Option: All Sites (Global View) */}
+          {/* Site Options List - All sites visible, no scrollbar needed */}
+          <div className="px-2.5 py-1.5 space-y-1">
+            {/* Option: All Sites */}
             <div
               onClick={() => {
                 setSelectedSiteId('ALL');
+                setSelectedWarehouseId('ALL');
                 setIsOpen(false);
               }}
-              className={`p-2 rounded-md flex items-center justify-between cursor-pointer transition-colors ${
+              className={`px-3 py-2 rounded-lg flex items-center justify-between cursor-pointer transition-all border ${
                 selectedSiteId === 'ALL'
-                  ? 'bg-blue-50 border border-blue-200 text-blue-900 font-semibold'
-                  : 'hover:bg-slate-50 text-slate-700'
+                  ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold shadow-2xs'
+                  : 'bg-white border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-800'
               }`}
             >
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 rounded bg-slate-100 text-slate-600">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`p-1.5 rounded-md flex-shrink-0 ${
+                    selectedSiteId === 'ALL'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
                   <Globe className="w-4 h-4" />
                 </div>
-                <div>
-                  <div className="font-bold">All Sites (Global View)</div>
-                  <div className="text-[11px] text-slate-500 font-normal">
-                    Aggregate view across all plant locations
-                  </div>
+                <div className="truncate">
+                  <div className="font-bold text-xs text-slate-900">All Sites</div>
+                  <div className="text-[10px] text-slate-400 font-normal">Global View</div>
                 </div>
               </div>
-              {selectedSiteId === 'ALL' && <Check className="w-4 h-4 text-blue-600" />}
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono font-medium border border-slate-200">
+                  {totalWarehousesCount} WH
+                </span>
+                {selectedSiteId === 'ALL' ? (
+                  <Check className="w-4 h-4 text-blue-600" />
+                ) : (
+                  <div className="w-4" />
+                )}
+              </div>
             </div>
 
-            <div className="border-t border-slate-100 my-1 px-1 pt-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              Plant Sites &amp; Linked Warehouses ({filteredSites.length})
+            <div className="pt-2 pb-1 px-1 flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span>Plant Sites ({filteredSites.length})</span>
             </div>
 
             {filteredSites.length === 0 ? (
-              <div className="p-4 text-center text-slate-400 text-xs">
+              <div className="py-4 text-center text-slate-400 text-xs">
                 No sites found matching "{searchQuery}"
               </div>
             ) : (
               filteredSites.map((site) => {
                 const isSelected = selectedSiteId === site.id;
-                const warehouses = site.warehouses || [];
+                const whCount = site.warehouses?.length || 0;
 
                 return (
                   <div
                     key={site.id}
-                    className={`rounded-md border p-2 transition-colors ${
+                    onClick={() => {
+                      setSelectedSiteId(site.id);
+                      setSelectedWarehouseId('ALL');
+                      setIsOpen(false);
+                    }}
+                    className={`px-3 py-2 rounded-lg flex items-center justify-between cursor-pointer transition-all border ${
                       isSelected
-                        ? 'bg-blue-50/70 border-blue-300'
-                        : 'bg-white border-slate-150 hover:bg-slate-50'
+                        ? 'bg-blue-50/90 border-blue-300 text-blue-950 font-semibold shadow-2xs'
+                        : 'bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
                     }`}
                   >
-                    {/* Site Header Row */}
-                    <div
-                      onClick={() => {
-                        setSelectedSiteId(site.id);
-                        setIsOpen(false);
-                      }}
-                      className="flex items-center justify-between cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
-                          {site.code}
+                    {/* Left: Site Code badge + Plant Site Name */}
+                    <div className="flex items-center gap-2 min-w-0 pr-2">
+                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 flex-shrink-0">
+                        {site.code}
+                      </span>
+                      {Boolean(site.is_global || site.isGlobal) && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex-shrink-0 flex items-center gap-0.5">
+                          <span>👑</span>
+                          <span>GLOBAL</span>
                         </span>
-                        <div>
-                          <div className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
-                            {site.name}
-                          </div>
-                          <div className="text-[10px] text-slate-500 font-normal">
-                            {site.city ? `${site.city}, ` : ''}{site.state || site.country}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
-                          {warehouses.length} WH
-                        </span>
-                        {isSelected && <Check className="w-4 h-4 text-blue-600" />}
-                      </div>
+                      )}
+                      <span className="font-semibold text-xs text-slate-900 truncate">
+                        {site.name}
+                      </span>
                     </div>
 
-                    {/* Linked Warehouses Section under each Site */}
-                    <div className="mt-2 pt-2 border-t border-slate-100 pl-3 space-y-1">
-                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold">
-                        <span className="flex items-center gap-1">
-                          <Warehouse className="w-3 h-3 text-amber-500" />
-                          <span>Warehouses:</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setNewWhSiteId(newWhSiteId === site.id ? null : site.id);
-                          }}
-                          className="text-blue-600 hover:underline flex items-center gap-0.5 text-[10px] font-bold"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Add WH</span>
-                        </button>
-                      </div>
-
-                      {/* Warehouses list */}
-                      {warehouses.length === 0 ? (
-                        <div className="text-[10px] text-slate-400 italic">
-                          No warehouses assigned to this site
-                        </div>
+                    {/* Right: Warehouse Quantity badge & Checkmark */}
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-mono font-medium border border-blue-200">
+                        {whCount} WH
+                      </span>
+                      {isSelected ? (
+                        <Check className="w-4 h-4 text-blue-600" />
                       ) : (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {warehouses.map((wh) => {
-                            const isWhSelected = isSelected && selectedWarehouseId === wh.id;
-                            return (
-                              <button
-                                key={wh.id}
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedSiteId(site.id);
-                                  setSelectedWarehouseId(wh.id);
-                                  setIsOpen(false);
-                                }}
-                                className={`px-2 py-0.5 rounded text-[10px] font-medium border flex items-center gap-1 transition-colors ${
-                                  isWhSelected
-                                    ? 'bg-amber-100 border-amber-400 text-amber-900 font-bold'
-                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                                }`}
-                              >
-                                <Warehouse className="w-2.5 h-2.5 text-amber-600" />
-                                <span>{wh.name}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Inline Add Warehouse Form */}
-                      {newWhSiteId === site.id && (
-                        <form
-                          onSubmit={(e) => handleAddWarehouse(e, site.id)}
-                          className="mt-1.5 p-1.5 bg-slate-50 rounded border border-blue-200 flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="text"
-                            placeholder="Warehouse name..."
-                            value={newWhName}
-                            onChange={(e) => setNewWhName(e.target.value)}
-                            className="h-6 px-1.5 text-[11px] border border-slate-300 rounded flex-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            autoFocus
-                          />
-                          <select
-                            value={newWhType}
-                            onChange={(e) => setNewWhType(e.target.value)}
-                            className="h-6 px-1 text-[10px] border border-slate-300 rounded bg-white"
-                          >
-                            <option value="FG_YARD">FG Yard</option>
-                            <option value="RAW_MATERIAL">Raw Material</option>
-                            <option value="SCRAP_YARD">Scrap Yard</option>
-                            <option value="OTHER">Other</option>
-                          </select>
-                          <button
-                            type="submit"
-                            disabled={savingWh || !newWhName.trim()}
-                            className="h-6 px-2 bg-blue-600 text-white rounded text-[10px] font-bold hover:bg-blue-700 disabled:opacity-50"
-                          >
-                            {savingWh ? '...' : 'Save'}
-                          </button>
-                        </form>
+                        <div className="w-4" />
                       )}
                     </div>
                   </div>
@@ -326,7 +239,7 @@ export default function SiteSelector() {
           </div>
 
           {/* Dropdown Footer: Shortcut to Sites & Warehouses Master */}
-          <div className="px-3 pt-2 border-t border-slate-100 flex items-center justify-between">
+          <div className="px-3 pt-2 mt-1 border-t border-slate-100 flex items-center justify-between">
             <Link
               href="/masters/sites"
               onClick={() => setIsOpen(false)}

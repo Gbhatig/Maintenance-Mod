@@ -33,7 +33,15 @@ import {
   DollarSign,
   Printer,
   ChevronDown,
+  Layers,
+  ChevronRight,
+  ChevronLeft,
+  Info,
+  Pencil,
+  ArrowDownLeft,
+  Upload,
 } from 'lucide-react';
+import AddItemModal from '@/components/AddItemModal';
 
 const INDIAN_STATES = [
   { code: '27', name: 'Maharashtra' },
@@ -66,6 +74,11 @@ interface Vendor {
   id: string;
   code: string;
   name: string;
+  site_id?: string | null;
+  siteId?: string | null;
+  site_name?: string | null;
+  site_code?: string | null;
+  is_global_site?: boolean;
   contactPerson?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -171,8 +184,9 @@ interface ColumnConfig {
 const DEFAULT_PO_COLUMNS: ColumnConfig[] = [
   { key: 'po_number', label: 'PO Number', visible: true, canHide: false },
   { key: 'vendor', label: 'Vendor', visible: true, canHide: true },
+  { key: 'site', label: 'Site (Plant Unit)', visible: true, canHide: true },
+  { key: 'linked_pi', label: 'Linked PI', visible: true, canHide: true },
   { key: 'currency', label: 'Currency', visible: false, canHide: true },
-  { key: 'linked_pi', label: 'Linked PI', visible: false, canHide: true },
   { key: 'issue_date', label: 'Issue Date', visible: true, canHide: true },
   { key: 'expected_delivery_date', label: 'Expected Delivery Date', visible: true, canHide: true },
   { key: 'po_total', label: 'PO Total', visible: true, canHide: true },
@@ -197,6 +211,8 @@ export default function PurchaseOrdersPage() {
   const [itemsCatalog, setItemsCatalog] = useState<Item[]>([]);
   const [sites, setSites] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  // Hierarchy check: Global Site context vs Sub Site context
+  const isGlobalContext = !activeSiteId || activeSiteId === 'ALL' || Boolean(activeSite?.is_global || activeSite?.isGlobal);
 
   // Main Tab: 'PO' (default) vs 'INDENTS'
   const [activeMainTab, setActiveMainTab] = useState<'PO' | 'INDENTS'>('PO');
@@ -212,6 +228,7 @@ export default function PurchaseOrdersPage() {
     rejected_withdrawn: 0,
   });
   const [viewingIndent, setViewingIndent] = useState<any | null>(null);
+  const [stockDetailModalItem, setStockDetailModalItem] = useState<any | null>(null);
   const [convertingIndentId, setConvertingIndentId] = useState<string | null>(null);
 
   // View Mode: 'header' (default) vs 'item' (Item View toggle switch)
@@ -246,8 +263,47 @@ export default function PurchaseOrdersPage() {
   const [editingColKey, setEditingColKey] = useState<string | null>(null);
   const [editingColLabel, setEditingColLabel] = useState('');
 
+  // Table horizontal slider ref and handlers
+  const tableContainerRef = useRef<HTMLDivElement | null>(null);
+  const [tableScrollPos, setTableScrollPos] = useState({ left: 0, max: 0 });
+
+  const handleTableScrollUpdate = () => {
+    if (tableContainerRef.current) {
+      const { scrollLeft, scrollWidth, clientWidth } = tableContainerRef.current;
+      setTableScrollPos({
+        left: scrollLeft,
+        max: Math.max(0, scrollWidth - clientWidth),
+      });
+    }
+  };
+
+  const handleScrollTable = (direction: 'left' | 'right') => {
+    if (tableContainerRef.current) {
+      const scrollAmount = 350;
+      tableContainerRef.current.scrollBy({
+        left: direction === 'left' ? -scrollAmount : scrollAmount,
+        behavior: 'smooth',
+      });
+    }
+  };
+
+  const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value);
+    if (tableContainerRef.current && tableScrollPos.max > 0) {
+      const newLeft = (val / 100) * tableScrollPos.max;
+      tableContainerRef.current.scrollLeft = newLeft;
+    }
+  };
+
+  useEffect(() => {
+    handleTableScrollUpdate();
+    window.addEventListener('resize', handleTableScrollUpdate);
+    return () => window.removeEventListener('resize', handleTableScrollUpdate);
+  }, [orders, itemLines, indentsList, activeMainTab]);
+
   // Modals
   const [isNewPoModalOpen, setIsNewPoModalOpen] = useState(false);
+  const [editingPo, setEditingPo] = useState<PurchaseOrder | null>(null);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [isAnalyticsModalOpen, setIsAnalyticsModalOpen] = useState(false);
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState(false);
@@ -267,28 +323,39 @@ export default function PurchaseOrdersPage() {
   const [submittingClose, setSubmittingClose] = useState(false);
 
   // New PO Form Data
+  const [isAddItemModalOpen, setIsAddItemModalOpen] = useState(false);
+  const [activeItemRowIdx, setActiveItemRowIdx] = useState<number | null>(null);
+  const [poAddRowsCount, setPoAddRowsCount] = useState<number>(1);
+  const [showDiscountInput, setShowDiscountInput] = useState(false);
+
   const [newPoData, setNewPoData] = useState({
     po_number: '',
     vendor_id: '',
     site_id: '',
-    currency: 'INR',
+    item_type: 'RM',
+    delivery_address: '',
+    currency: '',
     linked_indent_id: '',
-    issue_date: new Date().toISOString().split('T')[0],
+    issue_date: '',
     expected_delivery_date: '',
-    payment_terms: 'Net 30 Days',
-    delivery_terms: 'Door Delivery',
+    payment_terms: '',
+    delivery_terms: '',
     notes: '',
-    discount: 0,
+    discount: '' as any,
     items: [
       {
         item_id: '',
         item_code: '',
         item_name: '',
         unit: 'Pcs',
-        ordered_quantity: 1,
-        unit_price: 0,
-        discount_percent: 0,
-        gst_rate: 18,
+        qty_alt: '' as any,
+        ordered_quantity: '' as any,
+        unit_price: '' as any,
+        discount_percent: 0 as any,
+        gst_rate: 18 as any,
+        hsn: '',
+        remarks: '',
+        document: null as any,
       },
     ],
   });
@@ -312,31 +379,90 @@ export default function PurchaseOrdersPage() {
   }, [newPoData.items, newPoData.discount]);
 
   const handleOpenNewPoModal = () => {
-    const defaultItem = itemsCatalog[0];
+    setEditingPo(null);
+    setShowDiscountInput(false);
+    const todayStr = new Date().toISOString().split('T')[0];
+    const defaultSite = (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : (sites[0]?.id || '');
     setNewPoData({
       po_number: '',
-      vendor_id: vendors[0]?.id || '',
-      site_id: activeSiteId || '',
+      vendor_id: '',
+      site_id: defaultSite,
+      item_type: 'RM',
+      delivery_address: '',
       currency: 'INR',
       linked_indent_id: '',
-      issue_date: new Date().toISOString().split('T')[0],
+      issue_date: todayStr,
       expected_delivery_date: '',
-      payment_terms: vendors[0]?.paymentTerms || 'Net 30 Days',
-      delivery_terms: 'Door Delivery',
+      payment_terms: '',
+      delivery_terms: '',
       notes: '',
-      discount: 0,
+      discount: '' as any,
       items: [
-        {
-          item_id: defaultItem?.id || '',
-          item_code: defaultItem?.item_code || '',
-          item_name: defaultItem?.name || '',
-          unit: defaultItem?.unit || 'Pcs',
-          ordered_quantity: 100,
-          unit_price: 150,
-          discount_percent: 0,
-          gst_rate: defaultItem?.gst_rate || 18,
-        },
+        { item_id: '', item_code: '', item_name: '', unit: 'Pcs', qty_alt: '', ordered_quantity: '' as any, unit_price: '' as any, discount_percent: 0, gst_rate: 18, hsn: '', remarks: '', document: null },
+        { item_id: '', item_code: '', item_name: '', unit: 'Pcs', qty_alt: '', ordered_quantity: '' as any, unit_price: '' as any, discount_percent: 0, gst_rate: 18, hsn: '', remarks: '', document: null },
+        { item_id: '', item_code: '', item_name: '', unit: 'Pcs', qty_alt: '', ordered_quantity: '' as any, unit_price: '' as any, discount_percent: 0, gst_rate: 18, hsn: '', remarks: '', document: null },
+        { item_id: '', item_code: '', item_name: '', unit: 'Pcs', qty_alt: '', ordered_quantity: '' as any, unit_price: '' as any, discount_percent: 0, gst_rate: 18, hsn: '', remarks: '', document: null },
       ],
+    });
+    setIsNewPoModalOpen(true);
+  };
+
+  const handleOpenEditPoModal = (po: PurchaseOrder) => {
+    setEditingPo(po);
+    const formattedDate = (d?: string | null) => {
+      if (!d) return '';
+      try {
+        return new Date(d).toISOString().split('T')[0];
+      } catch {
+        return '';
+      }
+    };
+
+    setNewPoData({
+      po_number: po.po_number || '',
+      vendor_id: po.vendor_id || '',
+      site_id: po.site_id || '',
+      currency: po.currency || 'INR',
+      linked_indent_id: po.linked_indent_id || '',
+      issue_date: formattedDate(po.issue_date),
+      expected_delivery_date: formattedDate(po.expected_delivery_date),
+      payment_terms: po.payment_terms || '',
+      item_type: (po as any).item_type || 'RM',
+      delivery_address: (po as any).delivery_address || po.site_id || '',
+      delivery_terms: po.delivery_terms || '',
+      notes: po.notes || '',
+      discount: po.discount || ('' as any),
+      items: (po.items && po.items.length > 0)
+        ? po.items.map((it: any) => ({
+            item_id: it.itemId || it.item_id || '',
+            item_code: it.itemCode || it.item_code || '',
+            item_name: it.itemName || it.item_name || '',
+            unit: it.unit || 'Pcs',
+            ordered_quantity: it.orderedQuantity ?? it.ordered_quantity ?? ('' as any),
+            unit_price: it.unitPrice ?? it.unit_price ?? ('' as any),
+            discount_percent: it.discountPercent ?? it.discount_percent ?? 0,
+            gst_rate: it.gstRate ?? it.gst_rate ?? 18,
+            qty_alt: it.qty_alt ?? ('' as any),
+            hsn: it.hsn || '',
+            remarks: it.remarks || '',
+            document: it.document || '',
+          }))
+        : [
+            {
+              item_id: '',
+              item_code: '',
+              item_name: '',
+              unit: '',
+              ordered_quantity: '' as any,
+              unit_price: '' as any,
+              discount_percent: '' as any,
+              gst_rate: '' as any,
+              qty_alt: '' as any,
+              hsn: '',
+              remarks: '',
+              document: '',
+            },
+          ],
     });
     setIsNewPoModalOpen(true);
   };
@@ -351,11 +477,11 @@ export default function PurchaseOrdersPage() {
     email: '',
     gstin: '',
     pan: '',
-    state: 'Maharashtra',
+    state: '',
     city: '',
     address: '',
-    payment_terms: 'Net 30 Days',
-    currency: 'INR',
+    payment_terms: '',
+    currency: '',
   });
   const [submittingVendor, setSubmittingVendor] = useState(false);
 
@@ -365,12 +491,19 @@ export default function PurchaseOrdersPage() {
       showNotification('Vendor legal name is required', 'error');
       return;
     }
+    if (!newVendorData.state) {
+      showNotification('State is required for Indian tax compliance', 'error');
+      return;
+    }
     setSubmittingVendor(true);
     try {
       const res = await fetch('/api/v1/vendors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newVendorData),
+        body: JSON.stringify({
+          ...newVendorData,
+          site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : undefined,
+        }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -380,7 +513,8 @@ export default function PurchaseOrdersPage() {
       showNotification(`Vendor "${created.name}" registered successfully!`, 'success');
 
       // Refresh vendors list
-      const resVendors = await fetch('/api/v1/vendors');
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
+      const resVendors = await fetch(`/api/v1/vendors${siteQuery}`);
       if (resVendors.ok) {
         const d = await resVendors.json();
         setVendors(d.data || []);
@@ -399,11 +533,11 @@ export default function PurchaseOrdersPage() {
         email: '',
         gstin: '',
         pan: '',
-        state: 'Maharashtra',
+        state: '',
         city: '',
         address: '',
-        payment_terms: 'Net 30 Days',
-        currency: 'INR',
+        payment_terms: '',
+        currency: '',
       });
     } catch (err: any) {
       showNotification(err.message || 'Error creating vendor', 'error');
@@ -436,10 +570,12 @@ export default function PurchaseOrdersPage() {
   // Fetch initial master lists
   const fetchPrerequisites = async () => {
     try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
+      // PO is exclusively issued centrally, so vendors should always include all vendors across all sites
       const [resVendors, resIndents, resItems, resSites] = await Promise.all([
         fetch('/api/v1/vendors'),
-        fetch('/api/v1/purchase-indents'),
-        fetch('/api/v1/items?page_size=100'),
+        fetch(`/api/v1/purchase-indents${siteQuery ? `?${siteQuery}` : ''}`),
+        fetch(`/api/v1/items?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
         fetch('/api/v1/sites'),
       ]);
 
@@ -472,7 +608,7 @@ export default function PurchaseOrdersPage() {
       if (statusFilter !== 'ALL') {
         params.append('status', statusFilter);
       }
-      if (activeSiteId) {
+      if (activeSiteId && activeSiteId !== 'ALL') {
         params.append('site_id', activeSiteId);
       }
       if (itemViewMode) {
@@ -516,6 +652,9 @@ export default function PurchaseOrdersPage() {
       if (indentStatusFilter !== 'ALL') {
         params.append('status', indentStatusFilter);
       }
+      if (activeSiteId && activeSiteId !== 'ALL') {
+        params.append('site_id', activeSiteId);
+      }
       const res = await fetch(`/api/v1/purchase-indents?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
@@ -539,7 +678,7 @@ export default function PurchaseOrdersPage() {
         setActiveMainTab('INDENTS');
       }
     }
-  }, []);
+  }, [activeSiteId]);
 
   useEffect(() => {
     if (activeMainTab === 'PO') {
@@ -589,8 +728,7 @@ export default function PurchaseOrdersPage() {
       if (viewingIndent?.id === indentId) {
         setViewingIndent(null);
       }
-      fetchIndents();
-      fetchPrerequisites();
+      await Promise.all([fetchIndents(), fetchPrerequisites()]);
     } catch (err: any) {
       showNotification(err.message, 'error');
     }
@@ -601,18 +739,49 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-indents/${indentId}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved_by: currentUser?.name || 'SAM' }),
+        body: JSON.stringify({
+          approved_by: currentUser?.name || 'SAM',
+          site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error?.message || 'Failed to approve indent');
       }
-      showNotification(data.message || 'Purchase Indent approved! It is now visible in Purchase Order creation.');
+      showNotification(data.message || 'Purchase Indent approved! Moved to Purchase Orders section to create PO.');
       if (viewingIndent?.id === indentId) {
-        setViewingIndent((prev: any) => (prev ? { ...prev, status: 'APPROVED' } : null));
+        setViewingIndent(null);
+      }
+      setActiveMainTab('PO');
+      // Refresh both tabs' data and prerequisites in one batch
+      await Promise.all([fetchOrders(), fetchPrerequisites()]);
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleRejectIndent = async (indentId: string) => {
+    const reason = window.prompt('Enter reason for rejecting this indent:');
+    if (reason === null) return;
+    try {
+      const res = await fetch(`/api/v1/purchase-indents/${indentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'REJECTED_WITHDRAWN',
+          remarks: reason ? `Rejected: ${reason}` : 'Rejected by Global Site',
+          site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to reject indent');
+      }
+      showNotification(data.message || 'Purchase Indent marked as Rejected / Withdrawn');
+      if (viewingIndent?.id === indentId) {
+        setViewingIndent((prev: any) => (prev ? { ...prev, status: 'REJECTED_WITHDRAWN' } : null));
       }
       fetchIndents();
-      fetchPrerequisites();
     } catch (err: any) {
       showNotification(err.message, 'error');
     }
@@ -623,38 +792,52 @@ export default function PurchaseOrdersPage() {
       ? ind.items.map((it: any) => ({
           item_id: it.itemId || it.item_id || '',
           item_code: it.itemCode || it.item_code || '',
-          item_name: it.itemName || it.item_name || 'Standard Item',
-          unit: 'Pcs',
-          ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || 1,
-          unit_price: 150,
+          item_name: it.itemName || it.item_name || '',
+          unit: it.unit || '',
+          ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || ('' as any),
+          unit_price: '' as any,
           discount_percent: 0,
-          gst_rate: 18,
+          gst_rate: (it.gst_rate !== undefined && it.gst_rate !== null && it.gst_rate !== '') ? it.gst_rate : 18,
+          qty_alt: it.qtyAlt || it.qty_alt || ('' as any),
+          hsn: it.hsn || '',
+          remarks: it.remarks || '',
+          document: '',
         }))
       : [
           {
             item_id: '',
             item_code: '',
             item_name: '',
-            unit: 'Pcs',
-            ordered_quantity: 1,
-            unit_price: 0,
+            unit: '',
+            ordered_quantity: '' as any,
+            unit_price: '' as any,
             discount_percent: 0,
             gst_rate: 18,
+            qty_alt: '' as any,
+            hsn: '',
+            remarks: '',
+            document: '',
           },
         ];
 
+    const todayStr = new Date().toISOString().split('T')[0];
+    const rawDeliveryDate = (ind as any).expected_delivery_date || (ind as any).end_date || (ind as any).required_date || (ind as any).required_by;
+    const indentDeliveryDate = rawDeliveryDate ? new Date(rawDeliveryDate).toISOString().split('T')[0] : '';
+
     setNewPoData({
       po_number: '',
-      vendor_id: vendors[0]?.id || '',
-      site_id: activeSiteId || '',
-      currency: 'INR',
+      vendor_id: '',
+      site_id: ind.site_id || '',
+      item_type: 'RM',
+      delivery_address: ind.site_id || '',
+      currency: '',
       linked_indent_id: ind.id,
-      issue_date: new Date().toISOString().split('T')[0],
-      expected_delivery_date: '',
-      payment_terms: 'Net 30 Days',
-      delivery_terms: 'Door Delivery',
-      notes: ind.remarks || ind.notes || `Generated from Approved Indent ${ind.indent_number || ind.indentNumber}`,
-      discount: 0,
+      issue_date: todayStr,
+      expected_delivery_date: indentDeliveryDate,
+      payment_terms: '',
+      delivery_terms: '',
+      notes: ind.remarks || ind.notes || '',
+      discount: '' as any,
       items: newItems,
     });
     setIsNewPoModalOpen(true);
@@ -668,17 +851,25 @@ export default function PurchaseOrdersPage() {
             item_id: it.itemId || it.item_id || '',
             item_code: it.itemCode || it.item_code || '',
             item_name: it.itemName || it.item_name || 'Standard Item',
-            unit: 'Pcs',
-            ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || 1,
-            unit_price: 150,
+            unit: it.unit || 'Pcs',
+            ordered_quantity: it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || ('' as any),
+            unit_price: '' as any,
             discount_percent: 0,
-            gst_rate: 18,
+            gst_rate: (it.gst_rate !== undefined && it.gst_rate !== null && it.gst_rate !== '') ? it.gst_rate : 18,
+            qty_alt: it.qtyAlt || it.qty_alt || ('' as any),
+            hsn: it.hsn || '',
+            remarks: it.remarks || '',
+            document: '',
           }))
         : newPoData.items;
+
+      const rawIndentDate = (selectedIndent as any).expected_delivery_date || (selectedIndent as any).end_date || (selectedIndent as any).required_date || (selectedIndent as any).required_by;
+      const indentDeliveryDate = rawIndentDate ? new Date(rawIndentDate).toISOString().split('T')[0] : '';
 
       setNewPoData((prev) => ({
         ...prev,
         linked_indent_id: indentId,
+        expected_delivery_date: prev.expected_delivery_date || indentDeliveryDate,
         notes: selectedIndent.remarks || selectedIndent.notes || prev.notes,
         items: newItems,
       }));
@@ -878,12 +1069,18 @@ export default function PurchaseOrdersPage() {
   };
 
   const handleExportIndentsCSV = () => {
-    if (indentsList.length === 0) {
-      showNotification('No indents to export', 'error');
+    let exportIndents = indentsList;
+    if (activeSiteId && activeSiteId !== 'ALL') {
+      exportIndents = exportIndents.filter((i) => !i.site_id || i.site_id === activeSiteId);
+    }
+    if (exportIndents.length === 0) {
+      showNotification('No indents to export for selected site', 'error');
       return;
     }
+    const timestamp = new Date().toISOString().split('T')[0];
+    const siteSuffix = activeSiteId && activeSiteId !== 'ALL' ? `_${activeSiteId}` : '';
     const headers = ['Indent No', 'Type', 'Start Date', 'End Date', 'Department', 'Sales Order', 'Status', 'Requested By', 'Linked PO', 'Items Count'];
-    const rows = indentsList.map((i) => [
+    const rows = exportIndents.map((i) => [
       `"${i.indent_number}"`,
       `"${i.indent_type}"`,
       `"${formatDate(i.start_date)}"`,
@@ -898,18 +1095,21 @@ export default function PurchaseOrdersPage() {
     const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
     const link = document.createElement('a');
     link.setAttribute('href', encodeURI(csv));
-    link.setAttribute('download', `purchase_indents_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `purchase_indents${siteSuffix}_${timestamp}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showNotification(`Exported ${indentsList.length} purchase indents to CSV`);
+    showNotification(`Exported ${exportIndents.length} purchase indents to CSV`);
   };
 
   // CSV Export (Real browser download)
   const handleExportCSV = () => {
+    const timestamp = new Date().toISOString().split('T')[0];
+    const siteSuffix = activeSiteId && activeSiteId !== 'ALL' ? `_${activeSiteId}` : '';
+
     if (itemViewMode) {
       if (itemLines.length === 0) {
-        showNotification('No items to export', 'error');
+        showNotification('No items to export for selected site', 'error');
         return;
       }
       const headers = ['PO Number', 'Vendor', 'Item Code', 'Item Name', 'Unit', 'Ordered Qty', 'Received Qty', 'Unit Price', 'GST %', 'Line Total', 'Status'];
@@ -929,16 +1129,19 @@ export default function PurchaseOrdersPage() {
       const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
       const link = document.createElement('a');
       link.setAttribute('href', encodeURI(csv));
-      link.setAttribute('download', `po_items_export_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `po_items_export${siteSuffix}_${timestamp}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       showNotification(`Exported ${itemLines.length} item lines to CSV`);
     } else {
       const activeCols = columns.filter((c) => c.visible);
-      const exportList = selectedRowIds.length > 0 ? orders.filter((o) => selectedRowIds.includes(o.id)) : orders;
+      let exportList = selectedRowIds.length > 0 ? orders.filter((o) => selectedRowIds.includes(o.id)) : orders;
+      if (activeSiteId && activeSiteId !== 'ALL') {
+        exportList = exportList.filter((o) => o.site_id === activeSiteId);
+      }
       if (exportList.length === 0) {
-        showNotification('No orders to export', 'error');
+        showNotification('No orders to export for selected site', 'error');
         return;
       }
       const headers = activeCols.map((c) => `"${c.label}"`).join(',');
@@ -972,7 +1175,7 @@ export default function PurchaseOrdersPage() {
       const csv = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
       const link = document.createElement('a');
       link.setAttribute('href', encodeURI(csv));
-      link.setAttribute('download', `purchase_orders_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `purchase_orders${siteSuffix}_${timestamp}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1071,27 +1274,55 @@ export default function PurchaseOrdersPage() {
   // Create New PO Handler
   const handleSaveNewPo = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetSiteId = (newPoData.site_id && newPoData.site_id !== 'ALL') ? newPoData.site_id : (activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : null);
+    if (!targetSiteId) {
+      showNotification('Please select a receiving site', 'error');
+      return;
+    }
+
     if (!newPoData.vendor_id) {
       showNotification('Please select a vendor', 'error');
       return;
     }
 
-    if (!newPoData.items || newPoData.items.length === 0) {
+    if (!newPoData.issue_date) {
+      showNotification('Please enter an issue date', 'error');
+      return;
+    }
+
+    if (!newPoData.expected_delivery_date) {
+      showNotification('Please select an Expected Delivery Date', 'error');
+      return;
+    }
+
+    if (new Date(newPoData.expected_delivery_date) < new Date(newPoData.issue_date)) {
+      showNotification('Expected Delivery Date cannot be earlier than Issue Date', 'error');
+      return;
+    }
+
+    // Filter out rows that are completely empty
+    const filledItems = newPoData.items.filter(
+      (itm) => itm.item_id || itm.item_code || itm.item_name || itm.ordered_quantity
+    );
+
+    if (filledItems.length === 0) {
       showNotification('Please add at least one line item', 'error');
       return;
     }
 
-    for (const itm of newPoData.items) {
-      if (!itm.item_name && !itm.item_id) {
-        showNotification('Please select an item for each line', 'error');
+    for (const itm of filledItems) {
+      if (!itm.item_id && !itm.item_name && !itm.item_code) {
+        showNotification('Please select or specify an item for each line', 'error');
         return;
       }
-      if (!itm.ordered_quantity || itm.ordered_quantity <= 0) {
-        showNotification(`Please enter a valid quantity for ${itm.item_name || 'item'}`, 'error');
+      const qty = parseFloat(itm.ordered_quantity as any);
+      if (isNaN(qty) || qty <= 0) {
+        showNotification(`Please enter a valid quantity greater than 0 for ${itm.item_name || 'selected item'}`, 'error');
         return;
       }
-      if (itm.unit_price === undefined || itm.unit_price === null || itm.unit_price <= 0) {
-        showNotification(`Please enter a valid rate / unit price (₹) for ${itm.item_name || 'item'}`, 'error');
+      const price = parseFloat(itm.unit_price as any);
+      if (isNaN(price) || price <= 0) {
+        showNotification(`Please enter a valid unit rate (₹) greater than 0 for ${itm.item_name || 'selected item'}`, 'error');
         return;
       }
     }
@@ -1102,7 +1333,9 @@ export default function PurchaseOrdersPage() {
       const payload = {
         po_number: newPoData.po_number,
         vendor_id: newPoData.vendor_id,
-        site_id: newPoData.site_id || activeSiteId || null,
+        site_id: (newPoData.site_id && newPoData.site_id !== 'ALL') ? newPoData.site_id : (activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : null),
+        item_type: newPoData.item_type || 'RM',
+        delivery_address: newPoData.delivery_address || null,
         currency: newPoData.currency,
         linked_indent_id: newPoData.linked_indent_id || null,
         linked_indent_no: selectedPi?.indentNumber || selectedPi?.indent_number || null,
@@ -1111,27 +1344,70 @@ export default function PurchaseOrdersPage() {
         payment_terms: newPoData.payment_terms,
         delivery_terms: newPoData.delivery_terms,
         notes: newPoData.notes,
-        discount: newPoData.discount,
-        items: newPoData.items,
+        discount: parseFloat(newPoData.discount as any) || 0,
+        items: filledItems.map((it: any) => ({
+          ...it,
+          ordered_quantity: parseFloat(it.ordered_quantity as any) || 0,
+          unit_price: parseFloat(it.unit_price as any) || 0,
+          discount_percent: isNaN(parseFloat(it.discount_percent as any)) ? 0 : parseFloat(it.discount_percent as any),
+          gst_rate: isNaN(parseFloat(it.gst_rate as any)) ? 18 : parseFloat(it.gst_rate as any),
+        })),
         status: 'ISSUED', // Ready issued order
         created_by: currentUser?.name || 'SAM',
         updated_by: currentUser?.name || 'SAM',
       };
 
-      const res = await fetch('/api/v1/purchase-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      if (editingPo) {
+        const updatePayload = {
+          item_type: newPoData.item_type || 'RM',
+          delivery_address: newPoData.delivery_address || null,
+          expected_delivery_date: newPoData.expected_delivery_date || null,
+          payment_terms: newPoData.payment_terms,
+          delivery_terms: newPoData.delivery_terms,
+          notes: newPoData.notes,
+          discount: parseFloat(newPoData.discount as any) || 0,
+          items: filledItems.map((it: any) => ({
+            ...it,
+            ordered_quantity: parseFloat(it.ordered_quantity as any) || 0,
+            unit_price: parseFloat(it.unit_price as any) || 0,
+            discount_percent: isNaN(parseFloat(it.discount_percent as any)) ? 0 : parseFloat(it.discount_percent as any),
+            gst_rate: isNaN(parseFloat(it.gst_rate as any)) ? 18 : parseFloat(it.gst_rate as any),
+          })),
+          updated_by: currentUser?.name || 'SAM',
+        };
 
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error?.message || 'Failed to create PO');
+        const res = await fetch(`/api/v1/purchase-orders/${editingPo.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatePayload),
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error?.message || 'Failed to update Purchase Order');
+        }
+
+        showNotification('Purchase Order updated successfully!');
+        setIsNewPoModalOpen(false);
+        setEditingPo(null);
+        fetchOrders();
+      } else {
+        const res = await fetch('/api/v1/purchase-orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error?.message || 'Failed to create PO');
+        }
+
+        showNotification('Purchase Order created successfully!');
+        setIsNewPoModalOpen(false);
+        // Batch refresh PO list and linked indent list in parallel
+        await Promise.all([fetchOrders(), fetchPrerequisites()]);
       }
-
-      showNotification('Purchase Order created successfully!');
-      setIsNewPoModalOpen(false);
-      fetchOrders();
     } catch (err: any) {
       showNotification(err.message, 'error');
     } finally {
@@ -1168,13 +1444,21 @@ export default function PurchaseOrdersPage() {
           <button
             type="button"
             onClick={() => setActiveMainTab('INDENTS')}
-            className={`text-sm font-bold pb-1 transition-all ${
+            className={`text-sm font-bold pb-1 transition-all flex items-center gap-1.5 ${
               activeMainTab === 'INDENTS'
                 ? 'text-blue-700 border-b-2 border-blue-600'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            Indents
+            <span>Indents</span>
+            {isGlobalContext && indentStatusCounts.for_approval > 0 && (
+              <span
+                className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse"
+                title={`${indentStatusCounts.for_approval} indents awaiting Global Approval`}
+              >
+                {indentStatusCounts.for_approval}
+              </span>
+            )}
           </button>
           <span className="text-sm font-bold text-slate-300">|</span>
           <button
@@ -1256,14 +1540,24 @@ export default function PurchaseOrdersPage() {
               </button>
             </div>
 
-            {/* + NEW Button (Navy Blue) */}
-            <button
-              onClick={handleOpenNewPoModal}
-              className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>+ NEW</span>
-            </button>
+            {/* + NEW Button (Only Global Site can issue Purchase Orders) */}
+            {isGlobalContext ? (
+              <button
+                onClick={handleOpenNewPoModal}
+                className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+                title="Create and issue new Purchase Order (Global HQ Central Procurement)"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ NEW</span>
+              </button>
+            ) : (
+              <span
+                className="h-8 px-3 bg-slate-100 text-slate-500 rounded border border-slate-200 text-xs font-medium inline-flex items-center gap-1"
+                title="Purchase Orders are exclusively issued by the Global Site (HQ)"
+              >
+                <span>Global PO Only</span>
+              </span>
+            )}
 
             {/* Receipt Scheduling Button (Bordered) */}
             <button
@@ -1326,8 +1620,8 @@ export default function PurchaseOrdersPage() {
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <span>{indentStatusCounts.all}</span>
-            <span>All</span>
+            <span>{Math.max(0, indentStatusCounts.all - indentStatusCounts.issued)}</span>
+            <span>All Active</span>
           </button>
           <button
             onClick={() => setIndentStatusFilter('FOR_APPROVAL')}
@@ -1339,7 +1633,7 @@ export default function PurchaseOrdersPage() {
           >
             <span className="w-2 h-2 rounded-full bg-amber-400"></span>
             <span>{indentStatusCounts.for_approval}</span>
-            <span>For Approval</span>
+            <span>{isGlobalContext ? 'Pending Global Approval' : 'Awaiting Global Approval'}</span>
           </button>
           <button
             onClick={() => setIndentStatusFilter('APPROVED')}
@@ -1363,7 +1657,7 @@ export default function PurchaseOrdersPage() {
           >
             <span className="w-2 h-2 rounded-full bg-blue-400"></span>
             <span>{indentStatusCounts.issued}</span>
-            <span>Issued</span>
+            <span>Moved to PO (Issued)</span>
           </button>
           <button
             onClick={() => setIndentStatusFilter('PARTIALLY_RECEIVED')}
@@ -1475,53 +1769,69 @@ export default function PurchaseOrdersPage() {
         </div>
       )}
 
-      {/* Approved Indents Ready for Purchase Order Banner */}
-      {activeMainTab === 'PO' && (() => {
-        const approvedInds = indents.filter(
-          (i: any) => (i.status === 'APPROVED' || i.status === 'FOR_APPROVAL') && !i.linked_po_id
-        );
-        if (approvedInds.length === 0) return null;
-        return (
-          <div className="mx-6 mt-4 p-3 bg-gradient-to-r from-blue-50 via-indigo-50 to-emerald-50 border border-blue-200 rounded-lg shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                  {approvedInds.length}
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    Approved Material Indents Ready for Purchase Order
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    These requisitions are approved and waiting for PO issuance.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 overflow-x-auto">
-                {approvedInds.slice(0, 3).map((ind: any) => (
-                  <button
-                    key={ind.id}
-                    onClick={() => handleCreatePoFromApprovedIndent(ind)}
-                    className="px-2.5 py-1 bg-white border border-blue-300 hover:border-blue-600 text-blue-800 hover:bg-blue-50 text-xs font-semibold rounded shadow-2xs flex items-center gap-1.5 transition-all flex-shrink-0"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="font-mono">{ind.indent_number || ind.indentNumber}</span>
-                    <span className="text-[10px] text-slate-500">({ind.department || 'Production'})</span>
-                    <span className="text-[10px] bg-blue-100 text-blue-800 px-1 py-0.5 rounded font-bold">
-                      + Generate PO
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
+
+
+      {/* Horizontal Table Navigation & Slide Controller Bar */}
+      <div className="mx-6 mt-3 px-4 py-2 bg-white border border-slate-200 rounded-lg shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs select-none">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+            <Sliders className="w-3.5 h-3.5 text-blue-600" />
+            <span>Table View Slider:</span>
+          </span>
+          <span className="text-[11px] text-slate-400">
+            Slide horizontally to view all columns
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          {/* Scroll Left Button */}
+          <button
+            type="button"
+            onClick={() => handleScrollTable('left')}
+            disabled={tableScrollPos.left <= 0}
+            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors"
+            title="Scroll table left"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          {/* Interactive Range Slider */}
+          <div className="flex items-center gap-2 flex-1 sm:w-48">
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={tableScrollPos.max > 0 ? Math.round((tableScrollPos.left / tableScrollPos.max) * 100) : 0}
+              onChange={handleSliderChange}
+              disabled={tableScrollPos.max <= 0}
+              className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 disabled:opacity-40"
+              title="Slide across columns"
+            />
+            <span className="text-[11px] font-mono text-slate-500 w-9 text-right">
+              {tableScrollPos.max > 0 ? `${Math.round((tableScrollPos.left / tableScrollPos.max) * 100)}%` : '100%'}
+            </span>
           </div>
-        );
-      })()}
+
+          {/* Scroll Right Button */}
+          <button
+            type="button"
+            onClick={() => handleScrollTable('right')}
+            disabled={tableScrollPos.left >= tableScrollPos.max}
+            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors"
+            title="Scroll table right"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
 
       {/* Main Table Area */}
-      <div className="flex-1 px-6 py-4 overflow-x-auto">
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[1100px]">
+      <div
+        ref={tableContainerRef}
+        onScroll={handleTableScrollUpdate}
+        className="flex-1 px-6 py-4 overflow-x-auto table-scrollbar"
+      >
+        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[1200px]">
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-600" />
@@ -1529,15 +1839,21 @@ export default function PurchaseOrdersPage() {
                 {activeMainTab === 'INDENTS' ? 'Loading indents...' : 'Loading orders...'}
               </span>
             </div>
-          ) : activeMainTab === 'INDENTS' ? (
-            indentsList.length === 0 ? (
+          ) : activeMainTab === 'INDENTS' ? (() => {
+            const displayedIndents = indentStatusFilter === 'ALL'
+              ? indentsList.filter((ind) => ind.status !== 'ISSUED' && !ind.linked_po_id)
+              : indentsList;
+
+            return displayedIndents.length === 0 ? (
               <div className="py-28 flex flex-col items-center justify-center text-center px-4">
                 <div className="w-20 h-20 mb-3 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
                   <FileText className="w-10 h-10 text-slate-300" />
                 </div>
-                <h3 className="text-sm font-semibold text-slate-700">No purchase indents found</h3>
+                <h3 className="text-sm font-semibold text-slate-700">No active purchase indents</h3>
                 <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                  No indents match this filter. You can raise a new material indent request.
+                  {indentStatusFilter === 'ALL'
+                    ? 'All approved indents have been moved to Purchase Orders. Indents waiting for action will appear here.'
+                    : 'No indents match this status filter.'}
                 </p>
                 <Link
                   href="/indents/create"
@@ -1551,24 +1867,50 @@ export default function PurchaseOrdersPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
-                    <th className="px-3.5 py-3 border-r border-slate-200">Indent Number</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200 sticky left-0 z-20 bg-slate-50 shadow-[1px_0_0_0_#e2e8f0]">Indent Number</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Site (Plant Unit)</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Linked PO</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Type</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Start Date</th>
-                    <th className="px-3.5 py-3 border-r border-slate-200">End Date</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200">Expected Delivery Date</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Department</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Sales Order</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Requested By</th>
                     <th className="px-3.5 py-3 border-r border-slate-200 text-center">Items</th>
                     <th className="px-3.5 py-3 border-r border-slate-200 text-center">Status</th>
-                    <th className="px-3.5 py-3 text-center">Actions</th>
+                    <th className="px-3.5 py-3 text-center sticky right-0 z-20 bg-slate-50 shadow-[-1px_0_0_0_#e2e8f0]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {indentsList.map((ind) => (
+                  {displayedIndents.map((ind) => {
+                    const isGlobalContext = !activeSiteId || activeSiteId === 'ALL' || Boolean(activeSite?.is_global || activeSite?.isGlobal);
+                    const canCreatePo = isGlobalContext;
+
+                    return (
                     <tr key={ind.id} className="hover:bg-blue-50/40 transition-colors">
-                      <td className="px-3.5 py-2.5 font-bold text-blue-600 border-r border-slate-100 font-mono">
+                      <td className="px-3.5 py-2.5 font-bold text-blue-600 border-r border-slate-100 font-mono sticky left-0 z-10 bg-white shadow-[1px_0_0_0_#f1f5f9]">
                         {ind.indent_number}
+                      </td>
+                      <td className="px-3.5 py-2.5 border-r border-slate-100">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-900 text-xs">
+                            {ind.site_name || ind.site?.name || 'Unassigned Site'}
+                          </span>
+                          {ind.site_code && (
+                            <span className="font-mono text-[10px] font-bold px-1 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              {ind.site_code}
+                            </span>
+                          )}
+                          {Boolean(ind.is_global_site || ind.site?.isGlobal) ? (
+                            <span className="text-[9px] px-1 py-0.2 rounded bg-amber-100 text-amber-800 font-bold border border-amber-300">
+                              HQ
+                            </span>
+                          ) : (
+                            <span className="text-[9px] px-1 py-0.2 rounded bg-blue-50 text-blue-700 font-medium border border-blue-200">
+                              Sub Site
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3.5 py-2.5 border-r border-slate-100">
                         {ind.linked_po_number ? (
@@ -1598,20 +1940,35 @@ export default function PurchaseOrdersPage() {
                         {ind.requested_by}
                       </td>
                       <td className="px-3.5 py-2.5 text-center border-r border-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => setViewingIndent(ind)}
-                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded text-[11px] inline-flex items-center gap-1 transition-colors"
-                        >
-                          <Eye className="w-3 h-3 text-slate-500" />
-                          <span>{ind.items_count || ind.items?.length || 0} items</span>
-                        </button>
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setViewingIndent(ind)}
+                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded text-[11px] inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Eye className="w-3 h-3 text-slate-500" />
+                            <span>{ind.items_count || ind.items?.length || 0} items</span>
+                          </button>
+                          {isGlobalContext && ind.items && ind.items.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setViewingIndent(ind);
+                              }}
+                              className="text-[10px] text-blue-600 hover:text-blue-800 font-medium inline-flex items-center gap-0.5"
+                              title="Inspect site-wise available stock for items in this indent"
+                            >
+                              <Layers className="w-2.5 h-2.5" />
+                              <span>Check Stock</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3.5 py-2.5 text-center border-r border-slate-100">
                         {renderIndentStatusBadge(ind.status)}
                       </td>
-                      <td className="px-3.5 py-2.5 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="px-3.5 py-2.5 text-center sticky right-0 z-10 bg-white shadow-[-1px_0_0_0_#f1f5f9]">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => setViewingIndent(ind)}
@@ -1622,27 +1979,56 @@ export default function PurchaseOrdersPage() {
                             <span>View</span>
                           </button>
                           {ind.status === 'FOR_APPROVAL' && (
-                            <button
-                              type="button"
-                              onClick={() => handleApproveIndent(ind.id)}
-                              title="Approve this Indent"
-                              className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded border border-emerald-300 text-xs font-semibold flex items-center gap-1 transition-all"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Approve</span>
-                            </button>
+                            isGlobalContext ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleApproveIndent(ind.id)}
+                                  title="Approve this Indent"
+                                  className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded border border-emerald-300 text-xs font-semibold flex items-center gap-1 transition-all"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Approve</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRejectIndent(ind.id)}
+                                  title="Reject this Indent"
+                                  className="px-2 py-1 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white rounded border border-rose-300 text-xs font-semibold flex items-center gap-1 transition-all"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Reject</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                className="px-2 py-1 bg-amber-50 text-amber-700 rounded border border-amber-200 text-[11px] font-medium"
+                                title="Sub Sites cannot approve or reject. Awaiting Global HQ approval."
+                              >
+                                Awaiting Global Approval
+                              </span>
+                            )
                           )}
                           {!ind.linked_po_id && ind.status !== 'REJECTED_WITHDRAWN' && (
-                            <button
-                              type="button"
-                              onClick={() => handleCreatePoFromApprovedIndent(ind)}
-                              disabled={convertingIndentId === ind.id}
-                              title="Generate Purchase Order from this Indent"
-                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span>Create PO</span>
-                            </button>
+                            canCreatePo ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCreatePoFromApprovedIndent(ind)}
+                                disabled={convertingIndentId === ind.id}
+                                title="Generate Purchase Order from this Indent"
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Create PO</span>
+                              </button>
+                            ) : (
+                              <span
+                                className="px-2 py-1 bg-slate-100 text-slate-500 rounded border border-slate-200 text-[11px] font-medium inline-flex items-center gap-1"
+                                title="Sub Site Indents are routed to the Global Site to issue Purchase Orders"
+                              >
+                                <span>Global PO Only</span>
+                              </span>
+                            )
                           )}
                           <button
                             type="button"
@@ -1656,11 +2042,12 @@ export default function PurchaseOrdersPage() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
-            )
-          ) : !itemViewMode && orders.length === 0 ? (
+            );
+          })() : !itemViewMode && orders.length === 0 ? (
             /* Reference Pixel-Perfect Empty State */
             <div className="py-28 flex flex-col items-center justify-center text-center px-4">
               <div className="w-20 h-20 mb-3 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
@@ -1751,8 +2138,8 @@ export default function PurchaseOrdersPage() {
             <table className={`w-full text-left border-collapse text-xs ${resizeMode ? 'table-fixed' : ''}`}>
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
-                  {/* Checkbox */}
-                  <th className="w-10 px-3 py-3 text-center border-r border-slate-200">
+                  {/* Checkbox (Sticky Left) */}
+                  <th className="w-10 px-3 py-3 text-center border-r border-slate-200 sticky left-0 z-20 bg-slate-50 shadow-[1px_0_0_0_#e2e8f0]">
                     <input
                       type="checkbox"
                       checked={isAllSelected}
@@ -1822,8 +2209,8 @@ export default function PurchaseOrdersPage() {
                     </th>
                   ))}
 
-                  {/* Actions Column */}
-                  <th className="w-28 px-3 py-3 text-center text-slate-600">Actions</th>
+                  {/* Actions Column (Sticky Right) */}
+                  <th className="w-28 px-3 py-3 text-center text-slate-600 sticky right-0 z-20 bg-slate-50 shadow-[-1px_0_0_0_#e2e8f0]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1836,8 +2223,8 @@ export default function PurchaseOrdersPage() {
                         isSelected ? 'bg-blue-50/70' : ''
                       }`}
                     >
-                      {/* Checkbox */}
-                      <td className="px-3 py-2.5 text-center border-r border-slate-100">
+                      {/* Checkbox (Sticky Left) */}
+                      <td className={`px-3 py-2.5 text-center border-r border-slate-100 sticky left-0 z-10 ${isSelected ? 'bg-blue-50' : 'bg-white'} shadow-[1px_0_0_0_#f1f5f9]`}>
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -1869,9 +2256,18 @@ export default function PurchaseOrdersPage() {
                                 </span>
                               </div>
                             )}
+                            {col.key === 'site' && (
+                              <div>
+                                <span className="font-semibold text-slate-800 text-xs">
+                                  {po.site?.name || 'Central / Global HQ'}
+                                </span>
+                              </div>
+                            )}
                             {col.key === 'currency' && <span className="font-medium">{po.currency}</span>}
                             {col.key === 'linked_pi' && (
-                              <span className="font-mono text-slate-600">{po.linked_indent_no || '-'}</span>
+                              <span className="font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 text-xs font-semibold">
+                                {po.linked_indent_no || '-'}
+                              </span>
                             )}
                             {col.key === 'issue_date' && <span>{formatDate(po.issue_date)}</span>}
                             {col.key === 'expected_delivery_date' && (
@@ -1923,8 +2319,8 @@ export default function PurchaseOrdersPage() {
                         );
                       })}
 
-                      {/* Row Actions */}
-                      <td className="px-2 py-2.5 text-center">
+                      {/* Row Actions (Sticky Right) */}
+                      <td className={`px-2 py-2.5 text-center sticky right-0 z-10 ${isSelected ? 'bg-blue-50' : 'bg-white'} shadow-[-1px_0_0_0_#f1f5f9]`}>
                         <div className="flex items-center justify-center gap-1.5">
                           {/* View Details */}
                           <button
@@ -1933,10 +2329,30 @@ export default function PurchaseOrdersPage() {
                               setIsViewDetailsOpen(true);
                             }}
                             title="View PO Details"
-                            className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50"
+                            className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
+
+                          {/* Inward Request (Open Inward Request Page with Associated PO) */}
+                          <Link
+                            href={`/inventory/transactions?action=inward&po_id=${po.id}`}
+                            title={`Inward: Create Inward Request for ${po.po_number}`}
+                            className="p-1 rounded text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 transition-colors flex items-center justify-center cursor-pointer group"
+                          >
+                            <ArrowDownLeft className="w-3.5 h-3.5 stroke-[2.5] group-hover:scale-110 transition-transform" />
+                          </Link>
+
+                          {/* Edit PO (Editable ONLY in Global Site) */}
+                          {isGlobalContext && po.status !== 'CANCELLED' && (
+                            <button
+                              onClick={() => handleOpenEditPoModal(po)}
+                              title="Edit Purchase Order (Global HQ Central Authority)"
+                              className="p-1 rounded text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
                           {/* Approve (If Draft) */}
                           {po.status === 'DRAFT' && (
@@ -2128,33 +2544,85 @@ export default function PurchaseOrdersPage() {
       {/* ========================================================================= */}
       {/* NEW PURCHASE ORDER MODAL                                                  */}
       {/* ========================================================================= */}
+      {/* ========================================================================= */}
+      {/* NEW PURCHASE ORDER - FULL VIEW MATCHING SPEC                               */}
+      {/* ========================================================================= */}
       {isNewPoModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full p-6 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">New Purchase Order</h3>
-                <p className="text-xs text-slate-500">Raise a formal procurement order to an approved supplier.</p>
-              </div>
-              <button onClick={() => setIsNewPoModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-50 flex flex-col animate-in fade-in duration-150">
+          {/* Top Navigation Bar */}
+          <div className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between shadow-xs sticky top-0 z-20">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewPoModalOpen(false);
+                  setEditingPo(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 font-semibold text-sm transition-colors"
+              >
+                <ChevronLeft className="w-5 h-5 text-slate-500" />
+                <span className="text-base text-slate-800 font-bold">
+                  {editingPo ? `Edit PO (${editingPo.po_number})` : 'Add New PO'}
+                </span>
               </button>
             </div>
 
-            <form onSubmit={handleSaveNewPo} className="space-y-4 text-xs">
-              {/* Header Fields */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowDiscountInput(!showDiscountInput)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 shadow-2xs"
+              >
+                <Plus className="w-3.5 h-3.5 text-blue-600" />
+                <span>{showDiscountInput ? 'Hide Discount' : 'Add Discount'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewPoModalOpen(false);
+                  setEditingPo(null);
+                }}
+                className="px-4 py-1.5 bg-[#0C38A8] hover:bg-blue-800 text-white rounded text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
+              >
+                View PO in List
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveNewPo} className="flex-1 flex flex-col p-6 max-w-[1600px] w-full mx-auto space-y-6">
+            {/* Top Form Controls: 6 columns matching Image 1 */}
+            <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+                {/* 1. Item Type */}
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-medium text-slate-700">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Item Type
+                  </label>
+                  <select
+                    value={newPoData.item_type || 'RM'}
+                    onChange={(e) => setNewPoData({ ...newPoData, item_type: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs font-medium focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    <option value="RM">RM</option>
+                    <option value="Consumables">Consumables</option>
+                    <option value="Manufactured">Manufactured</option>
+                    <option value="Trading">Trading</option>
+                    <option value="Service">Service</option>
+                  </select>
+                </div>
+
+                {/* 2. Vendor * with + Add button */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-slate-700">
                       Vendor <span className="text-rose-500">*</span>
                     </label>
                     <button
                       type="button"
                       onClick={() => setIsAddVendorModalOpen(true)}
-                      className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-0.5 hover:underline"
+                      className="text-[11px] text-blue-600 hover:text-blue-800 font-bold flex items-center gap-0.5"
                     >
-                      <Plus className="w-3 h-3" /> Add Indian Vendor
+                      <Plus className="w-3 h-3" /> Add
                     </button>
                   </div>
                   <select
@@ -2169,56 +2637,90 @@ export default function PurchaseOrdersPage() {
                         ...(sel?.paymentTerms ? { payment_terms: sel.paymentTerms } : {}),
                       });
                     }}
-                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
                   >
                     <option value="">Select Vendor</option>
                     {vendors.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.name} ({v.code}){v.gstin ? ` [GST: ${v.gstin}]` : ''}
+                        {v.name} ({v.code})
                       </option>
                     ))}
                   </select>
-                  {newPoData.vendor_id && (() => {
-                    const sel = vendors.find((v) => v.id === newPoData.vendor_id);
-                    if (!sel) return null;
-                    return (
-                      <div className="mt-1.5 p-2 bg-blue-50/70 border border-blue-100 rounded text-[11px] text-slate-600 space-y-0.5">
-                        <div className="font-semibold text-blue-900">{sel.name}</div>
-                        {sel.gstin && (
-                          <div className="font-mono text-[10px] text-slate-800">
-                            <span className="font-sans font-medium text-slate-500 mr-1">GSTIN:</span>
-                            {sel.gstin}
-                          </div>
-                        )}
-                        {sel.pan && (
-                          <div className="font-mono text-[10px] text-slate-800">
-                            <span className="font-sans font-medium text-slate-500 mr-1">PAN:</span>
-                            {sel.pan}
-                          </div>
-                        )}
-                        {sel.state && (
-                          <div>
-                            <span className="text-slate-500">State:</span> {sel.state} {sel.city ? `(${sel.city})` : ''}
-                          </div>
-                        )}
-                        {sel.phone && (
-                          <div>
-                            <span className="text-slate-500">Phone:</span> {sel.phone}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
                 </div>
 
+                {/* 3. Issue Date * */}
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    Linked PI (Approved Indent)
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Issue Date <span className="text-rose-500">*</span>
                   </label>
+                  <input
+                    type="date"
+                    required
+                    value={newPoData.issue_date}
+                    onChange={(e) => setNewPoData({ ...newPoData, issue_date: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+
+                {/* 4. Expected Delivery Date * */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Expected Delivery Date <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={newPoData.expected_delivery_date}
+                    onChange={(e) => setNewPoData({ ...newPoData, expected_delivery_date: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+
+                {/* 5. PO Remark */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    PO Remark
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Enter remark"
+                    value={newPoData.notes || ''}
+                    onChange={(e) => setNewPoData({ ...newPoData, notes: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+
+                {/* 6. Delivery Address */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Delivery Address
+                  </label>
+                  <select
+                    value={newPoData.delivery_address || newPoData.site_id || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewPoData({ ...newPoData, delivery_address: val, site_id: val });
+                    }}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    <option value="">Select address / plant</option>
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Linked Indent & Optional Global Discount */}
+              <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-600">Link Approved Indent:</span>
                   <select
                     value={newPoData.linked_indent_id}
                     onChange={(e) => handleIndentSelectionInPo(e.target.value)}
-                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono text-xs"
+                    className="h-8 px-2 border border-slate-300 rounded text-xs bg-white min-w-[220px]"
                   >
                     <option value="">None (Direct PO)</option>
                     {indents.map((i: any) => {
@@ -2227,266 +2729,383 @@ export default function PurchaseOrdersPage() {
                       return (
                         <option key={i.id} value={i.id}>
                           {isAppr ? '✓ [APPROVED] ' : `[${i.status}] `}
-                          {no} - {i.department || 'Production'} ({i.items?.length || 0} items)
+                          {no} - {i.department || 'Production'}
                         </option>
                       );
                     })}
                   </select>
-                  {newPoData.linked_indent_id && (() => {
-                    const selInd = indents.find((i: any) => i.id === newPoData.linked_indent_id);
-                    if (!selInd) return null;
-                    return (
-                      <div className="mt-1.5 p-2 bg-emerald-50 border border-emerald-200 rounded text-[11px] text-emerald-800 flex items-center justify-between">
-                        <span>
-                          <strong>Linked to {selInd.indent_number || selInd.indentNumber}:</strong>{' '}
-                          {selInd.items?.length || 0} item(s) imported into PO lines below.
-                        </span>
-                        <span className="font-semibold text-emerald-700 uppercase text-[10px]">
-                          {selInd.status}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                  {newPoData.linked_indent_id && (
+                    <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      Imported from Indent
+                    </span>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Receiving Site</label>
-                  <select
-                    value={newPoData.site_id}
-                    onChange={(e) => setNewPoData({ ...newPoData, site_id: e.target.value })}
-                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="">All Sites (Global)</option>
-                    {sites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
+                {showDiscountInput && (
+                  <div className="flex items-center gap-2 bg-blue-50/60 p-2 rounded border border-blue-100">
+                    <span className="text-xs font-bold text-blue-900">PO Discount (%):</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      placeholder="0.00"
+                      className="w-20 h-7 px-2 border border-blue-300 rounded text-xs font-mono text-right bg-white"
+                      onChange={(e) => {
+                        const disc = parseFloat(e.target.value) || 0;
+                        const updated = newPoData.items.map((it) => ({
+                          ...it,
+                          discount_percent: disc as any,
+                        }));
+                        setNewPoData({ ...newPoData, items: updated });
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Line Items Table: 10 Columns Matching Image 1 */}
+            <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse min-w-[1200px]">
+                  <thead>
+                    <tr className="bg-[#E9EEF7] text-slate-800 font-bold border-b border-slate-300">
+                      <th className="py-2.5 px-3 w-[260px]">
+                        Item Code <span className="text-rose-500">*</span>
+                      </th>
+                      <th className="py-2.5 px-3 w-[180px]">Item Name</th>
+                      <th className="py-2.5 px-3 w-[120px]">
+                        <div className="flex items-center gap-1">
+                          <span>Quantity (Alt)</span>
+                          <Info className="w-3.5 h-3.5 text-slate-400" />
+                        </div>
+                      </th>
+                      <th className="py-2.5 px-3 w-[110px]">Quantity</th>
+                      <th className="py-2.5 px-3 w-[120px]">Price per Unit</th>
+                      <th className="py-2.5 px-3 w-[130px]">Total Price</th>
+                      <th className="py-2.5 px-3 w-[100px]">GST (%)</th>
+                      <th className="py-2.5 px-3 w-[120px]">HSN</th>
+                      <th className="py-2.5 px-3 w-[160px]">Remarks</th>
+                      <th className="py-2.5 px-3 w-[140px] text-center">Document Upload</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {newPoData.items.map((line, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                        {/* 1. Item Code with + Add Item link & dropdown */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {line.item_code ? line.item_code : 'Select Item'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveItemRowIdx(idx);
+                                  setIsAddItemModalOpen(true);
+                                }}
+                                className="text-[11px] text-blue-600 hover:text-blue-800 font-bold hover:underline"
+                              >
+                                + Add Item
+                              </button>
+                            </div>
+                            <select
+                              value={line.item_id || ''}
+                              onChange={(e) => {
+                                const found = itemsCatalog.find((it) => it.id === e.target.value);
+                                const updated = [...newPoData.items];
+                                if (found) {
+                                  updated[idx].item_id = found.id;
+                                  updated[idx].item_code = found.item_code;
+                                  updated[idx].item_name = found.name;
+                                  updated[idx].unit = found.unit || '';
+                                  updated[idx].gst_rate = found.gst_rate ?? ('' as any);
+                                  updated[idx].hsn = (found as any)?.hsn_sac || (found as any)?.hsn || '';
+                                } else {
+                                  updated[idx].item_id = '';
+                                  updated[idx].item_code = '';
+                                  updated[idx].item_name = '';
+                                  updated[idx].unit = '';
+                                  updated[idx].hsn = '';
+                                }
+                                setNewPoData({ ...newPoData, items: updated });
+                              }}
+                              className="w-full h-8 px-2 border border-slate-300 rounded text-xs bg-white focus:ring-1 focus:ring-blue-500"
+                            >
+                              <option value="">Select Item</option>
+                              {itemsCatalog.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.item_code} - {it.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+
+                        {/* 2. Item Name (Read-only auto-fill) */}
+                        <td className="py-2 px-3 align-top">
+                          <input
+                            type="text"
+                            readOnly
+                            placeholder="-"
+                            value={line.item_name || ''}
+                            className="w-full h-8 px-2 border border-slate-200 rounded text-xs bg-slate-50 text-slate-700"
+                          />
+                        </td>
+
+                        {/* 3. Quantity (Alt) */}
+                        <td className="py-2 px-3 align-top">
+                          <input
+                            type="number"
+                            step="0.01"
+                            placeholder="0"
+                            value={line.qty_alt ?? ''}
+                            onChange={(e) => {
+                              const updated = [...newPoData.items];
+                              updated[idx].qty_alt = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                              setNewPoData({ ...newPoData, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
+                          />
+                        </td>
+
+                        {/* 4. Quantity (Primary) */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              required
+                              step="0.01"
+                              min="0.01"
+                              placeholder="0"
+                              value={line.ordered_quantity ?? ''}
+                              onChange={(e) => {
+                                const updated = [...newPoData.items];
+                                updated[idx].ordered_quantity = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                                setNewPoData({ ...newPoData, items: updated });
+                              }}
+                              className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
+                            />
+                            {line.unit && <span className="text-[10px] text-slate-500">{line.unit}</span>}
+                          </div>
+                        </td>
+
+                        {/* 5. Price per Unit */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="relative">
+                            <span className="absolute left-2 top-2 text-slate-400 text-xs">₹</span>
+                            <input
+                              type="number"
+                              required
+                              step="0.01"
+                              min="0"
+                              placeholder="0"
+                              value={line.unit_price ?? ''}
+                              onChange={(e) => {
+                                const updated = [...newPoData.items];
+                                updated[idx].unit_price = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                                setNewPoData({ ...newPoData, items: updated });
+                              }}
+                              className="w-full h-8 pl-5 pr-2 border border-slate-300 rounded text-xs font-mono text-right"
+                            />
+                          </div>
+                        </td>
+
+                        {/* 6. Total Price (Calculated) */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="w-full h-8 px-2 border border-slate-200 rounded text-xs font-mono text-right bg-slate-50 flex items-center justify-end font-semibold text-slate-800">
+                            {formatINR(
+                              ((parseFloat(line.ordered_quantity as any) || 0) * (parseFloat(line.unit_price as any) || 0)) *
+                                (1 + (parseFloat(line.gst_rate as any) || 0) / 100)
+                            )}
+                          </div>
+                        </td>
+
+                        {/* 7. GST (%) */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="relative">
+                            <select
+                              value={line.gst_rate ?? ''}
+                              onChange={(e) => {
+                                const updated = [...newPoData.items];
+                                updated[idx].gst_rate = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                                setNewPoData({ ...newPoData, items: updated });
+                              }}
+                              className="w-full h-8 px-1.5 border border-slate-300 rounded text-xs bg-white"
+                            >
+                              <option value="">0%</option>
+                              <option value="0">0%</option>
+                              <option value="5">5%</option>
+                              <option value="12">12%</option>
+                              <option value="18">18%</option>
+                              <option value="28">28%</option>
+                            </select>
+                          </div>
+                        </td>
+
+                        {/* 8. HSN */}
+                        <td className="py-2 px-3 align-top">
+                          <input
+                            type="text"
+                            placeholder="HSN Code"
+                            value={line.hsn || ''}
+                            onChange={(e) => {
+                              const updated = [...newPoData.items];
+                              updated[idx].hsn = e.target.value;
+                              setNewPoData({ ...newPoData, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono"
+                          />
+                        </td>
+
+                        {/* 9. Remarks */}
+                        <td className="py-2 px-3 align-top">
+                          <input
+                            type="text"
+                            placeholder="Add remarks"
+                            value={line.remarks || ''}
+                            onChange={(e) => {
+                              const updated = [...newPoData.items];
+                              updated[idx].remarks = e.target.value;
+                              setNewPoData({ ...newPoData, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs"
+                          />
+                        </td>
+
+                        {/* 10. Document Upload & Action */}
+                        <td className="py-2 px-3 align-top">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <label className="cursor-pointer px-2 py-1 border border-slate-300 rounded hover:bg-slate-50 text-[11px] font-semibold text-slate-700 flex items-center gap-1 shadow-2xs">
+                              <Upload className="w-3 h-3 text-slate-500" />
+                              <span>Upload File</span>
+                              <input
+                                type="file"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    const updated = [...newPoData.items];
+                                    updated[idx].document = file.name;
+                                    setNewPoData({ ...newPoData, items: updated });
+                                  }
+                                }}
+                              />
+                            </label>
+                            {line.document && (
+                              <span className="text-[10px] text-blue-600 truncate max-w-[50px]" title={line.document}>
+                                {line.document}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = newPoData.items.filter((_, i) => i !== idx);
+                                setNewPoData({
+                                  ...newPoData,
+                                  items: updated.length
+                                    ? updated
+                                    : [
+                                        {
+                                          item_id: '',
+                                          item_code: '',
+                                          item_name: '',
+                                          unit: '',
+                                          ordered_quantity: '' as any,
+                                          unit_price: '' as any,
+                                          discount_percent: '' as any,
+                                          gst_rate: '' as any,
+                                          qty_alt: '' as any,
+                                          hsn: '',
+                                          remarks: '',
+                                          document: '',
+                                        },
+                                      ],
+                                });
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                              title="Delete row"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
                     ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Expected Delivery Date</label>
-                  <input
-                    type="date"
-                    value={newPoData.expected_delivery_date}
-                    onChange={(e) => setNewPoData({ ...newPoData, expected_delivery_date: e.target.value })}
-                    className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
+                  </tbody>
+                </table>
               </div>
 
-              {/* Line Items Section */}
-              <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/50">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-slate-800">Order Line Items</span>
+              {/* Table Footer: Total Items, Add New Rows, Submit Button */}
+              <div className="bg-[#FAFBFD] border-t border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-6">
+                  <div className="text-xs font-bold text-slate-700">
+                    Total Items : <span className="font-mono text-sm text-slate-900">{newPoData.items.length}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={poAddRowsCount}
+                      onChange={(e) => setPoAddRowsCount(parseInt(e.target.value) || 1)}
+                      className="w-12 h-8 px-2 border border-slate-300 rounded text-xs font-mono text-center bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const count = Math.max(1, poAddRowsCount);
+                        const newRows = Array.from({ length: count }, () => ({
+                          item_id: '',
+                          item_code: '',
+                          item_name: '',
+                          unit: '',
+                          ordered_quantity: '' as any,
+                          unit_price: '' as any,
+                          discount_percent: '' as any,
+                          gst_rate: '' as any,
+                          qty_alt: '' as any,
+                          hsn: '',
+                          remarks: '',
+                          document: '',
+                        }));
+                        setNewPoData({ ...newPoData, items: [...newPoData.items, ...newRows] });
+                      }}
+                      className="px-3 py-1.5 border border-slate-300 rounded text-xs font-bold text-slate-700 hover:bg-slate-100 bg-white shadow-2xs"
+                    >
+                      Add New Rows
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-5">
+                  <div className="flex items-center gap-4 text-xs font-mono">
+                    <span className="text-slate-500 font-sans">
+                      Subtotal: <strong className="text-slate-800">{formatINR(poComputedTotals.subtotal)}</strong>
+                    </span>
+                    <span className="text-slate-500 font-sans">
+                      GST: <strong className="text-slate-800">{formatINR(poComputedTotals.taxTotal)}</strong>
+                    </span>
+                    <span className="text-slate-500 font-sans">
+                      Total: <strong className="text-base text-blue-900">{formatINR(poComputedTotals.total)}</strong>
+                    </span>
+                  </div>
+
                   <button
-                    type="button"
-                    onClick={() =>
-                      setNewPoData({
-                        ...newPoData,
-                        items: [
-                          ...newPoData.items,
-                          {
-                            item_id: '',
-                            item_code: '',
-                            item_name: '',
-                            unit: 'Pcs',
-                            ordered_quantity: 1,
-                            unit_price: 0,
-                            discount_percent: 0,
-                            gst_rate: 18,
-                          },
-                        ],
-                      })
-                    }
-                    className="text-blue-600 hover:underline font-semibold"
+                    type="submit"
+                    disabled={submittingPo}
+                    className="px-6 py-2 bg-[#0C38A8] hover:bg-blue-800 text-white rounded font-bold text-xs shadow flex items-center gap-1.5 transition-colors"
                   >
-                    + Add Line Item
+                    {submittingPo && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{editingPo ? 'Update PO' : 'Submit'}</span>
                   </button>
                 </div>
-
-                <div className="space-y-2">
-                  {newPoData.items.map((line, idx) => (
-                    <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-slate-200">
-                      {/* Catalog Item Picker */}
-                      <div className="md:col-span-4">
-                        <select
-                          value={line.item_id}
-                          onChange={(e) => {
-                            const found = itemsCatalog.find((it) => it.id === e.target.value);
-                            const updated = [...newPoData.items];
-                            if (found) {
-                              updated[idx].item_id = found.id;
-                              updated[idx].item_code = found.item_code;
-                              updated[idx].item_name = found.name;
-                              updated[idx].unit = found.unit || 'Pcs';
-                              updated[idx].gst_rate = found.gst_rate || 18;
-                              if (!updated[idx].unit_price || updated[idx].unit_price <= 0) {
-                                updated[idx].unit_price = 150;
-                              }
-                            } else {
-                              updated[idx].item_id = '';
-                            }
-                            setNewPoData({ ...newPoData, items: updated });
-                          }}
-                          className="w-full h-7 px-1.5 border border-slate-300 rounded"
-                        >
-                          <option value="">Select Item from Catalog</option>
-                          {itemsCatalog.map((it) => (
-                            <option key={it.id} value={it.id}>
-                              {it.name} ({it.item_code})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {/* Qty & Unit */}
-                      <div className="md:col-span-2 flex items-center gap-1">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          placeholder="Qty"
-                          value={line.ordered_quantity}
-                          onChange={(e) => {
-                            const updated = [...newPoData.items];
-                            updated[idx].ordered_quantity = parseFloat(e.target.value) || 0;
-                            setNewPoData({ ...newPoData, items: updated });
-                          }}
-                          className="w-16 h-7 px-1.5 border border-slate-300 rounded text-right font-mono"
-                        />
-                        <span className="text-slate-500 text-[11px]">{line.unit}</span>
-                      </div>
-
-                      {/* Unit Price */}
-                      <div className="md:col-span-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="Rate ₹"
-                          value={line.unit_price}
-                          onChange={(e) => {
-                            const updated = [...newPoData.items];
-                            updated[idx].unit_price = parseFloat(e.target.value) || 0;
-                            setNewPoData({ ...newPoData, items: updated });
-                          }}
-                          className="w-full h-7 px-1.5 border border-slate-300 rounded text-right font-mono"
-                        />
-                      </div>
-
-                      {/* GST % */}
-                      <div className="md:col-span-1">
-                        <select
-                          value={line.gst_rate}
-                          onChange={(e) => {
-                            const updated = [...newPoData.items];
-                            updated[idx].gst_rate = parseFloat(e.target.value) || 0;
-                            setNewPoData({ ...newPoData, items: updated });
-                          }}
-                          className="w-full h-7 px-1 border border-slate-300 rounded"
-                        >
-                          <option value="0">0%</option>
-                          <option value="5">5%</option>
-                          <option value="12">12%</option>
-                          <option value="18">18%</option>
-                          <option value="28">28%</option>
-                        </select>
-                      </div>
-
-                      {/* Line Total */}
-                      <div className="md:col-span-2 text-right font-bold text-slate-800 font-mono">
-                        {formatINR(
-                          line.ordered_quantity * line.unit_price * (1 + line.gst_rate / 100)
-                        )}
-                      </div>
-
-                      {/* Remove Button */}
-                      <div className="md:col-span-1 text-center">
-                        <button
-                          type="button"
-                          disabled={newPoData.items.length === 1}
-                          onClick={() => {
-                            const updated = newPoData.items.filter((_, i) => i !== idx);
-                            setNewPoData({ ...newPoData, items: updated });
-                          }}
-                          className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-20"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
               </div>
-
-              {/* Terms & Notes */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Payment & Delivery Terms</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Net 30 Days, Ex-Works"
-                    value={newPoData.payment_terms}
-                    onChange={(e) => setNewPoData({ ...newPoData, payment_terms: e.target.value })}
-                    className="w-full h-8 px-2 border border-slate-300 rounded"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Internal Notes</label>
-                  <input
-                    type="text"
-                    placeholder="Special instructions for inspection or packing"
-                    value={newPoData.notes}
-                    onChange={(e) => setNewPoData({ ...newPoData, notes: e.target.value })}
-                    className="w-full h-8 px-2 border border-slate-300 rounded"
-                  />
-                </div>
-              </div>
-
-              {/* Live Order Financial Summary */}
-              <div className="bg-blue-50/60 border border-blue-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-4">
-                <div className="text-slate-600 font-medium text-xs">
-                  <span>Order Summary:</span>{' '}
-                  <strong className="text-slate-800">{newPoData.items.length} line item(s)</strong>
-                </div>
-                <div className="flex items-center gap-5 font-mono text-xs">
-                  <div>
-                    <span className="text-slate-500 mr-1.5 font-sans">Item Value:</span>
-                    <span className="font-semibold text-slate-800">{formatINR(poComputedTotals.subtotal)}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 mr-1.5 font-sans">GST (18%):</span>
-                    <span className="font-semibold text-slate-800">{formatINR(poComputedTotals.taxTotal)}</span>
-                  </div>
-                  <div className="bg-white border border-blue-300 text-blue-900 px-3 py-1 rounded shadow-xs">
-                    <span className="text-blue-700 mr-1.5 font-sans text-xs font-bold">PO Total:</span>
-                    <span className="font-bold text-sm text-blue-950">{formatINR(poComputedTotals.total)}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Modal Actions */}
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsNewPoModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingPo}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold shadow flex items-center gap-1.5"
-                >
-                  {submittingPo && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Issue Purchase Order</span>
-                </button>
-              </div>
-            </form>
-          </div>
+            </div>
+          </form>
         </div>
       )}
 
@@ -2592,12 +3211,16 @@ export default function PurchaseOrdersPage() {
                   </div>
 
                   <div>
-                    <label className="block font-medium text-slate-700 mb-1">Registered State</label>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Registered State <span className="text-rose-500">*</span>
+                    </label>
                     <select
+                      required
                       value={newVendorData.state}
                       onChange={(e) => setNewVendorData({ ...newVendorData, state: e.target.value })}
                       className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                     >
+                      <option value="">Select State *</option>
                       {INDIAN_STATES.map((s) => (
                         <option key={s.code} value={s.name}>
                           {s.name} ({s.code})
@@ -2675,6 +3298,7 @@ export default function PurchaseOrdersPage() {
                     onChange={(e) => setNewVendorData({ ...newVendorData, payment_terms: e.target.value })}
                     className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Payment Terms</option>
                     <option value="Net 30 Days">Net 30 Days</option>
                     <option value="Net 15 Days">Net 15 Days</option>
                     <option value="Net 45 Days">Net 45 Days</option>
@@ -3043,8 +3667,8 @@ export default function PurchaseOrdersPage() {
       {/* ========================================================================= */}
       {isViewDetailsOpen && activeViewPo && (
         <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setIsViewDetailsOpen(false)} />
-          <div className="relative w-full max-w-2xl bg-white shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px] no-print" onClick={() => setIsViewDetailsOpen(false)} />
+          <div id="po-print-area" className="relative w-full max-w-2xl bg-white shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
             {/* Header */}
             <div className="px-6 py-5 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -3056,13 +3680,28 @@ export default function PurchaseOrdersPage() {
                   Issued on {formatDate(activeViewPo.issue_date)} to {activeViewPo.vendor?.name}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 no-print">
+                {isGlobalContext && activeViewPo.status !== 'CANCELLED' && (
+                  <button
+                    onClick={() => {
+                      const poToEdit = activeViewPo;
+                      setIsViewDetailsOpen(false);
+                      handleOpenEditPoModal(poToEdit);
+                    }}
+                    title="Edit this Purchase Order (Global HQ Central Authority)"
+                    className="p-1.5 border border-indigo-300 rounded text-indigo-700 bg-indigo-50 hover:bg-indigo-100 flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit PO</span>
+                  </button>
+                )}
                 <button
                   onClick={() => window.print()}
                   title="Print PO"
-                  className="p-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-50"
+                  className="p-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-50 flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5"
                 >
-                  <Printer className="w-4 h-4" />
+                  <Printer className="w-4 h-4 text-blue-600" />
+                  <span>Print PO</span>
                 </button>
                 <button onClick={() => setIsViewDetailsOpen(false)} className="text-slate-400 hover:text-slate-600">
                   <X className="w-5 h-5" />
@@ -3135,7 +3774,14 @@ export default function PurchaseOrdersPage() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-200 flex justify-end">
+            <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2 no-print">
+              <Link
+                href={`/inventory/transactions?action=inward&po_id=${activeViewPo.id}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow-sm transition-colors"
+              >
+                <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />
+                Inward Request
+              </Link>
               <button
                 type="button"
                 onClick={() => setIsViewDetailsOpen(false)}
@@ -3152,7 +3798,7 @@ export default function PurchaseOrdersPage() {
       {/* ========================================================================= */}
       {viewingIndent && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
+          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full p-6 border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -3171,14 +3817,26 @@ export default function PurchaseOrdersPage() {
             </div>
 
             {/* Info Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs mb-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs mb-4">
+              <div>
+                <span className="text-slate-400 block">Originating Site:</span>
+                <span className="font-semibold text-slate-800 flex items-center gap-1 mt-0.5">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{viewingIndent.site_name || 'Unassigned Site'}</span>
+                  {viewingIndent.site_code && (
+                    <span className="text-[10px] font-mono px-1 py-0.2 bg-slate-200 text-slate-700 rounded font-bold">
+                      {viewingIndent.site_code}
+                    </span>
+                  )}
+                </span>
+              </div>
               <div>
                 <span className="text-slate-400 block">Start Date:</span>
                 <span className="font-semibold text-slate-800">{formatDate(viewingIndent.start_date)}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">End Date:</span>
-                <span className="font-semibold text-slate-800">{formatDate(viewingIndent.end_date) || '-'}</span>
+                <span className="text-slate-400 block">Expected Delivery Date:</span>
+                <span className="font-semibold text-slate-800">{formatDate(viewingIndent.expected_delivery_date || viewingIndent.end_date) || '-'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">Requested By:</span>
@@ -3196,10 +3854,14 @@ export default function PurchaseOrdersPage() {
               </div>
             )}
 
-            {/* Line Items Table */}
+            {/* Line Items Table with Stock Visibility */}
             <div className="border border-slate-200 rounded-lg overflow-hidden mb-4">
-              <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 font-bold text-xs text-slate-700">
-                Indent Line Items ({viewingIndent.items?.length || 0})
+              <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 font-bold text-xs text-slate-700 flex items-center justify-between">
+                <span>Indent Line Items ({viewingIndent.items?.length || 0})</span>
+                <span className="text-[11px] font-normal text-slate-500 flex items-center gap-1">
+                  <Info className="w-3.5 h-3.5 text-blue-500" />
+                  <span>Real-time inventory available across Plant Sites</span>
+                </span>
               </div>
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -3207,22 +3869,99 @@ export default function PurchaseOrdersPage() {
                     <th className="p-2 border-r border-slate-200">#</th>
                     <th className="p-2 border-r border-slate-200">Item Code</th>
                     <th className="p-2 border-r border-slate-200">Item Name</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Alt Qty</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Primary Qty</th>
-                    <th className="p-2">Remarks</th>
+                    <th className="p-2 border-r border-slate-200 text-right">Req Qty</th>
+                    <th className="p-2 border-r border-slate-200 text-center bg-blue-50/60">
+                      Stock at {viewingIndent.site_code || 'Site'}
+                    </th>
+                    <th className="p-2 border-r border-slate-200 text-center bg-indigo-50/60">
+                      Total Network Stock
+                    </th>
+                    <th className="p-2">Site Breakdown</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {viewingIndent.items?.map((it: any, idx: number) => (
-                    <tr key={it.id || idx} className="hover:bg-slate-50">
-                      <td className="p-2 border-r border-slate-100 text-slate-400">{idx + 1}</td>
-                      <td className="p-2 border-r border-slate-100 font-mono font-semibold text-blue-600">{it.item_code}</td>
-                      <td className="p-2 border-r border-slate-100 font-medium">{it.item_name}</td>
-                      <td className="p-2 border-r border-slate-100 text-right font-mono">{it.qty_alt || 0}</td>
-                      <td className="p-2 border-r border-slate-100 text-right font-mono font-bold text-slate-800">{it.qty_primary || 0}</td>
-                      <td className="p-2 text-slate-500 italic">{it.remarks || '-'}</td>
-                    </tr>
-                  ))}
+                  {viewingIndent.items?.map((it: any, idx: number) => {
+                    const reqQty = it.qty_primary || it.qty_alt || 0;
+                    const siteStock = it.site_stock ?? 0;
+                    const totalStock = it.total_stock ?? siteStock;
+                    const unit = it.unit || 'Pcs';
+                    const hasSufficientSiteStock = siteStock >= reqQty && reqQty > 0;
+                    const hasNetworkStock = totalStock >= reqQty && reqQty > 0;
+
+                    return (
+                      <tr key={it.id || idx} className="hover:bg-slate-50">
+                        <td className="p-2 border-r border-slate-100 text-slate-400">{idx + 1}</td>
+                        <td className="p-2 border-r border-slate-100 font-mono font-semibold text-blue-600">
+                          {it.item_code}
+                        </td>
+                        <td className="p-2 border-r border-slate-100 font-medium">
+                          {it.item_name}
+                          {it.remarks && (
+                            <span className="block text-[10px] text-slate-400 italic">{it.remarks}</span>
+                          )}
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-right font-mono font-bold text-slate-800">
+                          {reqQty} <span className="text-[10px] font-normal text-slate-500">{unit}</span>
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-center bg-blue-50/30">
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono font-bold px-2 py-0.5 rounded text-xs border ${
+                              siteStock > 0
+                                ? hasSufficientSiteStock
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                            title={`Stock physically located at ${viewingIndent.site_name || 'Indent Site'}`}
+                          >
+                            {siteStock} {unit}
+                          </span>
+                        </td>
+                        <td className="p-2 border-r border-slate-100 text-center bg-indigo-50/30">
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono font-bold px-2 py-0.5 rounded text-xs border ${
+                              totalStock > 0
+                                ? hasNetworkStock
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-slate-100 text-slate-500 border-slate-200'
+                            }`}
+                            title="Total aggregated stock across all company plant sites and warehouses"
+                          >
+                            {totalStock} {unit}
+                          </span>
+                        </td>
+                        <td className="p-2">
+                          {it.site_breakdown && it.site_breakdown.length > 0 ? (
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {it.site_breakdown.map((sb: any) => (
+                                <span
+                                  key={sb.site_id}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px]"
+                                  title={`${sb.site_name}: ${sb.stock} ${unit} available`}
+                                >
+                                  <span className="font-semibold text-slate-700">
+                                    {sb.site_code || sb.site_name}:
+                                  </span>
+                                  <span
+                                    className={`font-mono font-bold ${
+                                      sb.stock > 0 ? 'text-emerald-700' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {sb.stock}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-[11px] italic">
+                              {siteStock > 0 ? `${siteStock} ${unit} at site` : '0 in stock'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -3230,28 +3969,53 @@ export default function PurchaseOrdersPage() {
             {/* Modal Actions */}
             <div className="flex items-center justify-between border-t border-slate-200 pt-3">
               <div className="flex items-center gap-2">
-                {viewingIndent.status === 'FOR_APPROVAL' && (
-                  <button
-                    type="button"
-                    onClick={() => handleApproveIndent(viewingIndent.id)}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Approve Indent</span>
-                  </button>
-                )}
-                {!viewingIndent.linked_po_id && viewingIndent.status !== 'REJECTED_WITHDRAWN' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCreatePoFromApprovedIndent(viewingIndent);
-                      setViewingIndent(null);
-                    }}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Create Purchase Order</span>
-                  </button>
+                {isGlobalContext ? (
+                  <>
+                    {viewingIndent.status === 'FOR_APPROVAL' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleApproveIndent(viewingIndent.id)}
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approve Indent</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectIndent(viewingIndent.id)}
+                          className="px-3.5 py-2 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 border border-rose-300 rounded text-xs font-semibold flex items-center gap-1.5 transition-all"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Reject Indent</span>
+                        </button>
+                      </>
+                    )}
+                    {!viewingIndent.linked_po_id && viewingIndent.status !== 'REJECTED_WITHDRAWN' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleCreatePoFromApprovedIndent(viewingIndent);
+                          setViewingIndent(null);
+                        }}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 shadow"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Create Purchase Order</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-amber-800 text-xs">
+                    <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                    <span>
+                      {viewingIndent.status === 'FOR_APPROVAL'
+                        ? 'Awaiting Global HQ Approval & PO Creation'
+                        : viewingIndent.status === 'APPROVED'
+                        ? 'Approved — Awaiting Global HQ to issue Purchase Order'
+                        : 'Indent status managed by Global HQ'}
+                    </span>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -3273,6 +4037,72 @@ export default function PurchaseOrdersPage() {
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* ADD / BULK ADD ITEM MODAL                                                 */}
+      {/* ========================================================================= */}
+      <AddItemModal
+        isOpen={isAddItemModalOpen}
+        onClose={() => {
+          setIsAddItemModalOpen(false);
+          setActiveItemRowIdx(null);
+        }}
+        siteId={newPoData.site_id || activeSiteId}
+        onSuccess={(createdItems) => {
+          fetchPrerequisites();
+          if (!createdItems || createdItems.length === 0) return;
+
+          setNewPoData((prev) => {
+            const currentItems = [...prev.items];
+
+            if (createdItems.length === 1 && activeItemRowIdx !== null && activeItemRowIdx < currentItems.length) {
+              const it = createdItems[0];
+              currentItems[activeItemRowIdx] = {
+                ...currentItems[activeItemRowIdx],
+                item_id: it.id,
+                item_code: it.item_code,
+                item_name: it.name,
+                unit: it.unit || '',
+                gst_rate: it.gst_rate ?? ('' as any),
+                hsn: it.hsn_sac || (it as any).hsn || '',
+              };
+              return { ...prev, items: currentItems };
+            }
+
+            // Bulk or multiple items
+            let startIdx = activeItemRowIdx !== null ? activeItemRowIdx : -1;
+            const newRows = [...currentItems];
+
+            createdItems.forEach((it, i) => {
+              const targetIdx = startIdx !== -1 && i === 0 ? startIdx : -1;
+              const mappedRow = {
+                item_id: it.id,
+                item_code: it.item_code,
+                item_name: it.name,
+                unit: it.unit || '',
+                ordered_quantity: '' as any,
+                unit_price: '' as any,
+                discount_percent: '' as any,
+                gst_rate: it.gst_rate ?? ('' as any),
+                qty_alt: '' as any,
+                hsn: it.hsn_sac || (it as any).hsn || '',
+                remarks: '',
+                document: '',
+              };
+
+              if (targetIdx !== -1 && targetIdx < newRows.length && !newRows[targetIdx].item_id) {
+                newRows[targetIdx] = { ...newRows[targetIdx], ...mappedRow };
+              } else {
+                newRows.push(mappedRow);
+              }
+            });
+
+            return { ...prev, items: newRows };
+          });
+          setIsAddItemModalOpen(false);
+          setActiveItemRowIdx(null);
+        }}
+      />
     </div>
   );
 }

@@ -21,6 +21,8 @@ export async function PUT(
       email_id,
       email,
       status = 'ACTIVE',
+      is_global,
+      parent_site_id,
     } = body;
 
     const fieldsErr: Record<string, string> = {};
@@ -46,23 +48,49 @@ export async function PUT(
       );
     }
 
+    // If making this site global, reset other sites' isGlobal flag
+    if (is_global === true) {
+      await prisma.site.updateMany({
+        where: { id: { not: id }, isGlobal: true },
+        data: { isGlobal: false },
+      });
+      // Link other sites to this site as their parent site
+      await prisma.site.updateMany({
+        where: { id: { not: id }, isDeleted: false },
+        data: { parentSiteId: id },
+      });
+    }
+
     const resolvedAddress = address || delivery_address || invoice_address || null;
+
+    const updateData: any = {
+      name: name.trim(),
+      code: code || undefined,
+      city: city.trim(),
+      state: state.trim(),
+      country: (country || 'IN').toUpperCase(),
+      gstNo: gst_no ? gst_no.trim() : null,
+      address: resolvedAddress,
+      invoiceAddress: invoice_address ? invoice_address.trim() : null,
+      deliveryAddress: delivery_address ? delivery_address.trim() : null,
+      emailId: resolvedEmail || null,
+      status,
+    };
+
+    if (is_global !== undefined) {
+      updateData.isGlobal = Boolean(is_global);
+      if (is_global) {
+        updateData.parentSiteId = null;
+      }
+    }
+
+    if (parent_site_id !== undefined && !is_global) {
+      updateData.parentSiteId = parent_site_id || null;
+    }
 
     const updated = await prisma.site.update({
       where: { id },
-      data: {
-        name: name.trim(),
-        code: code || undefined,
-        city: city.trim(),
-        state: state.trim(),
-        country: (country || 'IN').toUpperCase(),
-        gstNo: gst_no ? gst_no.trim() : null,
-        address: resolvedAddress,
-        invoiceAddress: invoice_address ? invoice_address.trim() : null,
-        deliveryAddress: delivery_address ? delivery_address.trim() : null,
-        emailId: resolvedEmail || null,
-        status,
-      },
+      data: updateData,
     });
 
     return NextResponse.json(updated);

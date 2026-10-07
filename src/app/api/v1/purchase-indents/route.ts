@@ -6,10 +6,27 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get('q');
     const status = searchParams.get('status');
+    const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
     if (status && status !== 'ALL') {
       where.status = status;
+    }
+
+    // Check if the requested siteId is a Global Site
+    let isGlobalSite = false;
+    if (siteId && siteId !== 'ALL') {
+      const siteRec = await prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, isGlobal: true },
+      });
+      isGlobalSite = Boolean(siteRec?.isGlobal);
+
+      // If it is NOT global site, filter strictly by this sub site.
+      // If it IS global site, show all indents (both global & sub sites) so Global Site can approve & create PO.
+      if (!isGlobalSite) {
+        where.siteId = siteId;
+      }
     }
 
     if (q) {
@@ -22,21 +39,62 @@ export async function GET(request: NextRequest) {
       ];
     }
 
+    const baseWhere = {
+      isDeleted: false,
+      ...(siteId && siteId !== 'ALL' && !isGlobalSite ? { siteId } : {}),
+    };
+
     const [allCount, forApprovalCount, approvedCount, issuedCount, partialCount, receivedCount, rejectedCount] =
       await Promise.all([
-        prisma.purchaseIndent.count({ where: { isDeleted: false } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'FOR_APPROVAL' } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'APPROVED' } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'ISSUED' } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'PARTIALLY_RECEIVED' } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'RECEIVED' } }),
-        prisma.purchaseIndent.count({ where: { isDeleted: false, status: 'REJECTED_WITHDRAWN' } }),
+        prisma.purchaseIndent.count({ where: baseWhere }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'FOR_APPROVAL' } }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'APPROVED' } }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'ISSUED' } }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'PARTIALLY_RECEIVED' } }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'RECEIVED' } }),
+        prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'REJECTED_WITHDRAWN' } }),
       ]);
 
     const indents = await prisma.purchaseIndent.findMany({
       where,
       include: {
-        items: true,
+        site: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            isGlobal: true,
+          },
+        },
+        items: {
+          include: {
+            item: {
+              select: {
+                id: true,
+                unit: true,
+                liveInventories: {
+                  select: {
+                    currentStock: true,
+                    stage: true,
+                    warehouse: {
+                      select: {
+                        siteId: true,
+                        site: {
+                          select: {
+                            id: true,
+                            name: true,
+                            code: true,
+                            isGlobal: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         purchaseOrders: {
           select: {
             id: true,
@@ -54,12 +112,18 @@ export async function GET(request: NextRequest) {
         id: ind.id,
         indentNumber: ind.indentNumber,
         indent_number: ind.indentNumber,
+        site_id: ind.siteId,
+        site_name: ind.site?.name || null,
+        site_code: ind.site?.code || null,
+        is_global_site: Boolean(ind.site?.isGlobal),
         indentType: ind.indentType,
         indent_type: ind.indentType,
         startDate: ind.startDate,
         start_date: ind.startDate,
         endDate: ind.endDate,
         end_date: ind.endDate,
+        expected_delivery_date: ind.endDate || ind.requiredDate,
+        expectedDeliveryDate: ind.endDate || ind.requiredDate,
         department: ind.department,
         requiredBy: ind.requiredBy || ind.requiredDate,
         required_by: ind.requiredBy || ind.requiredDate,
@@ -75,20 +139,55 @@ export async function GET(request: NextRequest) {
         linked_po_id: linkedPo?.id || null,
         linked_po_number: linkedPo?.poNumber || null,
         items_count: ind.items.length,
-        items: ind.items.map((it) => ({
-          id: it.id,
-          itemId: it.itemId,
-          item_id: it.itemId,
-          itemCode: it.itemCode,
-          item_code: it.itemCode,
-          itemName: it.itemName,
-          item_name: it.itemName,
-          qtyAlt: it.qtyAlt,
-          qty_alt: it.qtyAlt,
-          qtyPrimary: it.qtyPrimary,
-          qty_primary: it.qtyPrimary,
-          remarks: it.remarks,
-        })),
+        items: ind.items.map((it: any) => {
+          const invList = it.item?.liveInventories || [];
+          const totalStock = invList.reduce(
+            (sum: number, inv: any) => sum + (inv.currentStock || 0),
+            0
+          );
+          const indentSiteStock = ind.siteId
+            ? invList
+                .filter((inv: any) => inv.warehouse?.siteId === ind.siteId)
+                .reduce((sum: number, inv: any) => sum + (inv.currentStock || 0), 0)
+            : totalStock;
+
+          // Site-wise breakdown for global oversight
+          const siteStockMap: Record<string, { site_id: string; site_name: string; site_code?: string; is_global: boolean; stock: number }> = {};
+          invList.forEach((inv: any) => {
+            const s = inv.warehouse?.site;
+            if (s) {
+              if (!siteStockMap[s.id]) {
+                siteStockMap[s.id] = {
+                  site_id: s.id,
+                  site_name: s.name,
+                  site_code: s.code,
+                  is_global: Boolean(s.isGlobal),
+                  stock: 0,
+                };
+              }
+              siteStockMap[s.id].stock += (inv.currentStock || 0);
+            }
+          });
+
+          return {
+            id: it.id,
+            itemId: it.itemId,
+            item_id: it.itemId,
+            itemCode: it.itemCode,
+            item_code: it.itemCode,
+            itemName: it.itemName,
+            item_name: it.itemName,
+            unit: it.item?.unit || 'Pcs',
+            qtyAlt: it.qtyAlt,
+            qty_alt: it.qtyAlt,
+            qtyPrimary: it.qtyPrimary,
+            qty_primary: it.qtyPrimary,
+            site_stock: indentSiteStock,
+            total_stock: totalStock,
+            site_breakdown: Object.values(siteStockMap),
+            remarks: it.remarks,
+          };
+        }),
         created_at: ind.createdAt,
       };
     });
@@ -118,31 +217,106 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const {
-      indent_type = 'Make to Stock',
-      start_date = new Date().toISOString(),
+      site_id,
+      indent_type,
+      start_date,
       end_date,
-      department = 'Production',
+      expected_delivery_date,
+      department,
       remarks,
       sales_order,
-      requested_by = 'SAM',
-      approved_by = 'SAM',
+      requested_by,
+      approved_by,
       items = [],
     } = body;
+
+    const resolvedEndDate = expected_delivery_date || end_date;
+
+    if (!site_id) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Site selection is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!indent_type || !indent_type.trim()) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Indent type is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!start_date) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Start date is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!resolvedEndDate) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Expected delivery date is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (new Date(resolvedEndDate) < new Date(start_date)) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Expected delivery date cannot be earlier than start date' } },
+        { status: 400 }
+      );
+    }
+
+    if (!department || !department.trim()) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Department is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'At least one item line is required' } },
+        { status: 400 }
+      );
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const itm = items[i];
+      if (!itm.item_code) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: `Item code is required on line ${i + 1}` } },
+          { status: 400 }
+        );
+      }
+      const qPrim = Number(itm.qty_primary) || 0;
+      const qAlt = Number(itm.qty_alt) || 0;
+      if (qPrim <= 0 && qAlt <= 0) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: `Valid positive quantity is required for item ${itm.item_code}` } },
+          { status: 400 }
+        );
+      }
+    }
 
     const count = await prisma.purchaseIndent.count();
     const indentNumber = `IND-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
 
+    const deliveryDateObj = new Date(resolvedEndDate);
     const indent = await prisma.purchaseIndent.create({
       data: {
         indentNumber,
+        siteId: site_id || null,
         indentType: indent_type,
         startDate: new Date(start_date),
-        endDate: end_date ? new Date(end_date) : null,
-        department,
+        endDate: deliveryDateObj,
+        requiredDate: deliveryDateObj,
+        requiredBy: deliveryDateObj,
+        department: department || null,
         remarks: remarks || null,
         salesOrder: sales_order || null,
-        requestedBy: requested_by,
-        approvedBy: approved_by,
+        requestedBy: requested_by || '',
+        approvedBy: approved_by || null,
         status: 'FOR_APPROVAL',
         items: {
           create: items

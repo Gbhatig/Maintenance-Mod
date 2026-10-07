@@ -13,8 +13,10 @@ import {
   X,
   FileText,
 } from 'lucide-react';
+import { useSiteContext } from '@/context/SiteContext';
 
 export default function CuttingPlansAndConversionsPage() {
+  const { activeSiteId } = useSiteContext();
   const [activeTab, setActiveTab] = useState<'CUTTING' | 'CONVERSION' | 'RETURNS'>('CUTTING');
 
   const [cuttingPlans, setCuttingPlans] = useState<any[]>([]);
@@ -36,31 +38,31 @@ export default function CuttingPlansAndConversionsPage() {
   const [planForm, setPlanForm] = useState({
     sales_order: '',
     stock_item_id: '',
-    stock_needed: 100,
-    required: 95,
-    consumed: 95,
-    waste: 3,
-    reusable_offcut: 2,
-    status: 'APPROVED',
+    stock_needed: '' as any,
+    required: '' as any,
+    consumed: '' as any,
+    waste: '' as any,
+    reusable_offcut: '' as any,
+    status: '',
   });
 
   const [convForm, setConvForm] = useState({
-    process: 'Shot Blasting & Priming',
+    process: '',
     machine_id: '',
     item_id: '',
-    qty: 50,
-    output_grade: 'SA 2.5',
-    coat_microns: '45',
+    qty: '' as any,
+    output_grade: '',
+    coat_microns: '',
   });
 
   const [returnForm, setReturnForm] = useState({
     vendor_name: '',
     item_id: '',
-    qty: 10,
-    inspected_by: 'Quality In-charge',
-    requested_by: 'Saurav Khari',
-    approved_by: 'Gaurav Bhati',
-    status: 'APPROVED',
+    qty: '' as any,
+    inspected_by: '',
+    requested_by: '',
+    approved_by: '',
+    status: '',
   });
 
   const [submitting, setSubmitting] = useState(false);
@@ -74,14 +76,15 @@ export default function CuttingPlansAndConversionsPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
       if (activeTab === 'CUTTING') {
-        const res = await fetch('/api/v1/cutting-plans');
+        const res = await fetch(`/api/v1/cutting-plans${siteQuery}`);
         if (res.ok) setCuttingPlans((await res.json()).data || []);
       } else if (activeTab === 'CONVERSION') {
-        const res = await fetch('/api/v1/material-conversions');
+        const res = await fetch(`/api/v1/material-conversions${siteQuery}`);
         if (res.ok) setConversions((await res.json()).data || []);
       } else {
-        const res = await fetch('/api/v1/vendor-returns');
+        const res = await fetch(`/api/v1/vendor-returns${siteQuery}`);
         if (res.ok) setVendorReturns((await res.json()).data || []);
       }
     } catch (err) {
@@ -93,10 +96,11 @@ export default function CuttingPlansAndConversionsPage() {
 
   const fetchLookups = async () => {
     try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
       const [itRes, mcRes, vnRes] = await Promise.all([
-        fetch('/api/v1/items?page_size=100'),
-        fetch('/api/v1/machines'),
-        fetch('/api/v1/vendors'),
+        fetch(`/api/v1/items?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
+        fetch(`/api/v1/machines${siteQuery ? `?${siteQuery}` : ''}`),
+        fetch(`/api/v1/vendors${siteQuery ? `?${siteQuery}` : ''}`),
       ]);
       if (itRes.ok) setItemsCatalog((await itRes.json()).data || []);
       if (mcRes.ok) setMachinesList((await mcRes.json()).data || []);
@@ -108,21 +112,40 @@ export default function CuttingPlansAndConversionsPage() {
 
   useEffect(() => {
     fetchLookups();
-  }, []);
+  }, [activeSiteId]);
 
   useEffect(() => {
     fetchData();
-  }, [activeTab]);
+  }, [activeTab, activeSiteId]);
 
   // Submit Cutting Plan
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!planForm.stock_item_id) {
+      showNotification('Parent stock item is required', 'error');
+      return;
+    }
+    const needed = parseFloat(planForm.stock_needed as any);
+    if (isNaN(needed) || needed <= 0) {
+      showNotification('Stock needed must be greater than 0', 'error');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const payload = {
+        ...planForm,
+        stock_needed: needed,
+        required: parseFloat(planForm.required as any) || 0,
+        consumed: parseFloat(planForm.consumed as any) || 0,
+        waste: parseFloat(planForm.waste as any) || 0,
+        reusable_offcut: parseFloat(planForm.reusable_offcut as any) || 0,
+        site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : null,
+      };
       const res = await fetch('/api/v1/cutting-plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(planForm),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error('Failed to create cutting plan');
       showNotification('Cutting plan created successfully!');
@@ -138,13 +161,28 @@ export default function CuttingPlansAndConversionsPage() {
   // Submit Conversion
   const handleSaveConversion = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!convForm.process?.trim()) {
+      showNotification('Conversion process is required', 'error');
+      return;
+    }
+    if (!convForm.item_id) {
+      showNotification('Material item is required', 'error');
+      return;
+    }
+    const convQty = parseFloat(convForm.qty as any);
+    if (isNaN(convQty) || convQty <= 0) {
+      showNotification('Quantity must be greater than 0', 'error');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
-        process: convForm.process,
+        process: convForm.process.trim(),
         machine_id: convForm.machine_id || null,
         item_id: convForm.item_id,
-        qty: convForm.qty,
+        qty: convQty,
+        site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : null,
         attributes: { OutputGrade: convForm.output_grade, CoatMicrons: convForm.coat_microns },
       };
       const res = await fetch('/api/v1/material-conversions', {
@@ -166,12 +204,32 @@ export default function CuttingPlansAndConversionsPage() {
   // Submit Vendor Return
   const handleSaveReturn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!returnForm.vendor_name?.trim()) {
+      showNotification('Vendor name is required', 'error');
+      return;
+    }
+    if (!returnForm.item_id) {
+      showNotification('Item selection is required', 'error');
+      return;
+    }
+    const retQty = parseFloat(returnForm.qty as any);
+    if (isNaN(retQty) || retQty <= 0) {
+      showNotification('Return quantity must be greater than 0', 'error');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const payload = {
+        ...returnForm,
+        vendor_name: returnForm.vendor_name.trim(),
+        qty: retQty,
+        site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : null,
+      };
       const res = await fetch('/api/v1/vendor-returns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(returnForm),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error('Failed to create vendor return');
       showNotification('Vendor return note created successfully!');
@@ -226,13 +284,13 @@ export default function CuttingPlansAndConversionsPage() {
               onClick={() => {
                 setPlanForm({
                   sales_order: '',
-                  stock_item_id: itemsCatalog[0]?.id || '',
-                  stock_needed: 100,
-                  required: 95,
-                  consumed: 95,
-                  waste: 3,
-                  reusable_offcut: 2,
-                  status: 'APPROVED',
+                  stock_item_id: '',
+                  stock_needed: '' as any,
+                  required: '' as any,
+                  consumed: '' as any,
+                  waste: '' as any,
+                  reusable_offcut: '' as any,
+                  status: '',
                 });
                 setIsPlanModalOpen(true);
               }}
@@ -247,12 +305,12 @@ export default function CuttingPlansAndConversionsPage() {
             <button
               onClick={() => {
                 setConvForm({
-                  process: 'Shot Blasting & Priming',
-                  machine_id: machinesList[0]?.id || '',
-                  item_id: itemsCatalog[0]?.id || '',
-                  qty: 50,
-                  output_grade: 'SA 2.5',
-                  coat_microns: '45',
+                  process: '',
+                  machine_id: '',
+                  item_id: '',
+                  qty: '' as any,
+                  output_grade: '',
+                  coat_microns: '',
                 });
                 setIsConvModalOpen(true);
               }}
@@ -267,13 +325,13 @@ export default function CuttingPlansAndConversionsPage() {
             <button
               onClick={() => {
                 setReturnForm({
-                  vendor_name: vendorsList[0]?.name || '',
-                  item_id: itemsCatalog[0]?.id || '',
-                  qty: 10,
-                  inspected_by: 'Quality In-charge',
-                  requested_by: 'Saurav Khari',
-                  approved_by: 'Gaurav Bhati',
-                  status: 'APPROVED',
+                  vendor_name: '',
+                  item_id: '',
+                  qty: '' as any,
+                  inspected_by: '',
+                  requested_by: '',
+                  approved_by: '',
+                  status: '',
                 });
                 setIsReturnModalOpen(true);
               }}
@@ -491,6 +549,7 @@ export default function CuttingPlansAndConversionsPage() {
                   onChange={(e) => setPlanForm({ ...planForm, stock_item_id: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                 >
+                  <option value="">Select Stock Item</option>
                   {itemsCatalog.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.item_code} - {i.name}
@@ -515,8 +574,8 @@ export default function CuttingPlansAndConversionsPage() {
                     type="number"
                     step="any"
                     required
-                    value={planForm.stock_needed}
-                    onChange={(e) => setPlanForm({ ...planForm, stock_needed: parseFloat(e.target.value) || 0 })}
+                    value={planForm.stock_needed ?? ''}
+                    onChange={(e) => setPlanForm({ ...planForm, stock_needed: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
@@ -527,8 +586,8 @@ export default function CuttingPlansAndConversionsPage() {
                   <input
                     type="number"
                     step="any"
-                    value={planForm.required}
-                    onChange={(e) => setPlanForm({ ...planForm, required: parseFloat(e.target.value) || 0 })}
+                    value={planForm.required ?? ''}
+                    onChange={(e) => setPlanForm({ ...planForm, required: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono"
                   />
                 </div>
@@ -537,8 +596,8 @@ export default function CuttingPlansAndConversionsPage() {
                   <input
                     type="number"
                     step="any"
-                    value={planForm.waste}
-                    onChange={(e) => setPlanForm({ ...planForm, waste: parseFloat(e.target.value) || 0 })}
+                    value={planForm.waste ?? ''}
+                    onChange={(e) => setPlanForm({ ...planForm, waste: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono"
                   />
                 </div>
@@ -547,8 +606,8 @@ export default function CuttingPlansAndConversionsPage() {
                   <input
                     type="number"
                     step="any"
-                    value={planForm.reusable_offcut}
-                    onChange={(e) => setPlanForm({ ...planForm, reusable_offcut: parseFloat(e.target.value) || 0 })}
+                    value={planForm.reusable_offcut ?? ''}
+                    onChange={(e) => setPlanForm({ ...planForm, reusable_offcut: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono"
                   />
                 </div>
@@ -590,6 +649,7 @@ export default function CuttingPlansAndConversionsPage() {
                 <input
                   type="text"
                   required
+                  placeholder="e.g. Shot Blasting & Priming"
                   value={convForm.process}
                   onChange={(e) => setConvForm({ ...convForm, process: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
@@ -604,6 +664,7 @@ export default function CuttingPlansAndConversionsPage() {
                     onChange={(e) => setConvForm({ ...convForm, item_id: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Item to Convert</option>
                     {itemsCatalog.map((i) => (
                       <option key={i.id} value={i.id}>
                         {i.item_code} - {i.name}
@@ -617,8 +678,8 @@ export default function CuttingPlansAndConversionsPage() {
                     type="number"
                     step="any"
                     required
-                    value={convForm.qty}
-                    onChange={(e) => setConvForm({ ...convForm, qty: parseFloat(e.target.value) || 0 })}
+                    value={convForm.qty ?? ''}
+                    onChange={(e) => setConvForm({ ...convForm, qty: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
@@ -663,6 +724,7 @@ export default function CuttingPlansAndConversionsPage() {
                   onChange={(e) => setReturnForm({ ...returnForm, vendor_name: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                 >
+                  <option value="">Select Vendor</option>
                   {vendorsList.map((v) => (
                     <option key={v.id} value={v.name}>
                       {v.name}
@@ -679,6 +741,7 @@ export default function CuttingPlansAndConversionsPage() {
                     onChange={(e) => setReturnForm({ ...returnForm, item_id: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Returned Item</option>
                     {itemsCatalog.map((i) => (
                       <option key={i.id} value={i.id}>
                         {i.item_code} - {i.name}
@@ -692,8 +755,8 @@ export default function CuttingPlansAndConversionsPage() {
                     type="number"
                     step="any"
                     required
-                    value={returnForm.qty}
-                    onChange={(e) => setReturnForm({ ...returnForm, qty: parseFloat(e.target.value) || 0 })}
+                    value={returnForm.qty ?? ''}
+                    onChange={(e) => setReturnForm({ ...returnForm, qty: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })}
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
                 </div>

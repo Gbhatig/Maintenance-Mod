@@ -68,6 +68,20 @@ export async function PUT(
       );
     }
 
+    if (name !== undefined && !name.trim()) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Vendor name cannot be empty' } },
+        { status: 400 }
+      );
+    }
+
+    if (state !== undefined && !state.trim()) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'State cannot be empty' } },
+        { status: 400 }
+      );
+    }
+
     const updated = await prisma.vendor.update({
       where: { id },
       data: {

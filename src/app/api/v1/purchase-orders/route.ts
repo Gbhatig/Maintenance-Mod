@@ -29,13 +29,20 @@ export async function GET(request: NextRequest) {
       andClauses.push({ status });
     }
 
+    // Check if the requested siteId is a Global Site
+    let isGlobalSite = false;
     if (siteId && siteId !== 'ALL') {
-      andClauses.push({
-        OR: [
-          { siteId: siteId },
-          { siteId: null },
-        ],
+      const siteRec = await prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, isGlobal: true },
       });
+      isGlobalSite = Boolean(siteRec?.isGlobal);
+
+      // If it is NOT global site, filter strictly by this sub site.
+      // If it IS global site, show all purchase orders across all plants for central control.
+      if (!isGlobalSite) {
+        andClauses.push({ siteId });
+      }
     }
 
     if (vendorId) {
@@ -65,14 +72,7 @@ export async function GET(request: NextRequest) {
     // Dynamic counts for status pills (respecting site filter)
     const baseCountWhere: any = {
       isDeleted: false,
-      ...(siteId && siteId !== 'ALL'
-        ? {
-            OR: [
-              { siteId: siteId },
-              { siteId: null },
-            ],
-          }
-        : {}),
+      ...(siteId && siteId !== 'ALL' && !isGlobalSite ? { siteId } : {}),
     };
 
     const [allCount, issuedCount, partialCount, receivedCount, cancelledCount] = await Promise.all([
@@ -243,9 +243,37 @@ export async function POST(request: NextRequest) {
       updated_by = 'SAM',
     } = body;
 
+    if (!site_id) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Site selection is required' } },
+        { status: 400 }
+      );
+    }
+
     if (!vendor_id) {
       return NextResponse.json(
         { error: { code: 'VALIDATION_ERROR', message: 'Vendor selection is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!issue_date) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Issue date is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (!expected_delivery_date) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Expected delivery date is required' } },
+        { status: 400 }
+      );
+    }
+
+    if (new Date(expected_delivery_date) < new Date(issue_date)) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Expected delivery date cannot be earlier than issue date' } },
         { status: 400 }
       );
     }
@@ -255,6 +283,30 @@ export async function POST(request: NextRequest) {
         { error: { code: 'VALIDATION_ERROR', message: 'At least one line item is required' } },
         { status: 400 }
       );
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const line = items[i];
+      if (!line.item_id && !line.item_name) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: `Item selection is required on line ${i + 1}` } },
+          { status: 400 }
+        );
+      }
+      const q = parseFloat(line.quantity || line.ordered_quantity);
+      if (isNaN(q) || q <= 0) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: `Valid ordered quantity greater than 0 is required for ${line.item_name || `line ${i + 1}`}` } },
+          { status: 400 }
+        );
+      }
+      const p = parseFloat(line.unit_price || line.rate);
+      if (isNaN(p) || p <= 0) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: `Valid unit rate greater than 0 is required for ${line.item_name || `line ${i + 1}`}` } },
+          { status: 400 }
+        );
+      }
     }
 
     const count = await prisma.purchaseOrder.count();
@@ -280,10 +332,10 @@ export async function POST(request: NextRequest) {
     let computedTaxValue = 0;
 
     const formattedItems = items.map((line: any) => {
-      const qty = parseFloat(line.quantity || line.ordered_quantity || 1);
-      const price = parseFloat(line.unit_price || line.rate || 0);
-      const discPct = parseFloat(line.discount_percent || 0);
-      const gst = parseFloat(line.gst_rate || 18);
+      const qty = parseFloat(line.quantity || line.ordered_quantity || 0) || 0;
+      const price = parseFloat(line.unit_price || line.rate || 0) || 0;
+      const discPct = isNaN(parseFloat(line.discount_percent)) ? 0 : parseFloat(line.discount_percent);
+      const gst = isNaN(parseFloat(line.gst_rate)) ? 18 : parseFloat(line.gst_rate);
 
       const baseAmount = qty * price;
       const lineDisc = baseAmount * (discPct / 100);
@@ -291,8 +343,8 @@ export async function POST(request: NextRequest) {
       const taxAmount = taxableAmount * (gst / 100);
       const lineTotal = taxableAmount + taxAmount;
 
-      computedItemValue += baseAmount;
-      computedTaxValue += taxAmount;
+      computedItemValue += isNaN(baseAmount) ? 0 : baseAmount;
+      computedTaxValue += isNaN(taxAmount) ? 0 : taxAmount;
 
       return {
         itemId: line.item_id || null,
@@ -300,17 +352,18 @@ export async function POST(request: NextRequest) {
         itemName: line.item_name || 'Item',
         description: line.description || null,
         unit: line.unit || 'Pcs',
-        orderedQuantity: qty,
+        orderedQuantity: isNaN(qty) ? 0 : qty,
         receivedQuantity: 0,
-        unitPrice: price,
-        discountPercent: discPct,
-        gstRate: gst,
-        taxAmount: Math.round(taxAmount * 100) / 100,
-        lineTotal: Math.round(lineTotal * 100) / 100,
+        unitPrice: isNaN(price) ? 0 : price,
+        discountPercent: isNaN(discPct) ? 0 : discPct,
+        gstRate: isNaN(gst) ? 18 : gst,
+        taxAmount: isNaN(taxAmount) ? 0 : Math.round(taxAmount * 100) / 100,
+        lineTotal: isNaN(lineTotal) ? 0 : Math.round(lineTotal * 100) / 100,
       };
     });
 
-    const orderDiscount = parseFloat(discount) || 0;
+    const parsedDiscount = parseFloat(discount);
+    const orderDiscount = isNaN(parsedDiscount) ? 0 : parsedDiscount;
     const computedPoTotal = Math.max(0, computedItemValue - orderDiscount + computedTaxValue);
 
     // Validate siteId against database to prevent Foreign Key constraint violation
@@ -346,18 +399,20 @@ export async function POST(request: NextRequest) {
     const po = await prisma.purchaseOrder.create({
       data: {
         poNumber: generatedPoNo,
-        vendorId: vendor_id,
-        siteId: validSiteId,
-        currency,
-        linkedIndentId: linked_indent_id || null,
+        vendor: {
+          connect: { id: vendor_id },
+        },
+        site: validSiteId ? { connect: { id: validSiteId } } : undefined,
+        currency: currency || 'INR',
+        linkedIndent: linked_indent_id ? { connect: { id: linked_indent_id } } : undefined,
         linkedIndentNo: linked_indent_no || null,
         issueDate: issue_date ? new Date(issue_date) : new Date(),
         expectedDeliveryDate: expected_delivery_date ? new Date(expected_delivery_date) : null,
-        itemValue: Math.round(computedItemValue * 100) / 100,
-        discount: orderDiscount,
-        taxValue: Math.round(computedTaxValue * 100) / 100,
-        poTotal: Math.round(computedPoTotal * 100) / 100,
-        netValue: Math.round(computedPoTotal * 100) / 100,
+        itemValue: isNaN(computedItemValue) ? 0 : Math.round(computedItemValue * 100) / 100,
+        discount: isNaN(orderDiscount) ? 0 : orderDiscount,
+        taxValue: isNaN(computedTaxValue) ? 0 : Math.round(computedTaxValue * 100) / 100,
+        poTotal: isNaN(computedPoTotal) ? 0 : Math.round(computedPoTotal * 100) / 100,
+        netValue: isNaN(computedPoTotal) ? 0 : Math.round(computedPoTotal * 100) / 100,
         paymentTerms: payment_terms || 'Net 30 Days',
         deliveryTerms: delivery_terms || 'Door Delivery',
         status,
@@ -368,15 +423,18 @@ export async function POST(request: NextRequest) {
           create: formattedItems,
         },
         receiptSchedules: {
-          create: receipt_schedules.map((sch: any, idx: number) => ({
-            lotNumber: sch.lot_number || `LOT-${String(idx + 1).padStart(2, '0')}`,
-            scheduledDate: sch.scheduled_date ? new Date(sch.scheduled_date) : new Date(),
-            lotQuantity: parseFloat(sch.lot_quantity || 0),
-            receivedQuantity: 0,
-            status: 'PENDING',
-            warehouseId: sch.warehouse_id || null,
-            notes: sch.notes || null,
-          })),
+          create: receipt_schedules.map((sch: any, idx: number) => {
+            const lotQty = parseFloat(sch.lot_quantity || 0);
+            return {
+              lotNumber: sch.lot_number || `LOT-${String(idx + 1).padStart(2, '0')}`,
+              scheduledDate: sch.scheduled_date ? new Date(sch.scheduled_date) : new Date(),
+              lotQuantity: isNaN(lotQty) ? 0 : lotQty,
+              receivedQuantity: 0,
+              status: 'PENDING',
+              warehouseId: sch.warehouse_id || null,
+              notes: sch.notes || null,
+            };
+          }),
         },
       },
       include: {
@@ -386,6 +444,14 @@ export async function POST(request: NextRequest) {
         receiptSchedules: true,
       },
     });
+
+    // If linked to an indent, advance indent status to ISSUED so it moves to PO
+    if (linked_indent_id) {
+      await prisma.purchaseIndent.update({
+        where: { id: linked_indent_id },
+        data: { status: 'ISSUED' },
+      }).catch((err) => console.error('Failed to update indent status to ISSUED:', err));
+    }
 
     return NextResponse.json(po, { status: 201 });
   } catch (error: any) {

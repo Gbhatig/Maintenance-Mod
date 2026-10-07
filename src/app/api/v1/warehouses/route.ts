@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
     const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
-    if (siteId) where.siteId = siteId;
+    if (siteId && siteId !== 'ALL') where.siteId = siteId;
 
     const warehouses = await prisma.warehouse.findMany({
       where,
@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
       site_id,
       name,
       code,
-      type = 'FG_YARD',
+      type,
       linked_partners,
       mrn_to_issue = false,
       rack_tracking = false,
@@ -48,9 +48,9 @@ export async function POST(request: NextRequest) {
       nomenclature,
     } = body;
 
-    if (!site_id || !name) {
+    if (!site_id || !name || !name.trim() || !code || !code.trim() || !type || !type.trim()) {
       return NextResponse.json(
-        { error: { code: 'VALIDATION_ERROR', message: 'site_id and name are required' } },
+        { error: { code: 'VALIDATION_ERROR', message: 'site_id, name, code, and type are required' } },
         { status: 400 }
       );
     }

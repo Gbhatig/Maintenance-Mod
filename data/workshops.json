@@ -1,0 +1,46 @@
+[
+  {
+    "id": "ws-001",
+    "name": "Main Mechanical & Fabrication Workshop",
+    "code": "WS-MECH-01",
+    "site_id": "42e80d8c-9e05-48fb-84f9-50f60e426bb9",
+    "site_name": "Dev Prabha Construction pvt ltd",
+    "warehouse_id": "",
+    "warehouse_name": "DevDhanbad",
+    "description": "Central heavy fabrication and maintenance workshop",
+    "created_at": "2026-10-07T17:30:39.221Z"
+  },
+  {
+    "id": "ws-002",
+    "name": "Electrical & Automation Workshop",
+    "code": "WS-ELEC-02",
+    "site_id": "42e80d8c-9e05-48fb-84f9-50f60e426bb9",
+    "site_name": "Dev Prabha Construction pvt ltd",
+    "warehouse_id": "",
+    "warehouse_name": "DevDhanbad",
+    "description": "Electrical repair, motor winding & PLC panels workshop",
+    "created_at": "2026-10-07T17:30:39.221Z"
+  },
+  {
+    "id": "ws-003",
+    "name": "Automotive & Heavy Equipment Workshop",
+    "code": "WS-HE-03",
+    "site_id": "42e80d8c-9e05-48fb-84f9-50f60e426bb9",
+    "site_name": "Dev Prabha Construction pvt ltd",
+    "warehouse_id": "",
+    "warehouse_name": "DevDhanbad",
+    "description": "Dumpers, excavators and diesel engine overhaul shop",
+    "created_at": "2026-10-07T17:30:39.221Z"
+  },
+  {
+    "id": "ws-004",
+    "name": "Structural Steel & Fitting Workshop",
+    "code": "WS-STRUCT-04",
+    "site_id": "",
+    "site_name": "Precitech",
+    "warehouse_id": "",
+    "warehouse_name": "Precitech Warehouse",
+    "description": "Cutting, welding and fitting structural beams",
+    "created_at": "2026-10-07T17:30:39.221Z"
+  }
+]

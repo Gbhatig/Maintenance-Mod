@@ -34,28 +34,41 @@ export default function RootLayout({
 }>) {
   const [isFormatModalOpen, setIsFormatModalOpen] = useState(false);
   const [formatting, setFormatting] = useState(false);
-  const [isMastersOpen, setIsMastersOpen] = useState(false);
+  const [activeDropdown, setActiveDropdown] = useState<'masters' | 'orderTracking' | 'inventory' | null>(null);
   const mastersRef = useRef<HTMLDivElement>(null);
-  const [isInventoryOpen, setIsInventoryOpen] = useState(false);
   const inventoryRef = useRef<HTMLDivElement>(null);
-  const [isOrderTrackingOpen, setIsOrderTrackingOpen] = useState(false);
   const orderTrackingRef = useRef<HTMLDivElement>(null);
+
+  // Synchronize helper boolean states for compatibility or use activeDropdown
+  const isMastersOpen = activeDropdown === 'masters';
+  const isOrderTrackingOpen = activeDropdown === 'orderTracking';
+  const isInventoryOpen = activeDropdown === 'inventory';
+
+  const toggleDropdown = (name: 'masters' | 'orderTracking' | 'inventory', e: React.MouseEvent) => {
+    e.stopPropagation();
+    setActiveDropdown((prev) => (prev === name ? null : name));
+  };
+
+  const closeAllDropdowns = () => {
+    setActiveDropdown(null);
+  };
 
   // Close all dropdowns when clicking outside
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (mastersRef.current && !mastersRef.current.contains(e.target as Node)) {
-        setIsMastersOpen(false);
+      const target = e.target as Node;
+      if (
+        mastersRef.current?.contains(target) ||
+        inventoryRef.current?.contains(target) ||
+        orderTrackingRef.current?.contains(target)
+      ) {
+        return;
       }
-      if (inventoryRef.current && !inventoryRef.current.contains(e.target as Node)) {
-        setIsInventoryOpen(false);
-      }
-      if (orderTrackingRef.current && !orderTrackingRef.current.contains(e.target as Node)) {
-        setIsOrderTrackingOpen(false);
-      }
+      setActiveDropdown(null);
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+
+    document.addEventListener('click', handler);
+    return () => document.removeEventListener('click', handler);
   }, []);
 
   const handleFormatDatabase = async () => {
@@ -80,14 +93,14 @@ export default function RootLayout({
           <SiteProvider>
             {/* TOP BRAND NAV BAR */}
             <header className="bg-[#2E3A87] text-white shadow-md sticky top-0 z-40">
-              <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
+              <div className="w-full px-4 lg:px-6 h-14 flex items-center justify-between">
                 {/* Logo */}
                 <div className="flex items-center space-x-3">
                   <div className="p-1.5 bg-white/10 rounded-[4px]">
                     <Building2 className="w-5 h-5 text-blue-300" />
                   </div>
                   <span className="font-extrabold text-sm tracking-wide">
-                    MANUFACTURING <span className="text-blue-300 font-normal">ERP v2.0</span>
+                    TGS <span className="text-blue-300 font-semibold">Invent</span>
                   </span>
                 </div>
 
@@ -114,8 +127,8 @@ export default function RootLayout({
               </div>
 
               {/* SECONDARY NAV BAR */}
-              <nav className="bg-[#232d69] border-t border-white/10">
-                <div className="max-w-7xl mx-auto px-4 flex items-center text-xs font-semibold">
+              <nav className="bg-[#232d69] border-t border-white/10 relative z-30">
+                <div className="w-full px-4 lg:px-6 flex items-center text-xs font-semibold">
 
                   {/* ─── DASHBOARD (direct link, first item) ─── */}
                   <Link
@@ -126,20 +139,21 @@ export default function RootLayout({
                     <span>Dashboard</span>
                   </Link>
 
-                  {/* ─── MASTERS DROPDOWN (must be outside overflow-x-auto so it can show) ─── */}
+                  {/* ─── MASTERS DROPDOWN ─── */}
                   <div ref={mastersRef} className="relative flex-shrink-0">
                     <button
-                      onClick={() => setIsMastersOpen((prev) => !prev)}
-                      className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                      type="button"
+                      onClick={(e) => toggleDropdown('masters', e)}
+                      className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors cursor-pointer ${
                         isMastersOpen
                           ? 'bg-white/10 border-[#1E63C4] text-white'
                           : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
                       }`}
                     >
-                      <LayoutGrid className="w-4 h-4 text-indigo-300" />
-                      <span>Masters</span>
+                      <LayoutGrid className="w-4 h-4 text-indigo-300 pointer-events-none" />
+                      <span className="pointer-events-none">Masters</span>
                       <ChevronDown
-                        className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                        className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 pointer-events-none ${
                           isMastersOpen ? 'rotate-180' : ''
                         }`}
                       />
@@ -147,13 +161,16 @@ export default function RootLayout({
 
                     {/* Dropdown Panel */}
                     {isMastersOpen && (
-                      <div className="absolute top-full left-0 mt-0 w-60 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute top-full left-0 mt-0 w-60 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]"
+                      >
                         <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                           Master Data
                         </div>
                         <Link
                           href="/masters/sites"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Building2 className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -161,7 +178,7 @@ export default function RootLayout({
                         </Link>
                         <Link
                           href="/masters/employees"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Users className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -169,7 +186,7 @@ export default function RootLayout({
                         </Link>
                         <Link
                           href="/masters/shifts"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Clock className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -177,7 +194,7 @@ export default function RootLayout({
                         </Link>
                         <Link
                           href="/masters/machines"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Cpu className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -185,7 +202,7 @@ export default function RootLayout({
                         </Link>
                         <Link
                           href="/masters/items"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Package className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -194,7 +211,7 @@ export default function RootLayout({
                         <div className="border-t border-white/10" />
                         <Link
                           href="/masters/vendors"
-                          onClick={() => setIsMastersOpen(false)}
+                          onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Building2 className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
@@ -210,17 +227,18 @@ export default function RootLayout({
                     {/* ─── ORDER TRACKING DROPDOWN ─── */}
                     <div ref={orderTrackingRef} className="relative flex-shrink-0">
                       <button
-                        onClick={() => setIsOrderTrackingOpen((prev) => !prev)}
-                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                        type="button"
+                        onClick={(e) => toggleDropdown('orderTracking', e)}
+                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors cursor-pointer ${
                           isOrderTrackingOpen
                             ? 'bg-white/10 border-[#1E63C4] text-white'
                             : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
                         }`}
                       >
-                        <ClipboardList className="w-4 h-4 text-blue-300" />
-                        <span>Order Tracking</span>
+                        <ClipboardList className="w-4 h-4 text-blue-300 pointer-events-none" />
+                        <span className="pointer-events-none">Order Tracking</span>
                         <ChevronDown
-                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 pointer-events-none ${
                             isOrderTrackingOpen ? 'rotate-180' : ''
                           }`}
                         />
@@ -228,13 +246,16 @@ export default function RootLayout({
 
                       {/* Order Tracking Dropdown Panel */}
                       {isOrderTrackingOpen && (
-                        <div className="absolute top-full left-0 mt-0 w-52 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute top-full left-0 mt-0 w-52 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]"
+                        >
                           <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                             Order Tracking
                           </div>
                           <Link
                             href="/purchase-orders"
-                            onClick={() => setIsOrderTrackingOpen(false)}
+                            onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
@@ -248,17 +269,18 @@ export default function RootLayout({
                     {/* ─── INVENTORY DROPDOWN ─── */}
                     <div ref={inventoryRef} className="relative flex-shrink-0">
                       <button
-                        onClick={() => setIsInventoryOpen((prev) => !prev)}
-                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors ${
+                        type="button"
+                        onClick={(e) => toggleDropdown('inventory', e)}
+                        className={`px-4 py-2.5 flex items-center space-x-2 border-b-2 transition-colors cursor-pointer ${
                           isInventoryOpen
                             ? 'bg-white/10 border-[#1E63C4] text-white'
                             : 'text-white hover:bg-white/10 border-transparent hover:border-[#1E63C4]'
                         }`}
                       >
-                        <Boxes className="w-4 h-4 text-emerald-300" />
-                        <span>Inventory</span>
+                        <Boxes className="w-4 h-4 text-emerald-300 pointer-events-none" />
+                        <span className="pointer-events-none">Inventory</span>
                         <ChevronDown
-                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
+                          className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 pointer-events-none ${
                             isInventoryOpen ? 'rotate-180' : ''
                           }`}
                         />
@@ -266,13 +288,16 @@ export default function RootLayout({
 
                       {/* Inventory Dropdown Panel */}
                       {isInventoryOpen && (
-                        <div className="absolute top-full left-0 mt-0 w-56 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]">
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute top-full left-0 mt-0 w-56 bg-[#1a2356] border border-white/10 rounded-b-lg shadow-2xl z-[9999]"
+                        >
                           <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                             Inventory
                           </div>
                           <Link
                             href="/inventory/live"
-                            onClick={() => setIsInventoryOpen(false)}
+                            onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <Boxes className="w-4 h-4 text-emerald-300 group-hover:text-emerald-200 flex-shrink-0" />
@@ -280,7 +305,7 @@ export default function RootLayout({
                           </Link>
                           <Link
                             href="/inventory/transactions"
-                            onClick={() => setIsInventoryOpen(false)}
+                            onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <ArrowLeftRight className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
@@ -288,19 +313,6 @@ export default function RootLayout({
                           </Link>
                         </div>
                       )}
-                    </div>
-
-                    <Link
-                      href="/inventory/cutting-plans"
-                      className="px-4 py-2.5 text-white hover:bg-white/10 flex items-center space-x-2 border-b-2 border-transparent hover:border-[#1E63C4] transition-colors flex-shrink-0"
-                    >
-                      <Scissors className="w-4 h-4 text-purple-300" />
-                      <span>Shopfloor &amp; Cutting</span>
-                    </Link>
-
-                    <div className="ml-auto flex items-center space-x-2 text-slate-400 text-[11px] py-2 px-3 border-l border-white/10 flex-shrink-0">
-                      <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Phase 2: Live Inventory &amp; Production Operations Active</span>
                     </div>
                   </div>
 

@@ -7,12 +7,15 @@ export async function GET(request: NextRequest) {
     const siteId = searchParams.get('site_id');
 
     const itemWhere: any = { isDeleted: false };
+    const groupWhere: any = { isDeleted: false };
+
     if (siteId && siteId !== 'ALL') {
-      itemWhere.OR = [{ siteId }, { siteId: null }];
+      itemWhere.siteId = siteId;
+      groupWhere.siteId = siteId;
     }
 
     const itemGroups = await prisma.itemGroup.findMany({
-      where: { isDeleted: false },
+      where: groupWhere,
       include: {
         _count: {
           select: { items: { where: itemWhere } },
@@ -81,14 +84,16 @@ export async function POST(request: NextRequest) {
     } = body;
 
     const fieldsErr: Record<string, string> = {};
-    if (!name || !name.trim()) fieldsErr.name = 'Title is required';
+    if (!name || !name.trim()) fieldsErr.name = 'Item Group Name is required';
+    if (!code || !code.trim()) fieldsErr.code = 'Group Code is required';
+    if (!site_id) fieldsErr.site_id = 'Site is required';
 
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
         {
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'One or more fields are invalid.',
+            message: 'One or more required fields are missing.',
             fields: fieldsErr,
           },
         },

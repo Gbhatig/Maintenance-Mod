@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
-    if (siteId) where.siteId = siteId;
+    if (siteId && siteId !== 'ALL') where.siteId = siteId;
 
     const shifts = await prisma.shift.findMany({
       where,
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
       start_time,
       end_time,
       break_minutes = 0,
-      working_days = [1, 2, 3, 4, 5],
+      working_days,
     } = body;
 
     const fieldsErr: Record<string, string> = {};
@@ -67,6 +67,10 @@ export async function POST(request: NextRequest) {
     // Section 4.4 Rule: Start and End time cannot be identical!
     if (start_time && end_time && start_time === end_time) {
       fieldsErr.end_time = 'Start and end time cannot be identical';
+    }
+
+    if (!Array.isArray(working_days) || working_days.length === 0) {
+      fieldsErr.working_days = 'At least one working day is required';
     }
 
     if (Object.keys(fieldsErr).length > 0) {

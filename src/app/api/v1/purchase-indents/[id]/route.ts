@@ -10,7 +10,43 @@ export async function GET(
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
       include: {
-        items: true,
+        site: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            isGlobal: true,
+          },
+        },
+        items: {
+          include: {
+            item: {
+              select: {
+                id: true,
+                unit: true,
+                liveInventories: {
+                  select: {
+                    currentStock: true,
+                    stage: true,
+                    warehouse: {
+                      select: {
+                        siteId: true,
+                        site: {
+                          select: {
+                            id: true,
+                            name: true,
+                            code: true,
+                            isGlobal: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         purchaseOrders: {
           select: {
             id: true,
@@ -33,12 +69,18 @@ export async function GET(
         id: indent.id,
         indentNumber: indent.indentNumber,
         indent_number: indent.indentNumber,
+        site_id: indent.siteId,
+        site_name: indent.site?.name || null,
+        site_code: indent.site?.code || null,
+        is_global_site: Boolean(indent.site?.isGlobal),
         indentType: indent.indentType,
         indent_type: indent.indentType,
         startDate: indent.startDate,
         start_date: indent.startDate,
         endDate: indent.endDate,
         end_date: indent.endDate,
+        expected_delivery_date: indent.endDate || indent.requiredDate,
+        expectedDeliveryDate: indent.endDate || indent.requiredDate,
         department: indent.department,
         requiredBy: indent.requiredBy || indent.requiredDate,
         required_by: indent.requiredBy || indent.requiredDate,
@@ -52,20 +94,54 @@ export async function GET(
         remarks: indent.remarks || indent.notes,
         linked_po_id: indent.purchaseOrders[0]?.id || null,
         linked_po_number: indent.purchaseOrders[0]?.poNumber || null,
-        items: indent.items.map((it) => ({
-          id: it.id,
-          itemId: it.itemId,
-          item_id: it.itemId,
-          itemCode: it.itemCode,
-          item_code: it.itemCode,
-          itemName: it.itemName,
-          item_name: it.itemName,
-          qtyAlt: it.qtyAlt,
-          qty_alt: it.qtyAlt,
-          qtyPrimary: it.qtyPrimary,
-          qty_primary: it.qtyPrimary,
-          remarks: it.remarks,
-        })),
+        items: indent.items.map((it: any) => {
+          const invList = it.item?.liveInventories || [];
+          const totalStock = invList.reduce(
+            (sum: number, inv: any) => sum + (inv.currentStock || 0),
+            0
+          );
+          const indentSiteStock = indent.siteId
+            ? invList
+                .filter((inv: any) => inv.warehouse?.siteId === indent.siteId)
+                .reduce((sum: number, inv: any) => sum + (inv.currentStock || 0), 0)
+            : totalStock;
+
+          const siteStockMap: Record<string, { site_id: string; site_name: string; site_code?: string; is_global: boolean; stock: number }> = {};
+          invList.forEach((inv: any) => {
+            const s = inv.warehouse?.site;
+            if (s) {
+              if (!siteStockMap[s.id]) {
+                siteStockMap[s.id] = {
+                  site_id: s.id,
+                  site_name: s.name,
+                  site_code: s.code,
+                  is_global: Boolean(s.isGlobal),
+                  stock: 0,
+                };
+              }
+              siteStockMap[s.id].stock += (inv.currentStock || 0);
+            }
+          });
+
+          return {
+            id: it.id,
+            itemId: it.itemId,
+            item_id: it.itemId,
+            itemCode: it.itemCode,
+            item_code: it.itemCode,
+            itemName: it.itemName,
+            item_name: it.itemName,
+            unit: it.item?.unit || 'Pcs',
+            qtyAlt: it.qtyAlt,
+            qty_alt: it.qtyAlt,
+            qtyPrimary: it.qtyPrimary,
+            qty_primary: it.qtyPrimary,
+            site_stock: indentSiteStock,
+            total_stock: totalStock,
+            site_breakdown: Object.values(siteStockMap),
+            remarks: it.remarks,
+          };
+        }),
         created_at: indent.createdAt,
       },
     });
@@ -139,7 +215,26 @@ export async function PATCH(
   try {
     const { id } = params;
     const body = await request.json();
-    const { status, approved_by, requested_by, remarks } = body;
+    const { status, approved_by, requested_by, remarks, site_id } = body;
+
+    // If changing status (e.g. Rejecting or Approving), verify that caller is Global Site
+    if (status && site_id && site_id !== 'ALL') {
+      const callerSite = await prisma.site.findUnique({
+        where: { id: site_id },
+        select: { id: true, isGlobal: true, name: true },
+      });
+      if (callerSite && !callerSite.isGlobal) {
+        return NextResponse.json(
+          {
+            error: {
+              code: 'FORBIDDEN',
+              message: `Sub Site (${callerSite.name}) cannot change indent status. Only the Global Site can approve or reject indents.`,
+            },
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },

@@ -70,9 +70,9 @@ export default function EmployeesMasterPage() {
     email: '',
     department_id: '',
     role_id: '',
-    site_ids: [] as string[],
+    site_ids: (activeSiteId && activeSiteId !== 'ALL') ? [activeSiteId] : [] as string[],
     warehouse_ids: [] as string[],
-    status: 'ACTIVE',
+    status: '',
   });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -103,13 +103,13 @@ export default function EmployeesMasterPage() {
   const [directEmpId, setDirectEmpId] = useState<string>('');
   const [directDate, setDirectDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [directLeaveType, setDirectLeaveType] = useState<string>('CASUAL');
-  const [directReason, setDirectReason] = useState<string>('Assigned by Admin');
+  const [directReason, setDirectReason] = useState<string>('');
   const [submittingDirect, setSubmittingDirect] = useState<boolean>(false);
 
   const fetchEmployees = async () => {
     setLoading(true);
     try {
-      const url = activeSiteId
+      const url = activeSiteId && activeSiteId !== 'ALL'
         ? `/api/v1/employees?page=${page}&page_size=${pageSize}&site_id=${activeSiteId}`
         : `/api/v1/employees?page=${page}&page_size=${pageSize}`;
       const res = await fetch(url);
@@ -156,9 +156,9 @@ export default function EmployeesMasterPage() {
       email: '',
       department_id: '',
       role_id: '',
-      site_ids: activeSiteId ? [activeSiteId] : [],
+      site_ids: [],
       warehouse_ids: [],
-      status: 'ACTIVE',
+      status: '',
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -183,6 +183,23 @@ export default function EmployeesMasterPage() {
   const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErrors({});
+
+    const errs: Record<string, string> = {};
+    if (!formData.name?.trim()) errs.name = 'Employee Name is required';
+    if (!formData.department_id) errs.department_id = 'Department is required';
+    if (!formData.role_id) errs.role_id = 'Role is required';
+    if (!formData.mobile && !formData.email) {
+      errs.mobile = 'Either Mobile or Email is required';
+    }
+    if (!formData.site_ids || formData.site_ids.length === 0) {
+      errs.site_ids = 'At least one Site must be assigned';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFormErrors(errs);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -424,7 +441,7 @@ export default function EmployeesMasterPage() {
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-6 space-y-6 w-full">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-[6px] border border-[#E0E3E8] shadow-sm">
         <div className="flex items-center space-x-3">

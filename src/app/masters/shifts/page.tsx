@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import DataGrid, { Column } from '@/components/DataGrid';
 import TimeRangePicker from '@/components/TimeRangePicker';
 import { Clock, Plus, Moon, Sun, RefreshCw } from 'lucide-react';
+import { useSiteContext } from '@/context/SiteContext';
 
 interface Shift {
   id: string;
@@ -22,6 +23,7 @@ interface Shift {
 const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function ShiftsMasterPage() {
+  const { activeSiteId } = useSiteContext();
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(false);
   const [sites, setSites] = useState<any[]>([]);
@@ -30,12 +32,12 @@ export default function ShiftsMasterPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    site_id: '',
+    site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : '',
     name: '',
-    start_time: '08:00',
-    end_time: '20:00',
-    break_minutes: 30,
-    working_days: [1, 2, 3, 4, 5],
+    start_time: '',
+    end_time: '',
+    break_minutes: '' as any,
+    working_days: [] as number[],
   });
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -44,7 +46,8 @@ export default function ShiftsMasterPage() {
   const fetchShifts = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/shifts');
+      const url = activeSiteId && activeSiteId !== 'ALL' ? `/api/v1/shifts?site_id=${activeSiteId}` : '/api/v1/shifts';
+      const res = await fetch(url);
       const result = await res.json();
       if (res.ok) {
         setShifts(result.data || []);
@@ -63,9 +66,6 @@ export default function ShiftsMasterPage() {
         const result = await res.json();
         const siteList = result.data || [];
         setSites(siteList);
-        if (siteList.length > 0 && !formData.site_id) {
-          setFormData((prev) => ({ ...prev, site_id: siteList[0].id }));
-        }
       }
     } catch (err) {
       console.error('Fetch sites error:', err);
@@ -73,19 +73,22 @@ export default function ShiftsMasterPage() {
   };
 
   useEffect(() => {
-    fetchShifts();
     fetchSites();
   }, []);
+
+  useEffect(() => {
+    fetchShifts();
+  }, [activeSiteId]);
 
   const handleOpenCreate = () => {
     setEditingShiftId(null);
     setFormData({
-      site_id: sites[0]?.id || '',
+      site_id: '',
       name: '',
-      start_time: '08:00',
-      end_time: '20:00',
-      break_minutes: 30,
-      working_days: [1, 2, 3, 4, 5],
+      start_time: '',
+      end_time: '',
+      break_minutes: '' as any,
+      working_days: [],
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -99,7 +102,7 @@ export default function ShiftsMasterPage() {
       start_time: shift.start_time,
       end_time: shift.end_time,
       break_minutes: shift.break_minutes,
-      working_days: shift.working_days || [1, 2, 3, 4, 5],
+      working_days: shift.working_days || [],
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -108,6 +111,24 @@ export default function ShiftsMasterPage() {
   const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErrors({});
+
+    const errs: Record<string, string> = {};
+    if (!formData.site_id) errs.site_id = 'Site is required';
+    if (!formData.name?.trim()) errs.name = 'Shift name is required';
+    if (!formData.start_time) errs.start_time = 'Start time is required';
+    if (!formData.end_time) errs.end_time = 'End time is required';
+    if (formData.start_time && formData.end_time && formData.start_time === formData.end_time) {
+      errs.end_time = 'Start and end time cannot be identical';
+    }
+    if (!formData.working_days || formData.working_days.length === 0) {
+      errs.working_days = 'At least one working day must be selected';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFormErrors(errs);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -222,7 +243,7 @@ export default function ShiftsMasterPage() {
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-6 space-y-6 w-full">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-[6px] border border-[#E0E3E8] shadow-sm">
         <div className="flex items-center space-x-3">
@@ -294,6 +315,7 @@ export default function ShiftsMasterPage() {
                     onChange={(e) => setFormData({ ...formData, site_id: e.target.value })}
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   >
+                    <option value="">Select Plant Site...</option>
                     {sites.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.code})

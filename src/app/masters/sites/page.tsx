@@ -29,6 +29,7 @@ import {
   FileText,
   Boxes,
   HelpCircle,
+  Globe,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 
@@ -85,6 +86,12 @@ interface Site {
   gst_no?: string;
   email_id?: string;
   status: string;
+  is_global?: boolean;
+  isGlobal?: boolean;
+  parent_site_id?: string | null;
+  parent_site?: { id: string; name: string; code: string } | null;
+  sub_sites?: Array<{ id: string; name: string; code: string }>;
+  sub_sites_count?: number;
   warehouses?: WarehouseDetail[];
   warehouses_count?: number;
   employees_count?: number;
@@ -114,6 +121,12 @@ export default function SitesMasterPage() {
     selectedSiteId,
     selectedSite,
     selectedWarehouseId,
+    selectedWarehouseIds,
+    activeWarehouseIds,
+    isWarehouseActive,
+    toggleWarehouseActive,
+    setAllWarehousesActiveInSite,
+    setAllWarehousesActiveGlobally,
     setSelectedSiteId,
     setSelectedWarehouseId,
     refetchSites: refetchGlobalSites,
@@ -137,9 +150,10 @@ export default function SitesMasterPage() {
     delivery_address: '',
     city: '',
     state: '',
-    country: 'IN',
+    country: '',
     gst_no: '',
-    status: 'ACTIVE',
+    status: '',
+    is_global: false,
   });
   const [sameAsInvoice, setSameAsInvoice] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -157,21 +171,21 @@ export default function SitesMasterPage() {
   const [whFormData, setWhFormData] = useState({
     name: '',
     code: '',
-    type: 'FG_YARD',
+    type: '',
     linked_partners: [] as string[],
-    mrn_to_issue: true,
-    rack_tracking: true,
+    mrn_to_issue: false,
+    rack_tracking: false,
     costing_calculation: false,
     bundle_tracking: false,
     enable_rack_selection_inward: false,
-    pre_approval_params: DEFAULT_PRE_APPROVAL_PARAMS,
+    pre_approval_params: [] as PreApprovalParamRow[],
     item_tags: {
       approvedAcr: [] as string[],
       unapprovedAcr: [] as string[],
     },
     machine_tags: [] as string[],
     common_prefix: '',
-    nomenclature: [DEFAULT_NOMENCLATURE_RULE] as NomenclatureRuleRow[],
+    nomenclature: [] as NomenclatureRuleRow[],
   });
 
   const [whErrors, setWhErrors] = useState<Record<string, string>>({});
@@ -219,6 +233,31 @@ export default function SitesMasterPage() {
   useEffect(() => {
     fetchSites();
   }, [page]);
+
+  const handlePromoteToGlobal = async (site: Site) => {
+    if (!window.confirm(`Are you sure you want to designate "${site.name}" as the Global Site (Headquarters)? All other sites will become Sub Sites.`)) {
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await fetch(`/api/v1/sites/${site.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...site,
+          is_global: true,
+        }),
+      });
+      if (res.ok) {
+        await fetchSites();
+        await refetchGlobalSites();
+      }
+    } catch (err) {
+      console.error('Promote global error:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Load lookup options for warehouses (vendors, item groups, site machines)
   const fetchWarehouseLookups = async (siteId: string) => {
@@ -278,9 +317,10 @@ export default function SitesMasterPage() {
       delivery_address: '',
       city: '',
       state: '',
-      country: 'IN',
+      country: '',
       gst_no: '',
-      status: 'ACTIVE',
+      status: '',
+      is_global: false,
     });
     setSameAsInvoice(false);
     setFormErrors({});
@@ -303,6 +343,7 @@ export default function SitesMasterPage() {
       country: site.country || 'IN',
       gst_no: site.gst_no || '',
       status: site.status || 'ACTIVE',
+      is_global: Boolean(site.is_global || site.isGlobal),
     });
     setSameAsInvoice(inv !== '' && inv === del);
     setFormErrors({});
@@ -312,6 +353,17 @@ export default function SitesMasterPage() {
   const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErrors({});
+
+    const siteErrs: Record<string, string> = {};
+    if (!formData.name?.trim()) siteErrs.name = 'Site Name is required';
+    if (!formData.city?.trim()) siteErrs.city = 'City is required';
+    if (!formData.state?.trim()) siteErrs.state = 'State is required';
+
+    if (Object.keys(siteErrs).length > 0) {
+      setFormErrors(siteErrs);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -382,6 +434,7 @@ export default function SitesMasterPage() {
     setEditingWhId(null);
     setWhSuccessMessage(null);
     setWhErrors({});
+    setSiteWarehouses([]); // Clear stale warehouses from previous site before loading
     setIsWhModalOpen(true);
     await fetchWarehouseLookups(site.id);
   };
@@ -396,35 +449,21 @@ export default function SitesMasterPage() {
     setWhFormData({
       name: '',
       code: '',
-      type: 'FG_YARD',
+      type: '',
       linked_partners: [],
-      mrn_to_issue: true,
-      rack_tracking: true,
+      mrn_to_issue: false,
+      rack_tracking: false,
       costing_calculation: false,
       bundle_tracking: false,
       enable_rack_selection_inward: false,
-      pre_approval_params: [
-        { id: `p-${Date.now()}-1`, request_type: 'Outward', partner_type: 'Customer', approval_check: 'Yes' },
-        { id: `p-${Date.now()}-2`, request_type: 'Inward', partner_type: 'Vendor', approval_check: 'Yes' },
-      ],
+      pre_approval_params: [],
       item_tags: {
         approvedAcr: [],
         unapprovedAcr: [],
       },
       machine_tags: [],
       common_prefix: '',
-      nomenclature: [
-        {
-          id: `nom-${Date.now()}`,
-          type: 'Inward Request',
-          prefix: 'GRN',
-          warehouse_code: '',
-          no_warehouse_code: false,
-          series: 'Short Year (YY)',
-          separator: '/',
-          order: ['Prefix', 'Warehouse Code', 'Year'],
-        },
-      ],
+      nomenclature: [],
     });
     setWhViewMode('CONFIG');
   };
@@ -486,8 +525,13 @@ export default function SitesMasterPage() {
     if (e) e.preventDefault();
     if (!activeWhSite) return;
 
-    if (!whFormData.name.trim()) {
-      setWhErrors({ name: 'Warehouse Name is required' });
+    const whErrs: Record<string, string> = {};
+    if (!whFormData.name.trim()) whErrs.name = 'Warehouse Name is required';
+    if (!whFormData.code.trim()) whErrs.code = 'Warehouse Code is required';
+    if (!whFormData.type) whErrs.type = 'Warehouse Type is required';
+
+    if (Object.keys(whErrs).length > 0) {
+      setWhErrors(whErrs);
       setActiveWhTab('general');
       return;
     }
@@ -498,8 +542,8 @@ export default function SitesMasterPage() {
       const payload = {
         site_id: activeWhSite.id,
         name: whFormData.name.trim(),
-        code: whFormData.code.trim() || undefined,
-        type: whFormData.type || 'FG_YARD',
+        code: whFormData.code.trim(),
+        type: whFormData.type,
         linked_partners: whFormData.linked_partners,
         mrn_to_issue: whFormData.mrn_to_issue,
         rack_tracking: whFormData.rack_tracking,
@@ -915,10 +959,50 @@ export default function SitesMasterPage() {
       ),
     },
     {
+      key: 'hierarchy',
+      header: 'Hierarchy / Role',
+      render: (r) => {
+        const isGlobal = Boolean(r.is_global || r.isGlobal);
+        return (
+          <div className="space-y-1">
+            {isGlobal ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
+                <span>👑</span>
+                <span>Global Site (HQ)</span>
+              </span>
+            ) : (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                  <Building2 className="w-3 h-3 text-slate-400" />
+                  <span>Sub Site</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handlePromoteToGlobal(r)}
+                  className="px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-50 rounded border border-amber-200 transition-colors"
+                  title="Make this site the Global Headquarters"
+                >
+                  Set Global
+                </button>
+              </div>
+            )}
+            {!isGlobal && r.parent_site && (
+              <div className="text-[10px] text-slate-400">
+                HQ: {r.parent_site.name}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       key: 'warehouses',
       header: 'Warehouses',
       render: (r) => {
-        const whList = r.warehouses || [];
+        const count = r.warehouses_count ?? r.warehouses?.length ?? 0;
+        const siteWhs = r.warehouses || [];
+        const activeCount = siteWhs.filter((w) => isWarehouseActive(w.id)).length;
+
         return (
           <button
             type="button"
@@ -927,7 +1011,19 @@ export default function SitesMasterPage() {
             title="Click to manage warehouses & full configuration for this site"
           >
             <WarehouseIcon className="w-3.5 h-3.5 text-amber-600 group-hover:scale-110 transition-transform" />
-            <span>{whList.length} Warehouses</span>
+            <span>{count} Warehouses</span>
+            {count > 0 && (
+              <span
+                className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${
+                  activeCount > 0
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                }`}
+                title={`${activeCount} of ${count} warehouses active in this site`}
+              >
+                {activeCount} Active
+              </span>
+            )}
             <ExternalLink className="w-3 h-3 text-amber-500 opacity-60 group-hover:opacity-100" />
           </button>
         );
@@ -963,7 +1059,7 @@ export default function SitesMasterPage() {
   ];
 
   return (
-    <div className="p-6 space-y-5 max-w-7xl mx-auto">
+    <div className="p-6 space-y-5 w-full">
       {/* Active Site Scope Banner */}
       <div className="bg-gradient-to-r from-[#2E3A87] to-[#1E63C4] text-white p-4 rounded-lg shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center space-x-3">
@@ -1014,7 +1110,16 @@ export default function SitesMasterPage() {
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center flex-wrap gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setAllWarehousesActiveGlobally(true)}
+            className="flex items-center space-x-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-[4px] text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+            title="Make all warehouses active across all sites in ERP"
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Make All Warehouses Active</span>
+          </button>
           <button
             onClick={() => fetchSites()}
             className="flex items-center space-x-1.5 px-3 py-2 border border-[#E0E3E8] text-slate-600 hover:bg-slate-50 rounded-[4px] text-xs font-bold transition-colors cursor-pointer"
@@ -1053,9 +1158,9 @@ export default function SitesMasterPage() {
       {/* Sites DataGrid */}
       <DataGrid<Site>
         columns={columns}
-        data={sites}
+        data={selectedSiteId && selectedSiteId !== 'ALL' ? sites.filter((s) => s.id === selectedSiteId) : sites}
         loading={loading}
-        totalRecords={totalRecords}
+        totalRecords={selectedSiteId && selectedSiteId !== 'ALL' ? sites.filter((s) => s.id === selectedSiteId).length : totalRecords}
         page={page}
         pageSize={pageSize}
         onPageChange={setPage}
@@ -1186,6 +1291,7 @@ export default function SitesMasterPage() {
                     onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] bg-white focus:outline-none focus:border-[#1E63C4]"
                   >
+                    <option value="">Select Status</option>
                     <option value="ACTIVE">ACTIVE</option>
                     <option value="INACTIVE">INACTIVE</option>
                   </select>
@@ -1252,6 +1358,27 @@ export default function SitesMasterPage() {
                   }}
                   className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                 />
+              </div>
+
+              {/* Global Site Designation */}
+              <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-md">
+                <div className="flex items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="isGlobalSiteToggle"
+                    checked={formData.is_global}
+                    onChange={(e) => setFormData({ ...formData, is_global: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 rounded border-amber-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                  />
+                  <div>
+                    <label htmlFor="isGlobalSiteToggle" className="font-bold text-amber-900 cursor-pointer flex items-center gap-1.5">
+                      <span>👑 Designate as Global Site (Central Hub / HQ)</span>
+                    </label>
+                    <p className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
+                      Only one site can be designated as Global Site. Indents created by sub-sites will route to this site for review and Purchase Order (PO) creation.
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8] shrink-0">
@@ -1323,6 +1450,54 @@ export default function SitesMasterPage() {
 
                 {/* List Body */}
                 <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                  {/* Multi-Warehouse Active Control Toolbar */}
+                  <div className="bg-slate-100/90 px-4 py-2.5 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                        <Sliders className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Active Warehouses:</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full font-bold text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span>
+                          {siteWarehouses.filter((w) => isWarehouseActive(w.id)).length} of {siteWarehouses.length} Active in {activeWhSite.name}
+                        </span>
+                      </span>
+                      <span className="text-slate-500 text-[11px]">
+                        • {activeWarehouseIds.length} active globally across all sites
+                      </span>
+                    </div>
+
+                    <div className="flex items-center flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAllWarehousesActiveInSite(activeWhSite.id, true)}
+                        className="px-2.5 py-1 bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-400 text-slate-700 hover:text-emerald-700 rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                        title="Make all warehouses in this site active"
+                      >
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span>Make All Active (This Site)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllWarehousesActiveGlobally(true)}
+                        className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                        title="Make all warehouses across all sites active"
+                      >
+                        <Globe className="w-3 h-3 text-blue-600" />
+                        <span>Make All Active (All Sites)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllWarehousesActiveInSite(activeWhSite.id, false)}
+                        className="px-2 py-1 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded text-xs font-medium transition-colors cursor-pointer"
+                        title="Deactivate all warehouses in this site"
+                      >
+                        <span>Deactivate This Site</span>
+                      </button>
+                    </div>
+                  </div>
+
                   {whSuccessMessage && (
                     <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-xs font-semibold flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1353,7 +1528,7 @@ export default function SitesMasterPage() {
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {siteWarehouses.map((wh) => {
-                        const isSelectedWh = selectedWarehouseId === wh.id;
+                        const isSelectedWh = isWarehouseActive(wh.id);
                         const partnerCount = Array.isArray(wh.linked_partners) ? wh.linked_partners.length : 0;
                         const approvalCount = Array.isArray(wh.pre_approval_params) ? wh.pre_approval_params.length : 0;
                         const nomCount = Array.isArray(wh.nomenclature) ? wh.nomenclature.length : 0;
@@ -1365,13 +1540,17 @@ export default function SitesMasterPage() {
                             key={wh.id}
                             className={`p-4 rounded-xl border transition-all ${
                               isSelectedWh
-                                ? 'bg-amber-50/50 border-amber-300 shadow-sm'
+                                ? 'bg-emerald-50/30 border-emerald-400 shadow-sm ring-1 ring-emerald-300/50'
                                 : 'bg-white border-slate-200 hover:border-blue-300 hover:shadow-xs'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-3 mb-2.5">
                               <div className="flex items-center gap-2.5">
-                                <div className="p-2 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+                                <div className={`p-2 rounded-lg border ${
+                                  isSelectedWh
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                                }`}>
                                   <WarehouseIcon className="w-4 h-4" />
                                 </div>
                                 <div>
@@ -1385,6 +1564,12 @@ export default function SitesMasterPage() {
                                     <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800">
                                       {wh.type}
                                     </span>
+                                    {isSelectedWh && (
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                        <span>ACTIVE</span>
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-slate-400">
                                     Site: {activeWhSite.name} ({activeWhSite.code})
@@ -1488,23 +1673,24 @@ export default function SitesMasterPage() {
                             <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedSiteId(activeWhSite.id);
-                                  setSelectedWarehouseId(isSelectedWh ? 'ALL' : wh.id);
-                                }}
-                                className={`px-2.5 py-1 rounded text-xs font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
+                                onClick={() => toggleWarehouseActive(wh.id, activeWhSite.id)}
+                                className={`px-3 py-1.5 rounded text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${
                                   isSelectedWh
-                                    ? 'bg-amber-600 text-white border-amber-600'
-                                    : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 ring-2 ring-emerald-200'
+                                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
                                 }`}
+                                title={isSelectedWh ? 'Click to deactivate this warehouse' : 'Click to make this warehouse active'}
                               >
                                 {isSelectedWh ? (
                                   <>
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>Active Global WH</span>
+                                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    <span>Active Warehouse</span>
                                   </>
                                 ) : (
-                                  <span>Set Active Warehouse</span>
+                                  <>
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Set Active Warehouse</span>
+                                  </>
                                 )}
                               </button>
 
@@ -1723,6 +1909,7 @@ export default function SitesMasterPage() {
                               onChange={(e) => setWhFormData({ ...whFormData, type: e.target.value })}
                               className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                             >
+                              <option value="">Select yard / storage type</option>
                               <option value="FG_YARD">Finished Goods Yard</option>
                               <option value="RAW_MATERIAL">Raw Material Yard</option>
                               <option value="SCRAP_YARD">Scrap Yard</option>

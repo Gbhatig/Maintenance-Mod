@@ -63,12 +63,12 @@ export default function LiveInventoryPage() {
   const [adjustFormData, setAdjustFormData] = useState({
     item_id: '',
     warehouse_id: '',
-    stage: 'RM',
-    current_stock: 0,
-    booked: 0,
-    subcon_qty: 0,
-    reorder_level: 100,
-    max_level: 1000,
+    stage: '',
+    current_stock: '' as any,
+    booked: '' as any,
+    subcon_qty: '' as any,
+    reorder_level: '' as any,
+    max_level: '' as any,
   });
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
@@ -88,7 +88,7 @@ export default function LiveInventoryPage() {
       params.append('stage', stageTab);
       if (selectedWarehouse && selectedWarehouse !== 'ALL') {
         params.append('warehouse_id', selectedWarehouse);
-      } else if (activeSiteId) {
+      } else if (activeSiteId && activeSiteId !== 'ALL') {
         params.append('site_id', activeSiteId);
       }
       if (searchQuery.trim()) {
@@ -109,9 +109,10 @@ export default function LiveInventoryPage() {
 
   const fetchPrerequisites = async () => {
     try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
       const [itRes, whRes] = await Promise.all([
-        fetch('/api/v1/items?page_size=100'),
-        fetch('/api/v1/warehouses'),
+        fetch(`/api/v1/items?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
+        fetch(`/api/v1/warehouses${siteQuery ? `?${siteQuery}` : ''}`),
       ]);
       if (itRes.ok) setItemsCatalog((await itRes.json()).data || []);
       if (whRes.ok) setWarehousesList((await whRes.json()).data || []);
@@ -122,7 +123,7 @@ export default function LiveInventoryPage() {
 
   useEffect(() => {
     fetchPrerequisites();
-  }, []);
+  }, [activeSiteId]);
 
   useEffect(() => {
     fetchInventory();
@@ -130,7 +131,7 @@ export default function LiveInventoryPage() {
 
   const handleExportCSV = () => {
     if (inventory.length === 0) {
-      showNotification('No inventory data to export', 'error');
+      showNotification('No inventory data to export for selected site', 'error');
       return;
     }
 
@@ -166,12 +167,14 @@ export default function LiveInventoryPage() {
       r.is_reorder ? '"LOW STOCK"' : '"NORMAL"',
     ]);
 
+    const timestamp = new Date().toISOString().split('T')[0];
+    const siteSuffix = activeSiteId && activeSiteId !== 'ALL' ? `_${activeSiteId}` : '';
     const csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `Live_Inventory_${stageTab}_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `Live_Inventory_${stageTab}${siteSuffix}_${timestamp}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -180,12 +183,38 @@ export default function LiveInventoryPage() {
 
   const handleSaveStock = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!adjustFormData.item_id) {
+      showNotification('Please select an item', 'error');
+      return;
+    }
+    if (!adjustFormData.warehouse_id) {
+      showNotification('Please select a target warehouse', 'error');
+      return;
+    }
+    if (!adjustFormData.stage) {
+      showNotification('Please select a stage', 'error');
+      return;
+    }
+    if (adjustFormData.current_stock === '' || isNaN(parseFloat(adjustFormData.current_stock as any))) {
+      showNotification('Please enter a valid stock quantity', 'error');
+      return;
+    }
+
     setSubmittingAdjust(true);
     try {
+      const payload = {
+        ...adjustFormData,
+        current_stock: parseFloat(adjustFormData.current_stock as any) || 0,
+        booked: parseFloat(adjustFormData.booked as any) || 0,
+        subcon_qty: parseFloat(adjustFormData.subcon_qty as any) || 0,
+        reorder_level: parseFloat(adjustFormData.reorder_level as any) || 0,
+        max_level: parseFloat(adjustFormData.max_level as any) || 0,
+      };
+
       const res = await fetch('/api/v1/live-inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(adjustFormData),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -308,14 +337,14 @@ export default function LiveInventoryPage() {
           <button
             onClick={() => {
               setAdjustFormData({
-                item_id: itemsCatalog[0]?.id || '',
-                warehouse_id: warehousesList[0]?.id || '',
-                stage: stageTab,
-                current_stock: 100,
-                booked: 0,
-                subcon_qty: 0,
-                reorder_level: 50,
-                max_level: 1000,
+                item_id: '',
+                warehouse_id: '',
+                stage: '',
+                current_stock: '' as any,
+                booked: '' as any,
+                subcon_qty: '' as any,
+                reorder_level: '' as any,
+                max_level: '' as any,
               });
               setIsAdjustModalOpen(true);
             }}
@@ -417,14 +446,14 @@ export default function LiveInventoryPage() {
                         type="button"
                         onClick={() => {
                           setAdjustFormData({
-                            item_id: itemsCatalog[0]?.id || '',
-                            warehouse_id: warehousesList[0]?.id || '',
-                            stage: stageTab,
-                            current_stock: 100,
-                            booked: 0,
-                            subcon_qty: 0,
-                            reorder_level: 50,
-                            max_level: 1000,
+                            item_id: '',
+                            warehouse_id: '',
+                            stage: '',
+                            current_stock: '' as any,
+                            booked: '' as any,
+                            subcon_qty: '' as any,
+                            reorder_level: '' as any,
+                            max_level: '' as any,
                           });
                           setIsAdjustModalOpen(true);
                         }}
@@ -532,6 +561,7 @@ export default function LiveInventoryPage() {
                     onChange={(e) => setAdjustFormData({ ...adjustFormData, warehouse_id: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Warehouse</option>
                     {warehousesList.map((wh) => (
                       <option key={wh.id} value={wh.id}>
                         {wh.name}
@@ -543,10 +573,12 @@ export default function LiveInventoryPage() {
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Stage *</label>
                   <select
+                    required
                     value={adjustFormData.stage}
                     onChange={(e) => setAdjustFormData({ ...adjustFormData, stage: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-semibold"
                   >
+                    <option value="">Select Stage</option>
                     <option value="RM">Raw Material (RM)</option>
                     <option value="WIP">Work In Progress (WIP)</option>
                     <option value="FG">Finished Goods (FG)</option>
@@ -557,14 +589,16 @@ export default function LiveInventoryPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Current Stock Quantity</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Current Stock Quantity <span className="text-rose-500">*</span>
+                  </label>
                   <input
                     type="number"
                     step="any"
                     required
-                    value={adjustFormData.current_stock}
+                    value={adjustFormData.current_stock ?? ''}
                     onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, current_stock: parseFloat(e.target.value) || 0 })
+                      setAdjustFormData({ ...adjustFormData, current_stock: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
                     }
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
@@ -575,9 +609,9 @@ export default function LiveInventoryPage() {
                   <input
                     type="number"
                     step="any"
-                    value={adjustFormData.booked}
+                    value={adjustFormData.booked ?? ''}
                     onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, booked: parseFloat(e.target.value) || 0 })
+                      setAdjustFormData({ ...adjustFormData, booked: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
                     }
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
@@ -590,9 +624,9 @@ export default function LiveInventoryPage() {
                   <input
                     type="number"
                     step="any"
-                    value={adjustFormData.reorder_level}
+                    value={adjustFormData.reorder_level ?? ''}
                     onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, reorder_level: parseFloat(e.target.value) || 0 })
+                      setAdjustFormData({ ...adjustFormData, reorder_level: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
                     }
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />
@@ -603,9 +637,9 @@ export default function LiveInventoryPage() {
                   <input
                     type="number"
                     step="any"
-                    value={adjustFormData.max_level}
+                    value={adjustFormData.max_level ?? ''}
                     onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, max_level: parseFloat(e.target.value) || 0 })
+                      setAdjustFormData({ ...adjustFormData, max_level: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
                     }
                     className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
                   />

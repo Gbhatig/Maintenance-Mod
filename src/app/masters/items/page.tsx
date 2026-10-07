@@ -120,6 +120,8 @@ export default function ItemsMasterPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [itemGroups, setItemGroups] = useState<ItemGroup[]>([]);
   const [sites, setSites] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
+  const [isOtherVendor, setIsOtherVendor] = useState(false);
   const [selectedSiteId, setSelectedSiteId] = useState<string>(activeSiteId || 'ALL');
 
   // Sync selectedSiteId with global SiteContext
@@ -131,14 +133,20 @@ export default function ItemsMasterPage() {
     }
   }, [activeSiteId]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'items' | 'item_groups'>('items');
+  const [activeTab, setActiveTab] = useState<'items' | 'item_groups'>('item_groups');
+  const [activeSubTab, setActiveSubTab] = useState<'site' | 'all'>('site');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState('');
   const [showFilterBar, setShowFilterBar] = useState(false);
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [sortColumn, setSortColumn] = useState<string>('created_at');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [groupSortColumn, setGroupSortColumn] = useState<string>('created_at');
+  const [groupSortDirection, setGroupSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [columnSearchOpen, setColumnSearchOpen] = useState<Record<string, boolean>>({});
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
 
   // Customize Table View Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -148,9 +156,32 @@ export default function ItemsMasterPage() {
   const [editingColKey, setEditingColKey] = useState<string | null>(null);
   const [editingColLabel, setEditingColLabel] = useState('');
 
-  // More Options Menu State
+  // Menus State
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
+  const [openActionRowId, setOpenActionRowId] = useState<string | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  const actionMenuRef = useRef<HTMLDivElement>(null);
+
+  // Close menus when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
+        setIsNewMenuOpen(false);
+      }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+        setOpenActionRowId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
 
   // Modal State for Add / Edit Item
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
@@ -162,14 +193,14 @@ export default function ItemsMasterPage() {
     description: '',
     item_group_id: '',
     site_id: '',
-    unit: 'Pcs',
+    unit: '',
     alt_uom: '',
-    uom_conversion: 1,
+    uom_conversion: '' as any,
     uom_relation: '',
-    item_type: 'RAW_MATERIAL',
-    inward_tolerance: 0,
+    item_type: '',
+    inward_tolerance: '' as any,
     hsn_sac_code: '',
-    gst_rate: 18,
+    gst_rate: '' as any,
     linked_partners: '',
     subcontracted: false,
     groupAttributesValues: {} as Record<string, string>,
@@ -187,7 +218,7 @@ export default function ItemsMasterPage() {
     name: '',
     description: '',
     profile: '',
-    item_type: 'RM',
+    item_type: '',
     unit: '',
     site_id: '',
     mandatory_expiry: false,
@@ -195,7 +226,7 @@ export default function ItemsMasterPage() {
     set_swappable: false,
     purchase_category: '',
     sale_category: '',
-    tolerance: 0,
+    tolerance: '' as any,
   });
   const [groupAttributes, setGroupAttributes] = useState<GroupAttribute[]>([
     { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
@@ -204,12 +235,19 @@ export default function ItemsMasterPage() {
   const [groupFormErrors, setGroupFormErrors] = useState<Record<string, string>>({});
   const [submittingGroup, setSubmittingGroup] = useState(false);
 
-  // Modal State for CSV Import
+  // Modal State for CSV Import (Items)
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreviewData, setImportPreviewData] = useState<any[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+
+  // Modal State for CSV Import (Item Groups)
+  const [isGroupImportModalOpen, setIsGroupImportModalOpen] = useState(false);
+  const [groupImportFile, setGroupImportFile] = useState<File | null>(null);
+  const [groupImportPreviewData, setGroupImportPreviewData] = useState<any[]>([]);
+  const [groupImportError, setGroupImportError] = useState<string | null>(null);
+  const [groupImporting, setGroupImporting] = useState(false);
 
   // Delete Confirmation Modal State
   const [deleteConfirmation, setDeleteConfirmation] = useState<{
@@ -217,11 +255,13 @@ export default function ItemsMasterPage() {
     ids: string[];
     title: string;
     message: string;
+    entityType?: 'items' | 'groups';
   }>({
     isOpen: false,
     ids: [],
     title: '',
     message: '',
+    entityType: 'items',
   });
 
   // Success / Alert banner
@@ -285,6 +325,18 @@ export default function ItemsMasterPage() {
     }
   };
 
+  const fetchVendors = async () => {
+    try {
+      const res = await fetch('/api/v1/vendors');
+      if (res.ok) {
+        const json = await res.json();
+        setVendors(json.data || []);
+      }
+    } catch (err) {
+      console.error('Fetch vendors error:', err);
+    }
+  };
+
   const fetchItems = async () => {
     setLoading(true);
     try {
@@ -321,6 +373,7 @@ export default function ItemsMasterPage() {
   useEffect(() => {
     fetchItemGroups();
     fetchSites();
+    fetchVendors();
   }, []);
 
   useEffect(() => {
@@ -433,16 +486,144 @@ export default function ItemsMasterPage() {
     }
   };
 
+  // Format date/time matching table spec: e.g. "31 Aug 2026 17:38"
+  const formatDateTimeDisplay = (isoStr?: string) => {
+    if (!isoStr) return '-';
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '-';
+      const day = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+      const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+      return `${day} ${time}`;
+    } catch {
+      return '-';
+    }
+  };
+
+  const handleSortGroup = (col: string) => {
+    if (groupSortColumn === col) {
+      setGroupSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setGroupSortColumn(col);
+      setGroupSortDirection('asc');
+    }
+  };
+
+  const toggleColumnSearch = (colKey: string) => {
+    setColumnSearchOpen((prev) => ({
+      ...prev,
+      [colKey]: !prev[colKey],
+    }));
+  };
+
+  // Handle "Use Default Group" from + NEW dropdown (Image 2)
+  const handleUseDefaultGroup = () => {
+    setIsNewMenuOpen(false);
+    setEditingGroupId(null);
+    const activeSiteObj = sites.find((s) => s.id === selectedSiteId) || (sites.length > 0 ? sites[0] : null);
+    setGroupFormData({
+      code: 'GRP_DEFAULT',
+      name: 'Standard Production Group',
+      description: 'Default WIP item group with standard tolerances',
+      profile: 'General',
+      item_type: 'WIP',
+      unit: 'pc',
+      site_id: activeSiteObj?.id || '',
+      mandatory_expiry: false,
+      set_nomenclature: false,
+      set_swappable: false,
+      purchase_category: '',
+      sale_category: '',
+      tolerance: 0,
+    });
+    setGroupAttributes([
+      { name: 'Grade', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: true },
+      { name: 'Length', type: 'Number', derived: false, precision: '2', values: [], required: false, productAttribute: true },
+    ]);
+    setShowPurchaseSaleConfig(false);
+    setGroupFormErrors({});
+    setShowGroupForm(true);
+  };
+
+  // Handle "Copy Item Group" from row ⋮ dropdown (Image 3)
+  const handleDuplicateGroup = (group: ItemGroup) => {
+    setOpenActionRowId(null);
+    setEditingGroupId(null);
+    const activeSiteObj = sites.find((s) => s.id === selectedSiteId) || (sites.length > 0 ? sites[0] : null);
+    setGroupFormData({
+      code: `${group.code || ''}_COPY`,
+      name: `${group.name || ''} (Copy)`,
+      description: group.description || '',
+      profile: group.profile || '',
+      item_type: group.item_type || 'WIP',
+      unit: group.unit || 'pc',
+      site_id: group.site_id || activeSiteObj?.id || '',
+      mandatory_expiry: Boolean(group.mandatory_expiry),
+      set_nomenclature: Boolean(group.set_nomenclature),
+      set_swappable: Boolean(group.set_swappable),
+      purchase_category: group.purchase_category || '',
+      sale_category: group.sale_category || '',
+      tolerance: group.tolerance || 0,
+    });
+    setGroupAttributes(
+      group.attributes && Array.isArray(group.attributes) && group.attributes.length > 0
+        ? JSON.parse(JSON.stringify(group.attributes))
+        : [{ name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false }]
+    );
+    setShowPurchaseSaleConfig(Boolean(group.purchase_category || group.sale_category || group.tolerance));
+    setGroupFormErrors({});
+    setShowGroupForm(true);
+  };
+
   // 1. CSV EXPORT (Real dynamic browser download)
   const handleExportCSV = () => {
+    const timestamp = new Date().toISOString().split('T')[0];
+    const siteSuffix = selectedSiteId && selectedSiteId !== 'ALL' ? `_${selectedSiteId}` : '';
+
+    if (activeTab === 'item_groups') {
+      const groupsToExport = filteredItemGroups;
+      if (groupsToExport.length === 0) {
+        showNotification('No item groups available to export for selected site', 'error');
+        return;
+      }
+
+      const headers = ['Group Code', 'Group Name', 'Item Type', 'Unit', 'Site', 'Tolerance', 'Items Count', 'Description'].map((c) => `"${c}"`).join(',');
+      const rows = groupsToExport.map((g) => [
+        `"${g.code || ''}"`,
+        `"${(g.name || '').replace(/"/g, '""')}"`,
+        `"${g.item_type || ''}"`,
+        `"${g.unit || ''}"`,
+        `"${g.site?.name ? `${g.site.name} (${g.site.code})` : 'All Sites'}"`,
+        `"${g.tolerance ? `±${g.tolerance}%` : '0%'}"`,
+        g.items_count || 0,
+        `"${(g.description || '').replace(/"/g, '""')}"`,
+      ].join(','));
+
+      const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `item_groups_export${siteSuffix}_${timestamp}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showNotification(`Exported ${groupsToExport.length} item groups to CSV`);
+      return;
+    }
+
     const activeColumns = columns.filter((c) => c.visible);
-    const exportItems =
+    let exportItems =
       selectedRowIds.length > 0
         ? items.filter((i) => selectedRowIds.includes(i.id))
         : items;
 
+    // Enforce site-specific export: only export items matching selected site
+    if (selectedSiteId && selectedSiteId !== 'ALL') {
+      exportItems = exportItems.filter((i) => i.site_id === selectedSiteId);
+    }
+
     if (exportItems.length === 0) {
-      showNotification('No items available to export', 'error');
+      showNotification('No items available to export for selected site', 'error');
       return;
     }
 
@@ -509,8 +690,7 @@ export default function ItemsMasterPage() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    const timestamp = new Date().toISOString().split('T')[0];
-    link.setAttribute('download', `items_export_${timestamp}.csv`);
+    link.setAttribute('download', `items_export${siteSuffix}_${timestamp}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -656,9 +836,147 @@ export default function ItemsMasterPage() {
     }
   };
 
+  // Download Sample Template CSV for Item Groups
+  const handleDownloadGroupTemplate = () => {
+    const headers = [
+      'Group Code',
+      'Group Name',
+      'Item Type',
+      'Unit',
+      'Site Code / ID',
+      'Description',
+      'Tolerance',
+    ].join(',');
+
+    const sampleRows = [
+      ['RM-ST', 'Structural Steel', 'RAW_MATERIAL', 'Kg', selectedSiteId && selectedSiteId !== 'ALL' ? selectedSiteId : '', 'Raw steel beams and angles', '5'],
+      ['FAST', 'Fasteners & Bolts', 'RAW_MATERIAL', 'Pcs', selectedSiteId && selectedSiteId !== 'ALL' ? selectedSiteId : '', 'Bolts, nuts, washers', '2'],
+    ]
+      .map((row) => row.map((val) => `"${val}"`).join(','))
+      .join('\n');
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, sampleRows].join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csvContent));
+    link.setAttribute('download', 'item_groups_import_template.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showNotification('Sample item groups template downloaded');
+  };
+
+  const handleGroupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGroupImportFile(file);
+    setGroupImportError(null);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const text = evt.target?.result as string;
+        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        if (lines.length < 2) {
+          setGroupImportError('CSV must have a header row and at least 1 data row.');
+          return;
+        }
+
+        const parseLine = (line: string) => {
+          const result = [];
+          let current = '';
+          let inQuotes = false;
+          for (let i = 0; i < line.length; i++) {
+            const char = line[i];
+            if (char === '"' && line[i + 1] === '"') {
+              current += '"';
+              i++;
+            } else if (char === '"') {
+              inQuotes = !inQuotes;
+            } else if (char === ',' && !inQuotes) {
+              result.push(current.trim());
+              current = '';
+            } else {
+              current += char;
+            }
+          }
+          result.push(current.trim());
+          return result;
+        };
+
+        const headers = parseLine(lines[0]);
+        const parsedRows = [];
+        for (let i = 1; i < lines.length; i++) {
+          const vals = parseLine(lines[i]);
+          if (vals.length === 0 || vals.every((v) => !v)) continue;
+          const rowObj: any = {};
+          headers.forEach((h, idx) => {
+            rowObj[h] = vals[idx] || '';
+          });
+          // Default to selected site if none provided in row
+          if (!rowObj['Site Code / ID'] && !rowObj['site_id'] && selectedSiteId && selectedSiteId !== 'ALL') {
+            rowObj['site_id'] = selectedSiteId;
+          }
+          parsedRows.push(rowObj);
+        }
+
+        setGroupImportPreviewData(parsedRows);
+      } catch (err: any) {
+        setGroupImportError(`Failed to parse CSV file: ${err.message}`);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmGroupImport = async () => {
+    if (groupImportPreviewData.length === 0) {
+      setGroupImportError('No valid data rows found in CSV');
+      return;
+    }
+
+    setGroupImporting(true);
+    setGroupImportError(null);
+    try {
+      const res = await fetch('/api/v1/item-groups/bulk-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groups: groupImportPreviewData }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Item group import failed');
+      }
+
+      showNotification(`Successfully imported ${data.importedCount} item groups!`);
+      setIsGroupImportModalOpen(false);
+      setGroupImportFile(null);
+      setGroupImportPreviewData([]);
+      await Promise.all([fetchItemGroups(), fetchItems()]);
+    } catch (err: any) {
+      setGroupImportError(err.message || 'Error importing CSV');
+    } finally {
+      setGroupImporting(false);
+    }
+  };
+
   // 3. BULK DELETE & SINGLE DELETE
   const handleOpenBulkDelete = () => {
     setIsMoreMenuOpen(false);
+    if (activeTab === 'item_groups') {
+      if (selectedGroupIds.length === 0) {
+        showNotification('Please select item groups using the checkboxes first', 'error');
+        return;
+      }
+      setDeleteConfirmation({
+        isOpen: true,
+        ids: selectedGroupIds,
+        title: `Delete ${selectedGroupIds.length} Item Group(s)`,
+        message: `Are you sure you want to delete these ${selectedGroupIds.length} selected item group(s)? Note: Groups with linked items cannot be deleted.`,
+        entityType: 'groups',
+      });
+      return;
+    }
+
     if (selectedRowIds.length === 0) {
       showNotification('Please select items using the checkboxes first', 'error');
       return;
@@ -668,6 +986,7 @@ export default function ItemsMasterPage() {
       ids: selectedRowIds,
       title: `Delete ${selectedRowIds.length} Items`,
       message: `Are you sure you want to delete these ${selectedRowIds.length} selected items? This action cannot be undone.`,
+      entityType: 'items',
     });
   };
 
@@ -677,11 +996,44 @@ export default function ItemsMasterPage() {
       ids: [item.id],
       title: `Delete Item: ${item.name}`,
       message: `Are you sure you want to delete "${item.name}" (${item.item_code})?`,
+      entityType: 'items',
     });
   };
 
   const handleExecuteDelete = async () => {
     try {
+      if (deleteConfirmation.entityType === 'groups') {
+        let deletedCount = 0;
+        const failedErrors: string[] = [];
+
+        for (const groupId of deleteConfirmation.ids) {
+          try {
+            const res = await fetch(`/api/v1/item-groups/${groupId}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (res.ok) {
+              deletedCount++;
+            } else {
+              failedErrors.push(data.error?.message || `Group ID ${groupId} failed`);
+            }
+          } catch (e: any) {
+            failedErrors.push(e.message || `Group ID ${groupId} failed`);
+          }
+        }
+
+        if (deletedCount > 0) {
+          showNotification(`Deleted ${deletedCount} item group(s) successfully`);
+          setSelectedGroupIds((prev) => prev.filter((id) => !deleteConfirmation.ids.includes(id)));
+        }
+        if (failedErrors.length > 0) {
+          showNotification(`Some groups could not be deleted: ${failedErrors.join('; ')}`, 'error');
+        }
+
+        setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '', entityType: 'items' });
+        await Promise.all([fetchItems(), fetchItemGroups()]);
+        return;
+      }
+
+      // Default: bulk delete items
       const res = await fetch('/api/v1/items/bulk-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -694,7 +1046,7 @@ export default function ItemsMasterPage() {
 
       showNotification(`Deleted ${deleteConfirmation.ids.length} item(s) successfully`);
       setSelectedRowIds((prev) => prev.filter((id) => !deleteConfirmation.ids.includes(id)));
-      setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '' });
+      setDeleteConfirmation({ isOpen: false, ids: [], title: '', message: '', entityType: 'items' });
       await Promise.all([fetchItems(), fetchItemGroups()]);
     } catch (err: any) {
       showNotification(err.message, 'error');
@@ -704,7 +1056,7 @@ export default function ItemsMasterPage() {
   // 4. ADD / EDIT / DUPLICATE ITEM
   const handleOpenCreateItem = () => {
     setEditingItemId(null);
-    const targetGroup = (selectedGroupFilter && itemGroups.find((g) => g.id === selectedGroupFilter)) || itemGroups[0];
+    const targetGroup = selectedGroupFilter ? itemGroups.find((g) => g.id === selectedGroupFilter) : null;
     const initialGroupAttrs: Record<string, string> = {};
     if (targetGroup?.attributes && Array.isArray(targetGroup.attributes)) {
       targetGroup.attributes.forEach((a) => {
@@ -712,36 +1064,28 @@ export default function ItemsMasterPage() {
       });
     }
 
-    let linkedItemType = 'RAW_MATERIAL';
-    if (targetGroup?.item_type) {
-      const raw = targetGroup.item_type.toUpperCase();
-      if (raw === 'RM' || raw === 'RAW_MATERIAL') linkedItemType = 'RAW_MATERIAL';
-      else if (raw === 'MANUFACTURED' || raw === 'FG') linkedItemType = 'MANUFACTURED';
-      else if (raw === 'TRADING') linkedItemType = 'TRADING';
-      else if (raw === 'SERVICE') linkedItemType = 'SERVICE';
-    }
-
     setItemFormData({
-      item_code: targetGroup?.code ? `${targetGroup.code}-` : '',
+      item_code: '',
       name: '',
       short_name: '',
       description: '',
-      item_group_id: targetGroup?.id || '',
-      site_id: targetGroup?.site_id || (selectedSiteId !== 'ALL' ? selectedSiteId : sites[0]?.id || ''),
-      unit: targetGroup?.unit || 'Pcs',
+      item_group_id: '',
+      site_id: '',
+      unit: '',
       alt_uom: '',
-      uom_conversion: 1,
+      uom_conversion: '' as any,
       uom_relation: '',
-      item_type: linkedItemType,
-      inward_tolerance: targetGroup?.tolerance || 0,
+      item_type: '',
+      inward_tolerance: '' as any,
       hsn_sac_code: '',
-      gst_rate: 18,
+      gst_rate: '' as any,
       linked_partners: '',
       subcontracted: false,
       groupAttributesValues: initialGroupAttrs,
       attributesList: [{ key: '', value: '' }],
     });
     setItemFormErrors({});
+    setIsOtherVendor(false);
     setIsItemModalOpen(true);
   };
 
@@ -787,6 +1131,10 @@ export default function ItemsMasterPage() {
       groupAttributesValues: groupAttrsVal,
       attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
+    const isKnownVendor = vendors.some(
+      (v) => v.name?.toLowerCase().trim() === (item.linked_partners || '').toLowerCase().trim()
+    );
+    setIsOtherVendor(Boolean(item.linked_partners && !isKnownVendor));
     setItemFormErrors({});
     setIsItemModalOpen(true);
   };
@@ -831,6 +1179,10 @@ export default function ItemsMasterPage() {
       groupAttributesValues: groupAttrsVal,
       attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
+    const isKnownVendor = vendors.some(
+      (v) => v.name?.toLowerCase().trim() === (item.linked_partners || '').toLowerCase().trim()
+    );
+    setIsOtherVendor(Boolean(item.linked_partners && !isKnownVendor));
     setItemFormErrors({});
     setIsItemModalOpen(true);
   };
@@ -843,6 +1195,8 @@ export default function ItemsMasterPage() {
     if (!itemFormData.name.trim()) errors.name = 'Item Name is required';
     if (!itemFormData.item_group_id) errors.item_group_id = 'Item Group is required';
     if (!itemFormData.unit.trim()) errors.unit = 'Unit is required';
+    if (!itemFormData.item_type) errors.item_type = 'Item Type is required';
+    if (!itemFormData.site_id) errors.site_id = 'Site is required';
 
     // Validate required group attributes
     const currentGroup = itemGroups.find((g) => g.id === itemFormData.item_group_id);
@@ -935,15 +1289,15 @@ export default function ItemsMasterPage() {
       name: '',
       description: '',
       profile: '',
-      item_type: 'RM',
+      item_type: '',
       unit: '',
-      site_id: selectedSiteId !== 'ALL' ? selectedSiteId : '',
+      site_id: '',
       mandatory_expiry: false,
       set_nomenclature: false,
       set_swappable: false,
       purchase_category: '',
       sale_category: '',
-      tolerance: 0,
+      tolerance: '' as any,
     });
     setGroupAttributes([
       { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
@@ -980,31 +1334,30 @@ export default function ItemsMasterPage() {
     setShowGroupForm(true);
   };
 
-  const handleDeleteGroup = async (group: ItemGroup) => {
+  const handleDeleteGroup = (group: ItemGroup) => {
     if (group.items_count && group.items_count > 0) {
       showNotification(`Cannot delete "${group.name}": ${group.items_count} items still linked to this group.`, 'error');
       return;
     }
-    if (!confirm(`Are you sure you want to delete item group "${group.name}" (${group.code})?`)) return;
-    try {
-      const res = await fetch(`/api/v1/item-groups/${group.id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok) {
-        showNotification(data.error?.message || 'Failed to delete item group', 'error');
-        return;
-      }
-      showNotification('Item group deleted successfully');
-      fetchItemGroups();
-    } catch (err: any) {
-      showNotification(err.message || 'Error deleting item group', 'error');
-    }
+    setDeleteConfirmation({
+      isOpen: true,
+      ids: [group.id],
+      title: `Delete Item Group: ${group.name}`,
+      message: `Are you sure you want to delete item group "${group.name}" (${group.code})? This will deactivate the group from the master catalog.`,
+      entityType: 'groups',
+    });
   };
 
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setGroupFormErrors({});
-    if (!groupFormData.name.trim()) {
-      setGroupFormErrors({ name: 'Title is required' });
+    const grpErrors: Record<string, string> = {};
+    if (!groupFormData.name.trim()) grpErrors.name = 'Item Group Name is required';
+    if (!groupFormData.code?.trim()) grpErrors.code = 'Group Code is required';
+    if (!groupFormData.site_id) grpErrors.site_id = 'Site is required';
+
+    if (Object.keys(grpErrors).length > 0) {
+      setGroupFormErrors(grpErrors);
       return;
     }
 
@@ -1037,9 +1390,9 @@ export default function ItemsMasterPage() {
       setIsGroupModalOpen(false);
       setEditingGroupId(null);
       setGroupFormData({
-        code: '', name: '', description: '', profile: '', item_type: 'RM', unit: '',
+        code: '', name: '', description: '', profile: '', item_type: '', unit: '',
         site_id: '', mandatory_expiry: false, set_nomenclature: false, set_swappable: false,
-        purchase_category: '', sale_category: '', tolerance: 0,
+        purchase_category: '', sale_category: '', tolerance: '' as any,
       });
       setGroupAttributes([
         { name: '', type: 'Text', derived: false, precision: '-', values: [], required: false, productAttribute: false },
@@ -1059,20 +1412,94 @@ export default function ItemsMasterPage() {
 
   const visibleColumns = columns.filter((c) => c.visible);
 
-  const filteredItemGroups = itemGroups.filter((g) => {
-    if (selectedSiteId && selectedSiteId !== 'ALL' && g.site_id && g.site_id !== selectedSiteId) {
-      return false;
+  const activeSiteObj = sites.find((s) => s.id === selectedSiteId) || (sites.length > 0 ? sites[0] : null);
+  const activeSiteDisplayName = activeSiteObj?.name || 'Transmission Tower';
+
+  const siteItemGroups = itemGroups.filter((g) => !activeSiteObj || !g.site_id || g.site_id === activeSiteObj.id);
+  const siteItems = items.filter((i) => !activeSiteObj || !i.site_id || i.site_id === activeSiteObj.id);
+
+  const filteredItemGroups = React.useMemo(() => {
+    let result = activeSubTab === 'site' ? siteItemGroups : itemGroups;
+
+    if (selectedSiteId && selectedSiteId !== 'ALL') {
+      result = result.filter((g) => !g.site_id || g.site_id === selectedSiteId);
     }
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      (g.name && g.name.toLowerCase().includes(q)) ||
-      (g.code && g.code.toLowerCase().includes(q)) ||
-      (g.item_type && g.item_type.toLowerCase().includes(q)) ||
-      (g.profile && g.profile.toLowerCase().includes(q)) ||
-      (g.unit && g.unit.toLowerCase().includes(q))
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(
+        (g) =>
+          (g.name && g.name.toLowerCase().includes(q)) ||
+          (g.code && g.code.toLowerCase().includes(q)) ||
+          (g.item_type && g.item_type.toLowerCase().includes(q)) ||
+          (g.profile && g.profile.toLowerCase().includes(q)) ||
+          (g.unit && g.unit.toLowerCase().includes(q))
+      );
+    }
+
+    // Column Filters
+    if (columnFilters.details) {
+      const q = columnFilters.details.toLowerCase();
+      result = result.filter((g) => ((g.code || '') + ' ' + (g.name || '')).toLowerCase().includes(q));
+    }
+    if (columnFilters.type) {
+      const q = columnFilters.type.toLowerCase();
+      result = result.filter((g) => (g.item_type || '').toLowerCase().includes(q));
+    }
+    if (columnFilters.unit) {
+      const q = columnFilters.unit.toLowerCase();
+      result = result.filter((g) => (g.unit || '').toLowerCase().includes(q));
+    }
+    if (columnFilters.attributes) {
+      const q = columnFilters.attributes.toLowerCase();
+      result = result.filter((g) => (g.attributes || []).some((a) => a.name.toLowerCase().includes(q)));
+    }
+    if (columnFilters.purchase_category) {
+      const q = columnFilters.purchase_category.toLowerCase();
+      result = result.filter((g) => (g.purchase_category || '').toLowerCase().includes(q));
+    }
+    if (columnFilters.sale_category) {
+      const q = columnFilters.sale_category.toLowerCase();
+      result = result.filter((g) => (g.sale_category || '').toLowerCase().includes(q));
+    }
+
+    return [...result].sort((a, b) => {
+      let valA: any = (a as any)[groupSortColumn] || '';
+      let valB: any = (b as any)[groupSortColumn] || '';
+      if (groupSortColumn === 'name' || groupSortColumn === 'item_details') {
+        valA = a.code || a.name || '';
+        valB = b.code || b.name || '';
+      }
+      if (typeof valA === 'string') {
+        const cmp = valA.localeCompare(valB);
+        return groupSortDirection === 'asc' ? cmp : -cmp;
+      }
+      return groupSortDirection === 'asc' ? (valA > valB ? 1 : -1) : (valA < valB ? 1 : -1);
+    });
+  }, [itemGroups, siteItemGroups, activeSubTab, selectedSiteId, searchQuery, columnFilters, groupSortColumn, groupSortDirection]);
+
+  const isAllGroupsSelected = filteredItemGroups.length > 0 && selectedGroupIds.length === filteredItemGroups.length;
+  const handleToggleAllGroups = () => {
+    if (isAllGroupsSelected) {
+      setSelectedGroupIds([]);
+    } else {
+      setSelectedGroupIds(filteredItemGroups.map((g) => g.id));
+    }
+  };
+
+  const handleToggleGroupRow = (id: string) => {
+    setSelectedGroupIds((prev) =>
+      prev.includes(id) ? prev.filter((rowId) => rowId !== id) : [...prev, id]
     );
-  });
+  };
+
+  const handleOpenCreateItemForGroup = (groupId: string) => {
+    handleOpenCreateItem();
+    setItemFormData((prev) => ({
+      ...prev,
+      item_group_id: groupId,
+    }));
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
@@ -1094,56 +1521,238 @@ export default function ItemsMasterPage() {
         </div>
       )}
 
-      {/* Top Header & Navigation Tabs */}
-      <div className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
+      {/* Top Header & Navigation Tabs (Image 1) */}
+      <div className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
+        <div className="flex items-center">
           <button
             type="button"
             onClick={() => {
               setActiveTab('item_groups');
               fetchItemGroups();
             }}
-            className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
+            className={`text-lg transition-all cursor-pointer ${
               activeTab === 'item_groups'
-                ? 'text-blue-600 border-blue-600'
-                : 'text-slate-400 border-transparent hover:text-slate-700'
+                ? 'font-bold text-slate-900'
+                : 'font-semibold text-slate-500 hover:text-slate-800'
             }`}
           >
-            <span>Item Group</span>
-            <span
-              className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                activeTab === 'item_groups' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
-              }`}
-            >
-              {itemGroups.length}
-            </span>
+            Item Group
           </button>
-          <span className="text-slate-300 text-xl font-light mx-1">|</span>
+          <span className="text-slate-400 font-light mx-2 text-lg">|</span>
           <button
             type="button"
             onClick={() => {
               setActiveTab('items');
               fetchItems();
             }}
-            className={`text-xl font-bold transition-all px-1 py-0.5 border-b-2 cursor-pointer flex items-center gap-2 ${
+            className={`text-lg transition-all cursor-pointer ${
               activeTab === 'items'
-                ? 'text-blue-600 border-blue-600'
-                : 'text-slate-400 border-transparent hover:text-slate-700'
+                ? 'font-bold text-slate-900'
+                : 'font-semibold text-slate-500 hover:text-slate-800'
             }`}
           >
-            <span>Items</span>
-            <span
-              className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                activeTab === 'items' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
-              }`}
-            >
-              {items.length}
-            </span>
+            Items
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await Promise.all([fetchItemGroups(), fetchItems()]);
+              showNotification('Refreshed data');
+            }}
+            disabled={loading}
+            title="Refresh"
+            className="ml-2.5 text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
-        {/* Toolbar & Action Buttons */}
-        <div className="flex items-center flex-wrap gap-2.5">
+        {/* Toolbar & Action Buttons (Image 1 top right) */}
+        <div className="flex items-center gap-2">
+          {/* Download CSV Icon */}
+          <button
+            onClick={handleExportCSV}
+            title={activeTab === 'item_groups' ? 'Export Item Groups to CSV' : 'Export Items to CSV'}
+            className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+
+          {/* More Options Menu (⋮) */}
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
+              title="More Options"
+              className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            {isMoreMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 z-50 text-xs text-slate-700">
+                <button
+                  onClick={handleOpenBulkDelete}
+                  disabled={activeTab === 'item_groups' ? selectedGroupIds.length === 0 : selectedRowIds.length === 0}
+                  className={`w-full px-4 py-2 text-left flex items-center gap-2 ${
+                    (activeTab === 'item_groups' ? selectedGroupIds.length === 0 : selectedRowIds.length === 0)
+                      ? 'text-slate-300 cursor-not-allowed'
+                      : 'text-rose-600 hover:bg-rose-50'
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Selected ({activeTab === 'item_groups' ? selectedGroupIds.length : selectedRowIds.length})</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    if (activeTab === 'item_groups') {
+                      handleDownloadGroupTemplate();
+                    } else {
+                      handleDownloadTemplate();
+                    }
+                  }}
+                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                >
+                  <FileText className="w-4 h-4 text-slate-500" />
+                  <span>{activeTab === 'item_groups' ? 'Download Groups CSV Template' : 'Download Items CSV Template'}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    if (activeTab === 'item_groups') {
+                      setIsGroupImportModalOpen(true);
+                    } else {
+                      setIsImportModalOpen(true);
+                    }
+                  }}
+                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                >
+                  <Upload className="w-4 h-4 text-slate-500" />
+                  <span>{activeTab === 'item_groups' ? 'Bulk Import Item Groups' : 'Bulk Import Items'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* + NEW Button (Image 2) */}
+          <div className="relative" ref={newMenuRef}>
+            <button
+              onClick={() => setIsNewMenuOpen(!isNewMenuOpen)}
+              className="bg-[#0b3b95] hover:bg-[#082b6e] text-white font-bold text-xs px-3.5 py-1.5 rounded flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              <span>NEW</span>
+            </button>
+
+            {isNewMenuOpen && (
+              <div className="absolute right-0 mt-1 w-64 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 z-50 text-xs text-slate-800 animate-in fade-in zoom-in-95 duration-100">
+                <button
+                  onClick={() => {
+                    setIsNewMenuOpen(false);
+                    if (activeTab === 'item_groups') {
+                      handleOpenCreateGroup();
+                    } else {
+                      handleOpenCreateItem();
+                    }
+                  }}
+                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-slate-50 font-medium cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4 text-slate-500" />
+                  <span>Create New</span>
+                </button>
+                <button
+                  onClick={handleUseDefaultGroup}
+                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-slate-50 font-medium cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 text-slate-500" />
+                  <span>Use Default Group</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setIsNewMenuOpen(false);
+                    if (activeTab === 'item_groups') {
+                      setIsGroupImportModalOpen(true);
+                    } else {
+                      setIsImportModalOpen(true);
+                    }
+                  }}
+                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-slate-50 font-medium cursor-pointer"
+                >
+                  <Upload className="w-4 h-4 text-slate-500" />
+                  <span>{activeTab === 'item_groups' ? 'Quick Upload Item Groups (CSV)' : 'Quick Upload Items (CSV)'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Sort Button (↕) */}
+          <button
+            onClick={() => {
+              if (activeTab === 'item_groups') {
+                setGroupSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+              } else {
+                setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+              }
+            }}
+            title="Sort Direction"
+            className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+          >
+            <ArrowUpDown className="w-4 h-4" />
+          </button>
+
+          {/* Filter Toggle Button (▼) */}
+          <button
+            onClick={() => setShowFilterBar(!showFilterBar)}
+            title="Filters"
+            className={`p-1.5 rounded transition-colors cursor-pointer ${
+              showFilterBar || selectedGroupFilter || selectedTypeFilter || searchQuery
+                ? 'bg-blue-50 text-blue-700'
+                : 'text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100'
+            }`}
+          >
+            <Filter className="w-4 h-4" />
+          </button>
+
+          {/* Customize Table View Button (⊞) */}
+          <button
+            onClick={handleOpenDrawer}
+            title="Customize Table View"
+            className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+          >
+            <LayoutGrid className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-tabs Row (Image 1) */}
+      <div className="bg-white border-b border-slate-200 px-6 pt-2 flex items-center gap-6">
+        <button
+          onClick={() => setActiveSubTab('site')}
+          className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
+            activeSubTab === 'site'
+              ? 'border-blue-600 text-blue-600 font-semibold'
+              : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
+          }`}
+        >
+          {activeTab === 'item_groups'
+            ? `${activeSiteDisplayName} Item Groups(${siteItemGroups.length})`
+            : `${activeSiteDisplayName} Items(${siteItems.length})`}
+        </button>
+        <button
+          onClick={() => setActiveSubTab('all')}
+          className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
+            activeSubTab === 'all'
+              ? 'border-blue-600 text-blue-600 font-semibold'
+              : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
+          }`}
+        >
+          {activeTab === 'item_groups' ? 'All Item Groups' : 'All Items'}
+        </button>
+      </div>
+
+      {/* Collapsible Filter Bar */}
+      {showFilterBar && (
+        <div className="bg-slate-50 border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center gap-3 text-xs">
           {/* Site Selector Dropdown */}
           <div className="relative">
             <select
@@ -1153,7 +1762,7 @@ export default function ItemsMasterPage() {
                 setSelectedSiteId(val);
                 setActiveSiteId(val === 'ALL' ? null : val);
               }}
-              className="h-9 pl-8 pr-8 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-sm"
+              className="h-8 pl-7 pr-7 text-xs font-medium bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-2xs"
             >
               <option value="ALL">All Sites</option>
               {sites.map((site) => (
@@ -1162,165 +1771,37 @@ export default function ItemsMasterPage() {
                 </option>
               ))}
             </select>
-            <Building2 className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-3 pointer-events-none" />
+            <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />
+            <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-2.5 pointer-events-none" />
           </div>
 
           {/* Search Input */}
-          <div className="relative w-48 lg:w-64">
+          <div className="relative w-56">
             <input
               type="text"
-              placeholder="Search..."
+              placeholder="Search items or groups..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-9 pl-8 pr-8 text-xs bg-white border border-slate-300 rounded-md text-slate-800 placeholder-slate-400 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-sm"
+              className="w-full h-8 pl-7 pr-7 text-xs bg-white border border-slate-300 rounded text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
             />
-            <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Filter Toggle Button */}
-          <button
-            onClick={() => setShowFilterBar(!showFilterBar)}
-            className={`h-9 px-3 text-xs font-medium border rounded-md flex items-center gap-1.5 transition-colors shadow-sm ${
-              showFilterBar || selectedGroupFilter || selectedTypeFilter
-                ? 'bg-blue-50 border-blue-300 text-blue-700'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            <span>Filters</span>
-            {(selectedGroupFilter || selectedTypeFilter) && (
-              <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-            )}
-          </button>
-
-          {/* Export CSV Button (⬇) */}
-          <button
-            onClick={handleExportCSV}
-            title="Export to CSV"
-            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-
-          {/* Import CSV Button (⬆) */}
-          <button
-            onClick={() => setIsImportModalOpen(true)}
-            title="Import from CSV"
-            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
-          >
-            <Upload className="w-4 h-4" />
-          </button>
-
-          {/* Customize Table View Button (⊞) */}
-          <button
-            onClick={handleOpenDrawer}
-            title="Customize Table View"
-            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
-
-          {/* More Options Menu (⋮) */}
-          <div className="relative" ref={moreMenuRef}>
-            <button
-              onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
-              title="More Options"
-              className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-
-            {isMoreMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 z-40 text-xs text-slate-700">
-                <button
-                  onClick={handleOpenBulkDelete}
-                  disabled={selectedRowIds.length === 0}
-                  className={`w-full px-4 py-2 text-left flex items-center gap-2 ${
-                    selectedRowIds.length === 0
-                      ? 'text-slate-300 cursor-not-allowed'
-                      : 'text-rose-600 hover:bg-rose-50'
-                  }`}
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Delete Selected ({selectedRowIds.length})</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    handleDownloadTemplate();
-                  }}
-                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
-                >
-                  <FileText className="w-4 h-4 text-slate-500" />
-                  <span>Download CSV Template</span>
-                </button>
-                <div className="border-t border-slate-100 my-1"></div>
-                <button
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    handleOpenCreateGroup();
-                  }}
-                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
-                >
-                  <Tag className="w-4 h-4 text-slate-500" />
-                  <span>Add New Item Group</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Refresh Button (⟳) */}
-          <button
-            onClick={async () => {
-              await Promise.all([fetchItemGroups(), fetchItems()]);
-              showNotification('Refreshed data');
-            }}
-            disabled={loading}
-            title="Refresh"
-            className="h-9 w-9 border border-slate-300 rounded-md bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center shadow-sm transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
-          </button>
-
-          {/* New Item / Group Button */}
-          {activeTab === 'item_groups' ? (
-            <button
-              onClick={handleOpenCreateGroup}
-              className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>NEW ITEM GROUP</span>
-            </button>
-          ) : (
-            <button
-              onClick={handleOpenCreateItem}
-              className="h-9 px-4 bg-[#1E293B] text-white text-xs font-semibold rounded-md hover:bg-slate-800 flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>NEW ITEM</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Filter Bar (Collapsible) */}
-      {showFilterBar && (
-        <div className="bg-slate-100 border-b border-slate-200 px-6 py-3 flex flex-wrap items-center gap-4 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-slate-600">Item Group:</span>
+          {/* Group Filter */}
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium text-slate-600">Group:</span>
             <select
               value={selectedGroupFilter}
               onChange={(e) => setSelectedGroupFilter(e.target.value)}
-              className="h-8 px-2.5 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-8 px-2 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
               <option value="">All Groups</option>
               {itemGroups.map((g) => (
@@ -1331,14 +1812,16 @@ export default function ItemsMasterPage() {
             </select>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Type Filter */}
+          <div className="flex items-center gap-1.5">
             <span className="font-medium text-slate-600">Type:</span>
             <select
               value={selectedTypeFilter}
               onChange={(e) => setSelectedTypeFilter(e.target.value)}
-              className="h-8 px-2.5 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-8 px-2 bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
               <option value="">All Types</option>
+              <option value="WIP">WIP</option>
               <option value="RAW_MATERIAL">Raw Material</option>
               <option value="MANUFACTURED">Manufactured</option>
               <option value="TRADING">Trading</option>
@@ -1346,19 +1829,45 @@ export default function ItemsMasterPage() {
             </select>
           </div>
 
-          {(selectedGroupFilter || selectedTypeFilter) && (
-            <button
-              onClick={() => {
-                setSelectedGroupFilter('');
-                setSelectedTypeFilter('');
-              }}
-              className="text-blue-600 hover:text-blue-800 font-medium underline"
-            >
-              Clear Filters
-            </button>
+          {(selectedGroupFilter || selectedTypeFilter || searchQuery || Object.values(columnFilters).some(Boolean)) && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {Object.entries(columnFilters)
+                .filter(([_, val]) => Boolean(val))
+                .map(([colKey, val]) => (
+                  <span
+                    key={colKey}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200"
+                  >
+                    <span className="font-semibold capitalize">{colKey.replace('_', ' ')}:</span> {val}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = { ...columnFilters };
+                        delete next[colKey];
+                        setColumnFilters(next);
+                      }}
+                      className="hover:text-blue-900 ml-0.5 cursor-pointer text-xs leading-none"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGroupFilter('');
+                  setSelectedTypeFilter('');
+                  setSearchQuery('');
+                  setColumnFilters({});
+                }}
+                className="text-blue-600 hover:text-blue-800 font-medium underline text-xs ml-1 cursor-pointer"
+              >
+                Clear All Filters
+              </button>
+            </div>
           )}
 
-          <div className="ml-auto text-slate-500">
+          <div className="ml-auto text-slate-500 text-xs">
             Showing <span className="font-semibold text-slate-700">{activeTab === 'item_groups' ? filteredItemGroups.length : items.length}</span> {activeTab === 'item_groups' ? 'item groups' : 'items'}
           </div>
         </div>
@@ -1367,7 +1876,7 @@ export default function ItemsMasterPage() {
       {/* Main Table Area */}
       <div className="flex-1 px-6 py-4 overflow-x-auto">
         {activeTab === 'item_groups' ? (
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
+          <div className="bg-white border border-slate-200/80 rounded-lg shadow-2xs overflow-hidden min-w-[1000px]">
             {loading ? (
               <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
                 <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
@@ -1384,8 +1893,15 @@ export default function ItemsMasterPage() {
                 </p>
                 <div className="mt-5 flex items-center gap-3">
                   <button
+                    onClick={() => setIsGroupImportModalOpen(true)}
+                    className="px-4 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-md hover:bg-slate-50 shadow-sm flex items-center gap-1.5"
+                  >
+                    <Upload className="w-4 h-4 text-slate-500" />
+                    <span>Bulk Import Groups</span>
+                  </button>
+                  <button
                     onClick={handleOpenCreateGroup}
-                    className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-md hover:bg-blue-700 shadow-sm flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#0b3b95] text-white text-xs font-semibold rounded-md hover:bg-[#082b6e] shadow-sm flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add Item Group</span>
@@ -1395,88 +1911,276 @@ export default function ItemsMasterPage() {
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
-                    <th className="px-4 py-3 border-r border-slate-200">Group Code</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Group Title</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Item Type</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Profile</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Unit</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Site</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Attributes</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Settings</th>
-                    <th className="px-4 py-3 border-r border-slate-200 text-center">Items</th>
-                    <th className="px-4 py-3 border-r border-slate-200">Created</th>
-                    <th className="px-4 py-3 text-center">Actions</th>
+                  <tr className="bg-white border-b border-slate-200 text-slate-700 font-semibold select-none">
+                    {/* Checkbox */}
+                    <th className="w-10 px-3 py-2.5 text-center border-r border-slate-100">
+                      <input
+                        type="checkbox"
+                        checked={isAllGroupsSelected}
+                        onChange={handleToggleAllGroups}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                    </th>
+
+                    {/* Item Details */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Item Details</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('name')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.details ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('details')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.details && (
+                        <input
+                          type="text"
+                          placeholder="Search..."
+                          value={columnFilters.details || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, details: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Item Type */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Item Type</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('item_type')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.type ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('type')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.type && (
+                        <input
+                          type="text"
+                          placeholder="Filter type..."
+                          value={columnFilters.type || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, type: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Unit */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Unit</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('unit')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.unit ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('unit')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.unit && (
+                        <input
+                          type="text"
+                          placeholder="Filter unit..."
+                          value={columnFilters.unit || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, unit: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Attributes */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Attributes</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('attributes')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.attributes ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('attributes')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.attributes && (
+                        <input
+                          type="text"
+                          placeholder="Filter attributes..."
+                          value={columnFilters.attributes || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, attributes: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Item Count */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <span>Item Count</span>
+                    </th>
+
+                    {/* Purchase Category */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Purchase Category</span>
+                        <Search
+                          className={`w-3.5 h-3.5 cursor-pointer ${
+                            columnFilters.purchase_category ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600'
+                          }`}
+                          onClick={() => toggleColumnSearch('purchase_category')}
+                        />
+                      </div>
+                      {columnSearchOpen.purchase_category && (
+                        <input
+                          type="text"
+                          placeholder="Filter purchase cat..."
+                          value={columnFilters.purchase_category || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, purchase_category: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Sale Category */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Sale Category</span>
+                        <Search
+                          className={`w-3.5 h-3.5 cursor-pointer ${
+                            columnFilters.sale_category ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600'
+                          }`}
+                          onClick={() => toggleColumnSearch('sale_category')}
+                        />
+                      </div>
+                      {columnSearchOpen.sale_category && (
+                        <input
+                          type="text"
+                          placeholder="Filter sale cat..."
+                          value={columnFilters.sale_category || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, sale_category: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Inward Tolerance */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Inward Tolerance</span>
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('tolerance')} />
+                      </div>
+                    </th>
+
+                    {/* Created */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Created</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('created_at')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.created ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('created')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.created && (
+                        <input
+                          type="text"
+                          placeholder="Filter created..."
+                          value={columnFilters.created || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, created: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Last Updated */}
+                    <th className="px-4 py-2.5 border-r border-slate-100">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Last Updated</span>
+                        <div className="flex items-center gap-1 text-slate-400">
+                          <ArrowUpDown className="w-3.5 h-3.5 hover:text-slate-600 cursor-pointer" onClick={() => handleSortGroup('created_at')} />
+                          <Search
+                            className={`w-3.5 h-3.5 cursor-pointer ${
+                              columnFilters.updated ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                            }`}
+                            onClick={() => toggleColumnSearch('updated')}
+                          />
+                        </div>
+                      </div>
+                      {columnSearchOpen.updated && (
+                        <input
+                          type="text"
+                          placeholder="Filter updated..."
+                          value={columnFilters.updated || ''}
+                          onChange={(e) => setColumnFilters({ ...columnFilters, updated: e.target.value })}
+                          className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      )}
+                    </th>
+
+                    {/* Actions */}
+                    <th className="px-4 py-2.5 text-center">
+                      <span>Actions</span>
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-slate-700">
+                <tbody className="divide-y divide-slate-100 text-slate-700">
                   {filteredItemGroups.map((g) => {
-                    const attrCount = Array.isArray(g.attributes) ? g.attributes.length : 0;
                     return (
-                      <tr key={g.id} className="hover:bg-blue-50/40 transition-colors">
-                        <td className="px-4 py-3 border-r border-slate-200 font-mono text-[11px] font-semibold text-slate-800">
-                          {g.code}
+                      <tr key={g.id} className="hover:bg-slate-50/70 transition-colors">
+                        {/* Checkbox */}
+                        <td className="w-10 px-3 py-3 text-center border-r border-slate-100">
+                          <input
+                            type="checkbox"
+                            checked={selectedGroupIds.includes(g.id)}
+                            onChange={() => handleToggleGroupRow(g.id)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                          />
                         </td>
-                        <td className="px-4 py-3 border-r border-slate-200 font-semibold text-slate-900">
-                          {g.name}
-                          {g.description && (
-                            <span className="block text-[11px] font-normal text-slate-400 truncate max-w-xs">
-                              {g.description}
-                            </span>
-                          )}
+
+                        {/* Item Details: Blue bold link */}
+                        <td className="px-4 py-3 border-r border-slate-100 font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditGroup(g)}
+                            className="text-[#0040c0] font-bold text-xs hover:underline cursor-pointer text-left"
+                          >
+                            {g.code || g.name}
+                          </button>
                         </td>
-                        <td className="px-4 py-3 border-r border-slate-200">
-                          <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                            {g.item_type || 'RM'}
-                          </span>
+
+                        {/* Item Type */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-700 font-medium">
+                          {g.item_type || 'WIP'}
                         </td>
-                        <td className="px-4 py-3 border-r border-slate-200">
-                          {g.profile ? (
-                            <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                              {g.profile}
-                            </span>
+
+                        {/* Unit */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-700 font-medium">
+                          {g.unit || 'pc'}
+                        </td>
+
+                        {/* Attributes */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-500">
+                          {g.attributes && g.attributes.length > 0 ? (
+                            <span className="text-[11px] text-blue-600">{g.attributes.map((a) => a.name).join(', ')}</span>
                           ) : (
-                            <span className="text-slate-400">-</span>
+                            <span>-</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 border-r border-slate-200 font-medium">
-                          {g.unit || '-'}
-                        </td>
-                        <td className="px-4 py-3 border-r border-slate-200">
-                          {g.site?.name ? `${g.site.name} (${g.site.code})` : <span className="text-slate-400">All Sites</span>}
-                        </td>
-                        <td className="px-4 py-3 border-r border-slate-200">
-                          {attrCount > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 font-medium bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                              {attrCount} {attrCount === 1 ? 'attr' : 'attrs'}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 text-[11px]">None</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 border-r border-slate-200 text-[11px]">
-                          <div className="flex flex-wrap gap-1">
-                            {g.mandatory_expiry && (
-                              <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded text-[10px]">
-                                Expiry
-                              </span>
-                            )}
-                            {g.set_swappable && (
-                              <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px]">
-                                Swappable
-                              </span>
-                            )}
-                            {g.set_nomenclature && (
-                              <span className="px-1.5 py-0.5 bg-purple-50 text-purple-700 border border-purple-200 rounded text-[10px]">
-                                Nomenclature
-                              </span>
-                            )}
-                            {!g.mandatory_expiry && !g.set_swappable && !g.set_nomenclature && (
-                              <span className="text-slate-400">-</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 border-r border-slate-200 text-center font-bold text-slate-800">
+
+                        {/* Item Count: [ 526 ⓘ ] badge */}
+                        <td className="px-4 py-3 border-r border-slate-100">
                           <button
                             type="button"
                             onClick={() => {
@@ -1484,31 +2188,109 @@ export default function ItemsMasterPage() {
                               setActiveTab('items');
                               setShowFilterBar(true);
                             }}
-                            title={`Click to view items in ${g.name} (${g.code})`}
-                            className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-900 border border-blue-200 rounded text-xs font-bold cursor-pointer transition-colors"
+                            title="View items in this group"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-blue-500 text-blue-600 bg-white hover:bg-blue-50 rounded text-xs font-semibold transition-colors cursor-pointer"
                           >
-                            {g.items_count || 0}
+                            <span>{g.items_count || 0}</span>
+                            <Info className="w-3.5 h-3.5 text-blue-500" />
                           </button>
                         </td>
-                        <td className="px-4 py-3 border-r border-slate-200 text-[11px] text-slate-500 whitespace-nowrap">
-                          {formatDate(g.created_at || '')}
+
+                        {/* Purchase Category */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-600">
+                          {g.purchase_category || '-'}
                         </td>
+
+                        {/* Sale Category */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-600">
+                          {g.sale_category || '-'}
+                        </td>
+
+                        {/* Inward Tolerance */}
+                        <td className="px-4 py-3 border-r border-slate-100 text-slate-600">
+                          {g.tolerance !== undefined && g.tolerance !== null && Number(g.tolerance) > 0 ? `${g.tolerance}%` : '-'}
+                        </td>
+
+                        {/* Created */}
+                        <td className="px-4 py-3 border-r border-slate-100 whitespace-nowrap">
+                          <div className="text-slate-700">-</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{formatDateTimeDisplay(g.created_at)}</div>
+                        </td>
+
+                        {/* Last Updated */}
+                        <td className="px-4 py-3 border-r border-slate-100 whitespace-nowrap">
+                          <div className="text-slate-700">-</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{formatDateTimeDisplay(g.created_at)}</div>
+                        </td>
+
+                        {/* Actions: 4 blue icons */}
                         <td className="px-4 py-3 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
+                          <div className="flex items-center justify-center gap-3 text-[#0040c0]">
+                            {/* 1. Add item to group */}
                             <button
-                              onClick={() => handleOpenEditGroup(g)}
-                              title="Edit Item Group"
-                              className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                              onClick={() => handleOpenCreateItemForGroup(g.id)}
+                              title="Add Item to this Group"
+                              className="hover:text-blue-800 transition-colors p-0.5 cursor-pointer"
                             >
-                              <Edit className="w-3.5 h-3.5" />
+                              <PlusCircle className="w-4 h-4" />
                             </button>
+
+                            {/* 2. Download/Export */}
                             <button
-                              onClick={() => handleDeleteGroup(g)}
-                              title="Delete Item Group"
-                              className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              onClick={handleExportCSV}
+                              title="Export Group"
+                              className="hover:text-blue-800 transition-colors p-0.5 cursor-pointer"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Download className="w-4 h-4" />
                             </button>
+
+                            {/* 3. Upload/Import */}
+                            <button
+                              onClick={() => setIsGroupImportModalOpen(true)}
+                              title="Quick Upload Items to Group"
+                              className="hover:text-blue-800 transition-colors p-0.5 cursor-pointer"
+                            >
+                              <Upload className="w-4 h-4" />
+                            </button>
+
+                            {/* 4. More Vertical Dropdown (Image 3) */}
+                            <div className="relative inline-block text-left" ref={actionMenuRef}>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenActionRowId(openActionRowId === g.id ? null : g.id);
+                                }}
+                                title="More Actions"
+                                className="hover:text-blue-800 transition-colors p-0.5 cursor-pointer"
+                              >
+                                <MoreVertical className="w-4 h-4" />
+                              </button>
+
+                              {openActionRowId === g.id && (
+                                <div className="absolute right-0 mt-1 w-44 bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-50 text-xs text-left animate-in fade-in zoom-in-95 duration-100">
+                                  <button
+                                    onClick={() => {
+                                      setOpenActionRowId(null);
+                                      handleDuplicateGroup(g);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-medium cursor-pointer"
+                                  >
+                                    <Copy className="w-4 h-4 text-slate-600" />
+                                    <span>Copy Item Group</span>
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setOpenActionRowId(null);
+                                      handleDeleteGroup(g);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-rose-50 text-rose-600 font-medium cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4 text-rose-500" />
+                                    <span>Deactivate</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
                       </tr>
@@ -2089,6 +2871,128 @@ export default function ItemsMasterPage() {
       )}
 
       {/* ========================================================================= */}
+      {/* ITEM GROUPS CSV IMPORT MODAL                                              */}
+      {/* ========================================================================= */}
+      {isGroupImportModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Import Item Groups from CSV</h3>
+                <p className="text-xs text-slate-500">Upload a spreadsheet of item groups to import or update in bulk.</p>
+              </div>
+              <button
+                onClick={() => {
+                  setIsGroupImportModalOpen(false);
+                  setGroupImportFile(null);
+                  setGroupImportPreviewData([]);
+                  setGroupImportError(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {groupImportError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-600" />
+                <span>{groupImportError}</span>
+              </div>
+            )}
+
+            {/* File Dropzone */}
+            <div className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-center hover:border-blue-400 transition-colors bg-slate-50/50 mb-4">
+              <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+              <p className="text-xs text-slate-600 font-medium mb-1">
+                {groupImportFile ? groupImportFile.name : 'Select an Item Groups .csv file from your computer'}
+              </p>
+              <p className="text-[11px] text-slate-400 mb-3">Comma-separated values (.csv) format</p>
+              <input
+                type="file"
+                accept=".csv"
+                onChange={handleGroupFileChange}
+                className="hidden"
+                id="csv-group-file-input"
+              />
+              <div className="flex items-center justify-center gap-3">
+                <label
+                  htmlFor="csv-group-file-input"
+                  className="px-3.5 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shadow-sm"
+                >
+                  Browse File
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadGroupTemplate}
+                  className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-medium"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Sample Template</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Preview of Parsed Rows */}
+            {groupImportPreviewData.length > 0 && (
+              <div className="mb-4">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-2">
+                  <span>Previewing {Math.min(5, groupImportPreviewData.length)} of {groupImportPreviewData.length} records:</span>
+                  <span className="text-emerald-600 font-normal">Valid format detected</span>
+                </div>
+                <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-48 text-[11px]">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-100 text-slate-600 font-medium">
+                      <tr>
+                        {Object.keys(groupImportPreviewData[0]).slice(0, 6).map((col) => (
+                          <th key={col} className="p-2 border-r border-slate-200 truncate">{col}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {groupImportPreviewData.slice(0, 5).map((row, rIdx) => (
+                        <tr key={rIdx} className="hover:bg-slate-50">
+                          {Object.keys(groupImportPreviewData[0]).slice(0, 6).map((col) => (
+                            <td key={col} className="p-2 border-r border-slate-100 truncate max-w-[120px]">
+                              {String(row[col] || '')}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsGroupImportModalOpen(false);
+                  setGroupImportFile(null);
+                  setGroupImportPreviewData([]);
+                  setGroupImportError(null);
+                }}
+                className="px-4 py-2 border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmGroupImport}
+                disabled={groupImportPreviewData.length === 0 || groupImporting}
+                className="px-5 py-2 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shadow"
+              >
+                {groupImporting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Import {groupImportPreviewData.length} Item Groups</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* DELETE CONFIRMATION MODAL                                                 */}
       {/* ========================================================================= */}
       {deleteConfirmation.isOpen && (
@@ -2296,6 +3200,7 @@ export default function ItemsMasterPage() {
                     onChange={(e) => setItemFormData({ ...itemFormData, item_type: e.target.value })}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Item Type</option>
                     <option value="RAW_MATERIAL">Raw Material</option>
                     <option value="MANUFACTURED">Manufactured</option>
                     <option value="TRADING">Trading</option>
@@ -2337,6 +3242,7 @@ export default function ItemsMasterPage() {
                     }}
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select Unit</option>
                     <option value="Pcs">Pcs</option>
                     <option value="Nos">Nos</option>
                     <option value="Kg">Kg</option>
@@ -2370,6 +3276,7 @@ export default function ItemsMasterPage() {
                     type="number"
                     step="0.1"
                     min="0"
+                    onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
                     placeholder="e.g. 5 for ±5%"
                     value={itemFormData.inward_tolerance}
                     onChange={(e) =>
@@ -2399,6 +3306,7 @@ export default function ItemsMasterPage() {
                       type="number"
                       step="any"
                       min="0.0001"
+                      onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
                       placeholder="1"
                       value={itemFormData.uom_conversion ?? 1}
                       onChange={(e) => {
@@ -2447,6 +3355,7 @@ export default function ItemsMasterPage() {
                     }
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="">Select GST Rate</option>
                     <option value="0">0%</option>
                     <option value="5">5%</option>
                     <option value="12">12%</option>
@@ -2467,19 +3376,6 @@ export default function ItemsMasterPage() {
                   </label>
                 </div>
               </div>
-
-              {/* Linked Partners */}
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Linked Partners / Suppliers</label>
-                <input
-                  type="text"
-                  placeholder="e.g. SUPP-001, Tata Steel"
-                  value={itemFormData.linked_partners}
-                  onChange={(e) => setItemFormData({ ...itemFormData, linked_partners: e.target.value })}
-                  className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
               {/* Linked Group Attributes */}
               {(() => {
                 const currentGroup = itemGroups.find((g) => g.id === itemFormData.item_group_id);
@@ -2533,6 +3429,7 @@ export default function ItemsMasterPage() {
                             <input
                               type="number"
                               step="any"
+                              onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
                               placeholder={`Enter ${attr.name}`}
                               value={itemFormData.groupAttributesValues[attr.name] || ''}
                               onChange={(e) =>
@@ -2692,7 +3589,7 @@ export default function ItemsMasterPage() {
           </div>
 
           {/* Form Body */}
-          <div className="max-w-6xl mx-auto px-6 py-6">
+          <div className="w-full px-6 py-6">
             {groupFormErrors.form && (
               <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded text-xs text-rose-700">
                 {groupFormErrors.form}
@@ -2753,6 +3650,7 @@ export default function ItemsMasterPage() {
                     onChange={(e) => setGroupFormData({ ...groupFormData, item_type: e.target.value })}
                     className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
                   >
+                    <option value="">Select item type</option>
                     <option value="RM">RM</option>
                     <option value="WIP">WIP</option>
                     <option value="FG">FG</option>
@@ -2797,43 +3695,6 @@ export default function ItemsMasterPage() {
                 </div>
               </div>
 
-              {/* Row 2 — Checkboxes */}
-              <div className="flex items-center gap-6 flex-wrap">
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={groupFormData.mandatory_expiry}
-                    onChange={(e) => setGroupFormData({ ...groupFormData, mandatory_expiry: e.target.checked })}
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span>Mandatory Expiry Date</span>
-                </label>
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={groupFormData.set_nomenclature}
-                    onChange={(e) => setGroupFormData({ ...groupFormData, set_nomenclature: e.target.checked })}
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span>Set nomenclature</span>
-                </label>
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={groupFormData.set_swappable}
-                    onChange={(e) => setGroupFormData({ ...groupFormData, set_swappable: e.target.checked })}
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span>Set Swappable</span>
-                  <span className="relative group">
-                    <Info className="w-3.5 h-3.5 text-slate-400" />
-                    <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-48 p-2 bg-slate-800 text-white text-[10px] rounded hidden group-hover:block z-10">
-                      When enabled, items in this group can be swapped/substituted with each other.
-                    </span>
-                  </span>
-                </label>
-              </div>
-
               {/* Purchase/Sale Category & Tolerance (collapsible) */}
               {showPurchaseSaleConfig && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
@@ -2875,6 +3736,7 @@ export default function ItemsMasterPage() {
                         min={0}
                         max={100}
                         step={0.1}
+                        onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
                         placeholder="e.g. 5"
                         value={groupFormData.tolerance || ''}
                         onChange={(e) => setGroupFormData({ ...groupFormData, tolerance: Number(e.target.value) })}

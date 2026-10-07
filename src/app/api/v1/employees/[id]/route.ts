@@ -30,6 +30,10 @@ export async function PUT(
       fieldsErr.email = 'Either mobile or email is required';
     }
 
+    if (!Array.isArray(site_ids) || site_ids.length === 0) {
+      fieldsErr.site_ids = 'At least one Site must be assigned';
+    }
+
     if (Object.keys(fieldsErr).length > 0) {
       return NextResponse.json(
         {
