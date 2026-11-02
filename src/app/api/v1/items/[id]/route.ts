@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
@@ -31,8 +32,12 @@ export async function GET(
         inward_tolerance: item.inwardTolerance,
         linked_partners: item.linkedPartners,
         subcontracted: item.subcontracted,
-        created_by: item.createdBy || 'Saurav Khari',
-        updated_by: item.updatedBy || 'Saurav Khari',
+        expected_life_hours: item.expectedLifeHours,
+        warning_threshold_pct: item.warningThresholdPct,
+        early_failure_threshold_pct: item.earlyFailureThresholdPct,
+        max_calendar_days: item.maxCalendarDays,
+        created_by: item.createdBy || 'Admin',
+        updated_by: item.updatedBy || 'Admin',
         attributes: item.attributes ? (typeof item.attributes === 'string' ? JSON.parse(item.attributes) : item.attributes) : {},
       },
     });
@@ -49,6 +54,9 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     const body = await request.json();
     const {
@@ -71,8 +79,13 @@ export async function PUT(
       gst_rate,
       linked_partners,
       subcontracted,
-      updated_by = 'Saurav Khari',
+      expected_life_hours,
+      warning_threshold_pct,
+      early_failure_threshold_pct,
+      max_calendar_days,
+      updated_by,
     } = body;
+    const actor = actorName(request, updated_by);
 
     const fieldsErr: Record<string, string> = {};
     if (!name || !name.trim()) fieldsErr.name = 'Item Name is required';
@@ -117,7 +130,11 @@ export async function PUT(
         gstRate: gst_rate !== undefined && gst_rate !== null ? parseFloat(gst_rate) : 18,
         linkedPartners: linked_partners?.trim() || null,
         subcontracted: subcontracted !== undefined ? Boolean(subcontracted) : undefined,
-        updatedBy: updated_by || 'Saurav Khari',
+        expectedLifeHours: expected_life_hours !== undefined ? (expected_life_hours !== null && expected_life_hours !== '' ? parseFloat(expected_life_hours) : null) : undefined,
+        warningThresholdPct: warning_threshold_pct !== undefined ? (warning_threshold_pct !== null && warning_threshold_pct !== '' ? parseFloat(warning_threshold_pct) : 80) : undefined,
+        earlyFailureThresholdPct: early_failure_threshold_pct !== undefined ? (early_failure_threshold_pct !== null && early_failure_threshold_pct !== '' ? parseFloat(early_failure_threshold_pct) : 80) : undefined,
+        maxCalendarDays: max_calendar_days !== undefined ? (max_calendar_days !== null && max_calendar_days !== '' ? parseInt(max_calendar_days) : null) : undefined,
+        updatedBy: actor,
       },
       include: {
         itemGroup: true,
@@ -139,6 +156,9 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     await prisma.item.update({
       where: { id },

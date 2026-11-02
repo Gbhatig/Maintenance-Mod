@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
@@ -7,8 +8,10 @@ export async function POST(
 ) {
   try {
     const { id } = params;
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const body = await request.json().catch(() => ({}));
-    const approvedBy = body.approved_by || 'SAM';
+    const approvedBy = actorName(request, body.approved_by);
     const siteId = body.site_id;
 
     // Check if site_id is passed and verify if it's Global Site

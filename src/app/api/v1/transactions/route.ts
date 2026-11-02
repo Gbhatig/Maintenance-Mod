@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
   try {
@@ -113,7 +114,7 @@ export async function GET(request: NextRequest) {
 async function syncPurchaseOrderOnInwardReceipt(
   poId: string,
   receipts: Array<{ itemId: string; qty: number }>,
-  receivedBy: string = 'SAM'
+  receivedBy: string = 'system'
 ) {
   try {
     const po = await prisma.purchaseOrder.findUnique({
@@ -170,6 +171,9 @@ async function syncPurchaseOrderOnInwardReceipt(
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
+    if (denied) return denied;
+
     const body = await request.json();
     const {
       direction = 'INWARD',
@@ -183,12 +187,12 @@ export async function POST(request: NextRequest) {
       item_id,
       qty = 0,
       unit = 'Pcs',
-      inspected_by,
       truck_number,
       invoice_number,
       status = 'PENDING',
       txn_date = new Date().toISOString(),
     } = body;
+    const inspected_by = actorName(request, body.inspected_by);
 
     // If items array provided (e.g. multi-line Outward Dispatch Request)
     if (Array.isArray(body.items) && body.items.length > 0) {
@@ -260,7 +264,7 @@ export async function POST(request: NextRequest) {
             itemId: it.item_id || it.itemId,
             qty: parseFloat(it.qty),
           })),
-          inspected_by || 'SAM'
+          inspected_by
         );
       }
 
@@ -339,7 +343,7 @@ export async function POST(request: NextRequest) {
       await syncPurchaseOrderOnInwardReceipt(
         po_id,
         [{ itemId: item_id, qty: Number(qty) }],
-        inspected_by || 'SAM'
+        inspected_by
       );
     }
 

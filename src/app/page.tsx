@@ -1,5 +1,1 @@
-import { redirect } from 'next/navigation';
-
-export default function Home() {
-  redirect('/masters/sites');
-}
+export { default } from './dashboard/page';

@@ -89,10 +89,10 @@ export default function UserProfile() {
 
   const handleReset = () => {
     resetUser();
-    setFormName('Saurav Khari');
-    setFormRole('SUPER_ADMIN');
-    setFormEmail('saurav.khari@foundry.com');
-    setFormEmpCode('EMP-0001');
+    setFormName('Admin');
+    setFormRole('Admin');
+    setFormEmail('admin@tgs-invent.com');
+    setFormEmpCode('EMP-0002');
     setFormDepartment('Administration');
     setSaveSuccess(true);
     setTimeout(() => {
@@ -223,7 +223,7 @@ export default function UserProfile() {
                         type="text"
                         value={formName}
                         onChange={(e) => setFormName(e.target.value)}
-                        placeholder="e.g. Saurav Khari"
+                        placeholder="e.g. Admin"
                         required
                         className="w-full h-9 pl-9 pr-3 text-xs border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-slate-800 font-semibold"
                       />
@@ -313,7 +313,7 @@ export default function UserProfile() {
                         type="email"
                         value={formEmail}
                         onChange={(e) => setFormEmail(e.target.value)}
-                        placeholder="saurav.khari@foundry.com"
+                        placeholder="admin@tgs-invent.com"
                         className="w-full h-9 pl-8 pr-3 text-xs border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none text-slate-800"
                       />
                       <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
@@ -326,7 +326,7 @@ export default function UserProfile() {
                       type="button"
                       onClick={handleReset}
                       className="px-3 py-2 text-xs text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded flex items-center gap-1.5 transition-colors"
-                      title="Reset to default (Saurav Khari, SUPER_ADMIN)"
+                      title="Reset to default (Admin)"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
                       <span>Reset to Default</span>

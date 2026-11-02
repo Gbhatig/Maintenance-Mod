@@ -418,3 +418,5 @@ export function useSiteContext() {
   }
   return context;
 }
+
+export const useSite = useSiteContext;

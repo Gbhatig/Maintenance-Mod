@@ -697,7 +697,7 @@ export default function PurchaseOrdersPage() {
         body: JSON.stringify({
           vendor_id: vendors[0]?.id,
           site_id: activeSiteId || null,
-          created_by: currentUser?.name || 'SAM',
+          created_by: currentUser?.name || 'Admin',
         }),
       });
       const data = await res.json();
@@ -740,7 +740,7 @@ export default function PurchaseOrdersPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          approved_by: currentUser?.name || 'SAM',
+          approved_by: currentUser?.name || 'Admin',
           site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : undefined,
         }),
       });
@@ -1189,7 +1189,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-orders/${poId}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved_by: currentUser?.name || 'SAM' }),
+        body: JSON.stringify({ approved_by: currentUser?.name || 'Admin' }),
       });
       if (res.ok) {
         showNotification('Purchase order approved and issued');
@@ -1223,7 +1223,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch(`/api/v1/purchase-orders/${receivingPo.id}/receive`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ receipts, received_by: currentUser?.name || 'SAM' }),
+        body: JSON.stringify({ receipts, received_by: currentUser?.name || 'Admin' }),
       });
 
       if (res.ok) {
@@ -1256,7 +1256,7 @@ export default function PurchaseOrdersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           closed_reason: closedReasonInput.trim(),
-          closed_by: currentUser?.name || 'SAM',
+          closed_by: currentUser?.name || 'Admin',
         }),
       });
       if (res.ok) {
@@ -1353,8 +1353,8 @@ export default function PurchaseOrdersPage() {
           gst_rate: isNaN(parseFloat(it.gst_rate as any)) ? 18 : parseFloat(it.gst_rate as any),
         })),
         status: 'ISSUED', // Ready issued order
-        created_by: currentUser?.name || 'SAM',
-        updated_by: currentUser?.name || 'SAM',
+        created_by: currentUser?.name || 'Admin',
+        updated_by: currentUser?.name || 'Admin',
       };
 
       if (editingPo) {
@@ -1373,7 +1373,7 @@ export default function PurchaseOrdersPage() {
             discount_percent: isNaN(parseFloat(it.discount_percent as any)) ? 0 : parseFloat(it.discount_percent as any),
             gst_rate: isNaN(parseFloat(it.gst_rate as any)) ? 18 : parseFloat(it.gst_rate as any),
           })),
-          updated_by: currentUser?.name || 'SAM',
+          updated_by: currentUser?.name || 'Admin',
         };
 
         const res = await fetch(`/api/v1/purchase-orders/${editingPo.id}`, {
@@ -2294,13 +2294,13 @@ export default function PurchaseOrdersPage() {
                             {col.key === 'created_at' && (
                               <div>
                                 <div>{formatDate(po.created_at)}</div>
-                                <div className="text-[10px] text-slate-400">by {po.created_by || currentUser?.name || 'SAM'}</div>
+                                <div className="text-[10px] text-slate-400">by {po.created_by || currentUser?.name || 'Admin'}</div>
                               </div>
                             )}
                             {col.key === 'last_updated_at' && (
                               <div>
                                 <div>{formatDate(po.updated_at)}</div>
-                                <div className="text-[10px] text-slate-400">by {po.updated_by || currentUser?.name || 'SAM'}</div>
+                                <div className="text-[10px] text-slate-400">by {po.updated_by || currentUser?.name || 'Admin'}</div>
                               </div>
                             )}
                             {col.key === 'approved_by' && (

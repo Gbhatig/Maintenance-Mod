@@ -85,6 +85,10 @@ interface Item {
   gst_rate?: number | null;
   linked_partners?: string | null;
   subcontracted: boolean;
+  expected_life_hours?: number | null;
+  warning_threshold_pct?: number | null;
+  early_failure_threshold_pct?: number | null;
+  max_calendar_days?: number | null;
   created_by?: string;
   updated_by?: string;
   created_at: string;
@@ -104,6 +108,7 @@ const DEFAULT_COLUMNS: ColumnConfig[] = [
   { key: 'item_group', label: 'Item Group', visible: true, canHide: true },
   { key: 'attributes', label: 'Attributes', visible: true, canHide: true },
   { key: 'units', label: 'Units', visible: true, canHide: true },
+  { key: 'expected_life_hours', label: 'Life (Hours)', visible: true, canHide: true },
   { key: 'alt_uom', label: 'Alt UOM (Purchase)', visible: false, canHide: true },
   { key: 'uom_relation', label: 'UOM Relation', visible: true, canHide: true },
   { key: 'hsn_sac_code', label: 'HSN/SAC Code', visible: false, canHide: true },
@@ -203,6 +208,10 @@ export default function ItemsMasterPage() {
     gst_rate: '' as any,
     linked_partners: '',
     subcontracted: false,
+    expected_life_hours: '' as any,
+    warning_threshold_pct: '80' as any,
+    early_failure_threshold_pct: '80' as any,
+    max_calendar_days: '' as any,
     groupAttributesValues: {} as Record<string, string>,
     attributesList: [{ key: '', value: '' }],
   });
@@ -673,10 +682,10 @@ export default function ItemsMasterPage() {
               val = item.inward_tolerance ? `±${item.inward_tolerance}%` : '0%';
               break;
             case 'created':
-              val = `${formatDate(item.created_at)} by ${item.created_by || 'Saurav Khari'}`;
+              val = `${formatDate(item.created_at)} by ${item.created_by || 'Admin'}`;
               break;
             case 'updated':
-              val = `${formatDate(item.updated_at)} by ${item.updated_by || 'Saurav Khari'}`;
+              val = `${formatDate(item.updated_at)} by ${item.updated_by || 'Admin'}`;
               break;
             default:
               val = '';
@@ -1081,6 +1090,10 @@ export default function ItemsMasterPage() {
       gst_rate: '' as any,
       linked_partners: '',
       subcontracted: false,
+      expected_life_hours: '',
+      warning_threshold_pct: '80',
+      early_failure_threshold_pct: '80',
+      max_calendar_days: '',
       groupAttributesValues: initialGroupAttrs,
       attributesList: [{ key: '', value: '' }],
     });
@@ -1128,6 +1141,10 @@ export default function ItemsMasterPage() {
       gst_rate: item.gst_rate ?? 18,
       linked_partners: item.linked_partners || '',
       subcontracted: item.subcontracted,
+      expected_life_hours: item.expected_life_hours != null ? String(item.expected_life_hours) : '',
+      warning_threshold_pct: item.warning_threshold_pct != null ? String(item.warning_threshold_pct) : '80',
+      early_failure_threshold_pct: item.early_failure_threshold_pct != null ? String(item.early_failure_threshold_pct) : '80',
+      max_calendar_days: item.max_calendar_days != null ? String(item.max_calendar_days) : '',
       groupAttributesValues: groupAttrsVal,
       attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
@@ -1176,6 +1193,10 @@ export default function ItemsMasterPage() {
       gst_rate: item.gst_rate ?? 18,
       linked_partners: item.linked_partners || '',
       subcontracted: item.subcontracted,
+      expected_life_hours: item.expected_life_hours != null ? String(item.expected_life_hours) : '',
+      warning_threshold_pct: item.warning_threshold_pct != null ? String(item.warning_threshold_pct) : '80',
+      early_failure_threshold_pct: item.early_failure_threshold_pct != null ? String(item.early_failure_threshold_pct) : '80',
+      max_calendar_days: item.max_calendar_days != null ? String(item.max_calendar_days) : '',
       groupAttributesValues: groupAttrsVal,
       attributesList: customAttrList.length > 0 ? customAttrList : [{ key: '', value: '' }],
     });
@@ -1250,6 +1271,10 @@ export default function ItemsMasterPage() {
         gst_rate: Number(itemFormData.gst_rate) || 18,
         linked_partners: itemFormData.linked_partners.trim() || null,
         subcontracted: itemFormData.subcontracted,
+        expected_life_hours: itemFormData.expected_life_hours ? Number(itemFormData.expected_life_hours) : null,
+        warning_threshold_pct: itemFormData.warning_threshold_pct ? Number(itemFormData.warning_threshold_pct) : 80,
+        early_failure_threshold_pct: itemFormData.early_failure_threshold_pct ? Number(itemFormData.early_failure_threshold_pct) : 80,
+        max_calendar_days: itemFormData.max_calendar_days ? Number(itemFormData.max_calendar_days) : null,
       };
 
       const url = editingItemId ? `/api/v1/items/${editingItemId}` : '/api/v1/items';
@@ -2476,6 +2501,18 @@ export default function ItemsMasterPage() {
                               <span className="font-semibold text-slate-700">{item.unit}</span>
                             )}
 
+                            {col.key === 'expected_life_hours' && (
+                              <span className="font-mono text-xs font-semibold text-slate-800">
+                                {item.expected_life_hours ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                    {item.expected_life_hours} hrs
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </span>
+                            )}
+
                             {col.key === 'alt_uom' && (
                               <span className="text-slate-600">{item.alt_uom || '-'}</span>
                             )}
@@ -2536,7 +2573,7 @@ export default function ItemsMasterPage() {
                                   {formatDate(item.created_at)}
                                 </div>
                                 <div className="text-[10px] text-slate-400">
-                                  by {item.created_by || 'Saurav Khari'}
+                                  by {item.created_by || 'Admin'}
                                 </div>
                               </div>
                             )}
@@ -2547,7 +2584,7 @@ export default function ItemsMasterPage() {
                                   {formatDate(item.updated_at)}
                                 </div>
                                 <div className="text-[10px] text-slate-400">
-                                  by {item.updated_by || 'Saurav Khari'}
+                                  by {item.updated_by || 'Admin'}
                                 </div>
                               </div>
                             )}
@@ -3473,6 +3510,79 @@ export default function ItemsMasterPage() {
                   </div>
                 );
               })()}
+
+              {/* Component Operating Life Standards */}
+              <div className="border border-indigo-200/80 rounded-lg p-3.5 bg-indigo-50/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="font-semibold text-xs text-indigo-950 block">
+                      Component Operating Life &amp; Wear Standards
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Configure expected running hours for vehicle equipment wear tracking &amp; premature failure alerts.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Expected Life (Hours)
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      placeholder="e.g. 1000"
+                      value={itemFormData.expected_life_hours}
+                      onChange={(e) => setItemFormData({ ...itemFormData, expected_life_hours: e.target.value })}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded text-xs bg-white font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Warning Alert (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      placeholder="80"
+                      value={itemFormData.warning_threshold_pct}
+                      onChange={(e) => setItemFormData({ ...itemFormData, warning_threshold_pct: e.target.value })}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded text-xs bg-white font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Early Failure (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      placeholder="80"
+                      value={itemFormData.early_failure_threshold_pct}
+                      onChange={(e) => setItemFormData({ ...itemFormData, early_failure_threshold_pct: e.target.value })}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded text-xs bg-white font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Max Calendar (Days)
+                    </label>
+                    <input
+                      type="number"
+                      placeholder="e.g. 180 (Optional)"
+                      value={itemFormData.max_calendar_days}
+                      onChange={(e) => setItemFormData({ ...itemFormData, max_calendar_days: e.target.value })}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded text-xs bg-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
 
               {/* Dynamic Attributes (Key-Value) */}
               <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">

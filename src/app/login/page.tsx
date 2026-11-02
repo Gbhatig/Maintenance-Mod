@@ -9,8 +9,8 @@ export default function LoginPage() {
   const [tab, setTab] = useState<'OFFICE' | 'SHOPFLOOR'>('OFFICE');
 
   // Office Login State
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
 
   // Shopfloor OTP State
   const [mobile, setMobile] = useState('+919876543210');
@@ -40,6 +40,18 @@ export default function LoginPage() {
 
       sessionStorage.setItem('access_token', result.data.access_token);
       sessionStorage.setItem('user', JSON.stringify(result.data.user));
+      try {
+        localStorage.setItem(
+          'mm_current_user_v1',
+          JSON.stringify({
+            name: result.data.user.name || result.data.user.username,
+            role: result.data.user.role || 'Admin',
+            empCode: result.data.user.empCode || '',
+            department: result.data.user.department || '',
+            email: result.data.user.email || '',
+          })
+        );
+      } catch {}
 
       router.push('/masters/sites');
     } catch (err: any) {
@@ -74,7 +86,7 @@ export default function LoginPage() {
             <Building2 className="w-8 h-8" />
           </div>
           <h1 className="text-2xl font-black text-[#2E3A87] tracking-tight">TGS Invent</h1>
-          <p className="text-xs text-slate-500 font-medium">Enterprise Inventory & Production Portal</p>
+          <p className="text-xs text-slate-500 font-medium">Enterprise Inventory &amp; Production Portal</p>
         </div>
 
         {/* Auth Card */}

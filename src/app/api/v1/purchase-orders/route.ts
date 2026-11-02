@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
   try {
@@ -222,6 +223,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const body = await request.json();
     const {
       po_number,
@@ -239,9 +243,9 @@ export async function POST(request: NextRequest) {
       items = [],
       receipt_schedules = [],
       status = 'DRAFT',
-      created_by = 'SAM',
-      updated_by = 'SAM',
     } = body;
+    const created_by = actorName(request, body.created_by);
+    const updated_by = actorName(request, body.updated_by);
 
     if (!site_id) {
       return NextResponse.json(

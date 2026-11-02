@@ -1,0 +1,179 @@
+{
+  "schema_version": "4.0.6-r3",
+  "revision": 0,
+  "activation": "STAGED",
+  "project": {
+    "id": "discrete-manufacturing-erp",
+    "root": "d:/MM",
+    "head": "c0b3354dbb8688a91c80b91dc863a0d605539086",
+    "dirty": true
+  },
+  "governance_binding": {
+    "active_version": null,
+    "proposed_version": "4.0.6-r3",
+    "source_manifest_ref": "D:/plugin/UNIVERSAL_GOVERNANCE_MINIMAL_v4.0.6-r3_CANDIDATE.zip",
+    "project_binding_ref": "governance/GOVERNANCE.md#15-required-project-binding--discrete-manufacturing-erp-dmm",
+    "evidence_companion_ref": "governance/EVIDENCE_AND_MIGRATION.md",
+    "migration_receipt_ref": null
+  },
+  "coordination": {
+    "state_writer": "Antigravity",
+    "serialization_method": "SINGLE_PROCESS_FILE_WRITE",
+    "last_expected_revision": 0,
+    "last_updated_at": "2026-10-18T00:55:00Z",
+    "active_contract": "STAGE_GOVERNANCE_ADOPTION_MID_PROJECT_UNGOVERNED",
+    "execution_envelope_ref": null,
+    "last_handoff_ref": null
+  },
+  "candidate_identity": {
+    "subject_ref": "candidate-c0b3354-dirty-inventory-phase-1-2",
+    "subject_digest": null,
+    "subject_scope": [
+      "prisma/schema.prisma",
+      "src/lib/stock-service.ts",
+      "src/lib/reservation-service.ts",
+      "src/lib/reorder-service.ts",
+      "src/lib/auth.ts",
+      "src/middleware.ts",
+      "src/app/api/v1/stock/",
+      "tests/"
+    ],
+    "frozen_at_state_revision": null
+  },
+  "current_objective": "Stage Universal Governance Minimal v4.0.6-r3 in MID_PROJECT_UNGOVERNED mode",
+  "objectives": [
+    {
+      "id": "OBJ-INV-PHASE1",
+      "title": "Implement Inventory Phase 1 (Stock Ledger, Transfers, Adjustments, Auth)",
+      "status": "COMPLETED",
+      "evidence_ref": "ev-test-phase1-20261015"
+    },
+    {
+      "id": "OBJ-INV-PHASE2",
+      "title": "Implement Inventory Phase 2 (Returns, Conversions, Cutting, Reservations, Reorder)",
+      "status": "COMPLETED",
+      "evidence_ref": "ev-test-phase2-20261015"
+    },
+    {
+      "id": "OBJ-GOV-STAGE",
+      "title": "Stage Universal Governance Minimal v4.0.6-r3 candidate",
+      "status": "IN_PROGRESS",
+      "evidence_ref": null
+    }
+  ],
+  "capabilities": {
+    "CAP-MASTERS": {
+      "status": "IMPLEMENTED",
+      "scope": ["Sites", "Employees", "Shifts", "Machines"]
+    },
+    "CAP-INV-PHASE1": {
+      "status": "VERIFIED_IN_TESTS",
+      "scope": ["StockLedger", "StockAdjustment", "StockTransfer", "AtomicApprovals"]
+    },
+    "CAP-INV-PHASE2": {
+      "status": "VERIFIED_IN_TESTS",
+      "scope": ["VendorReturns", "MaterialConversions", "CuttingPlans", "StockReservations", "AutoReorder"]
+    },
+    "CAP-AUTH": {
+      "status": "VERIFIED_IN_TESTS",
+      "scope": ["ScryptHashing", "SignedJWT", "EdgeMiddleware"]
+    }
+  },
+  "external_systems": {
+    "mysql": {
+      "status": "REAL_ENVIRONMENT_VERIFIED",
+      "endpoint": "127.0.0.1:3306/maintenancemoddb",
+      "auth_method": "DATABASE_URL"
+    }
+  },
+  "hard_gates": {
+    "gate_prisma_validate": {
+      "status": "PASS",
+      "subject_digest": null,
+      "evidence_refs": ["ev-prisma-validate-20261015"]
+    },
+    "gate_typecheck": {
+      "status": "PASS",
+      "subject_digest": null,
+      "evidence_refs": ["ev-tsc-noemit-20261015"]
+    },
+    "gate_unit_tests": {
+      "status": "PASS",
+      "subject_digest": null,
+      "evidence_refs": ["ev-npm-test-50-20261015"]
+    },
+    "gate_production_build": {
+      "status": "PASS",
+      "subject_digest": null,
+      "evidence_refs": ["ev-next-build-46-routes-20261015"]
+    }
+  },
+  "evidence_refs": [
+    "ev-prisma-validate-20261015",
+    "ev-tsc-noemit-20261015",
+    "ev-npm-test-50-20261015",
+    "ev-next-build-46-routes-20261015"
+  ],
+  "negative_history_refs": [],
+  "regression_protection_refs": [
+    "tests/stock-service.test.ts",
+    "tests/approve-route.test.ts",
+    "tests/phase2-routes.test.ts",
+    "tests/phase2-services.test.ts"
+  ],
+  "operational_diagnostics_refs": [],
+  "blockers": [],
+  "known_risks": [
+    {
+      "id": "RISK-DB-PASSWORDS",
+      "description": "Rotate default credentials in production environment before deployment"
+    },
+    {
+      "id": "RISK-FRONTEND-PHASE2-BUTTONS",
+      "description": "Phase 2 operational APIs are tested and live but dedicated frontend UI buttons remain to be built"
+    }
+  ],
+  "reserved_actions": [
+    "PRODUCTION_DEPLOYMENT",
+    "DATABASE_WIPE_OR_DROP",
+    "CREDENTIAL_ROTATION"
+  ],
+  "release": {
+    "eligibility": {
+      "status": "NO-GO",
+      "candidate_ref": null,
+      "environment_ref": null,
+      "scope_ref": null,
+      "evidence_refs": [],
+      "decision_ref": null,
+      "decided_at": null,
+      "valid_until": null,
+      "freshness_ref": null,
+      "reason": "STAGED_NON_ACTIVE_ADOPTION_CANDIDATE"
+    },
+    "deployment_authorization": {
+      "status": "NONE",
+      "grant_ref": null,
+      "candidate_ref": null,
+      "environment_ref": null,
+      "scope_ref": null,
+      "action": null,
+      "granted_at": null,
+      "valid_until": null,
+      "freshness_ref": null,
+      "revoked_at": null
+    },
+    "deployment_observations": []
+  },
+  "last_verified_checkpoint": "c0b3354dbb8688a91c80b91dc863a0d605539086-dirty",
+  "overhead": {
+    "measurement": "ESTIMATED_LOW",
+    "last_sampled_at": "2026-10-18T00:55:00Z",
+    "notes": ["Advisory governance overhead <= 5%"]
+  },
+  "views": {
+    "last_validated_revision": 0,
+    "evidence_refs": []
+  },
+  "lifecycle_review_refs": []
+}

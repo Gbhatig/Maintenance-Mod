@@ -17,10 +17,10 @@ interface UserContextType {
 }
 
 const DEFAULT_USER: CurrentUser = {
-  name: 'SAM',
-  role: 'SUPER_ADMIN',
-  email: 'sam@foundry.com',
-  empCode: 'EMP-0001',
+  name: 'Admin',
+  role: 'Admin',
+  email: 'admin@tgs-invent.com',
+  empCode: 'EMP-0002',
   department: 'Administration',
 };
 
@@ -31,7 +31,21 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('mm_current_user_v1');
+      const sessionUser = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('user') : null;
+      if (sessionUser) {
+        const u = JSON.parse(sessionUser);
+        if (u && (u.name || u.username)) {
+          setCurrentUserState({
+            name: u.name || u.username,
+            role: u.role || 'Admin',
+            empCode: u.empCode || '',
+            department: u.department || '',
+            email: u.email || '',
+          });
+          return;
+        }
+      }
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('mm_current_user_v1') : null;
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.name) {

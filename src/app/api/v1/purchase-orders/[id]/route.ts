@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { Prisma } from '@prisma/client';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
@@ -43,6 +45,9 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     const body = await request.json();
     const {
@@ -67,9 +72,9 @@ export async function PUT(
     }
 
     // If items are being updated
-    let updatedItemValue = existing.itemValue;
-    let updatedTaxValue = existing.taxValue;
-    let updatedPoTotal = existing.poTotal;
+    let updatedItemValue: any = existing.itemValue;
+    let updatedTaxValue: any = existing.taxValue;
+    let updatedPoTotal: any = existing.poTotal;
 
     if (Array.isArray(items) && items.length > 0) {
       // Recompute totals
@@ -135,7 +140,7 @@ export async function PUT(
         poTotal: updatedPoTotal,
         netValue: updatedPoTotal,
         createdBy: body.created_by !== undefined ? body.created_by : undefined,
-        updatedBy: body.updated_by || body.created_by || 'SAM',
+        updatedBy: actorName(request, body.updated_by || body.created_by),
       },
       include: {
         vendor: true,
@@ -157,6 +162,9 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     await prisma.purchaseOrder.update({
       where: { id },

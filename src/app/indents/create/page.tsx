@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 import { useUserContext } from '@/context/UserContext';
+import SelectItemsModal from '@/components/SelectItemsModal';
 
 interface ItemOption {
   id: string;
@@ -24,6 +25,8 @@ interface ItemOption {
   uom_conversion?: number | null;
   current_stock?: number;
   total_stock?: number;
+  site?: { id: string; name: string; code: string } | null;
+  site_id?: string | null;
 }
 
 interface IndentRow {
@@ -32,6 +35,7 @@ interface IndentRow {
   item_code: string;
   item_name: string;
   current_stock: number;
+  total_stock?: number;
   unit_stock: string;
   qty_alt: string;
   unit_alt: string;
@@ -106,6 +110,7 @@ export default function CreateIndentPage() {
 
   const [addRowsCount, setAddRowsCount] = useState<number>(1);
   const [submitting, setSubmitting] = useState(false);
+  const [isSelectModalOpen, setIsSelectModalOpen] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
@@ -116,10 +121,10 @@ export default function CreateIndentPage() {
   useEffect(() => {
     async function loadData() {
       try {
-        const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
+        const stockParam = activeSiteId && activeSiteId !== 'ALL' ? `&stock_site_id=${activeSiteId}` : '';
         const [deptRes, itemRes] = await Promise.all([
           fetch('/api/v1/departments'),
-          fetch(`/api/v1/items?page_size=200${siteQuery ? `&${siteQuery}` : ''}`),
+          fetch(`/api/v1/items?page_size=1000&all_sites=true&sort_by=item_code&sort_dir=asc${stockParam}`),
         ]);
 
         if (deptRes.ok) {
@@ -139,6 +144,26 @@ export default function CreateIndentPage() {
     loadData();
   }, [activeSiteId]);
 
+  // Keep existing rows' stock metrics in sync if active site or items catalog updates
+  useEffect(() => {
+    if (itemsCatalog.length > 0) {
+      setRows((prev) =>
+        prev.map((r) => {
+          if (!r.item_code) return r;
+          const matched = itemsCatalog.find((i) => i.item_code === r.item_code);
+          if (matched) {
+            return {
+              ...r,
+              current_stock: matched.current_stock ?? 0,
+              total_stock: matched.total_stock ?? 0,
+            };
+          }
+          return r;
+        })
+      );
+    }
+  }, [itemsCatalog]);
+
   const handleItemSelect = (rowId: string, itemCode: string) => {
     const selected = itemsCatalog.find((i) => i.item_code === itemCode);
     setRows((prev) =>
@@ -150,6 +175,7 @@ export default function CreateIndentPage() {
             item_id: selected?.id || '',
             item_name: selected ? selected.name : '-',
             current_stock: selected?.current_stock ?? 0,
+            total_stock: selected?.total_stock ?? 0,
             unit_stock: selected?.unit || 'Pcs',
             unit_primary: selected?.unit || r.unit_primary || 'Pcs',
             unit_alt: selected?.alt_uom || selected?.unit || r.unit_alt || 'Pcs',
@@ -158,6 +184,36 @@ export default function CreateIndentPage() {
         return r;
       })
     );
+  };
+
+  const handleModalSelectItems = (selectedItems: any[]) => {
+    if (!selectedItems || selectedItems.length === 0) return;
+
+    setRows((prev) => {
+      const filledRows = prev.filter((r) => r.item_code.trim() !== '');
+      const existingCodes = new Set(filledRows.map((r) => r.item_code));
+      const newlySelected = selectedItems.filter((it) => !existingCodes.has(it.item_code));
+
+      const convertedRows: IndentRow[] = newlySelected.map((it, idx) => ({
+        id: `${Date.now()}_${idx}`,
+        item_id: it.id,
+        item_code: it.item_code,
+        item_name: it.name || '-',
+        current_stock: it.current_stock ?? it.available_stock ?? 0,
+        total_stock: it.total_stock ?? 0,
+        unit_stock: it.unit || 'Pcs',
+        qty_alt: '',
+        unit_alt: it.alt_uom || it.unit || 'Pcs',
+        qty_primary: '',
+        unit_primary: it.unit || 'Pcs',
+        remarks: '',
+      }));
+
+      if (filledRows.length === 0) {
+        return convertedRows.length > 0 ? convertedRows : prev;
+      }
+      return [...filledRows, ...convertedRows];
+    });
   };
 
   const handleRowChange = (rowId: string, field: keyof IndentRow, val: string) => {
@@ -176,6 +232,7 @@ export default function CreateIndentPage() {
           item_code: '',
           item_name: '-',
           current_stock: 0,
+          total_stock: 0,
           unit_stock: 'Pcs',
           qty_alt: '',
           unit_alt: 'Pcs',
@@ -197,6 +254,7 @@ export default function CreateIndentPage() {
       item_code: '',
       item_name: '-',
       current_stock: 0,
+      total_stock: 0,
       unit_stock: 'Pcs',
       qty_alt: '',
       unit_alt: 'Pcs',
@@ -269,8 +327,8 @@ export default function CreateIndentPage() {
         expected_delivery_date: endDate,
         department,
         remarks,
-        requested_by: currentUser?.name || 'SAM',
-        approved_by: currentUser?.name || 'SAM',
+        requested_by: currentUser?.name || 'Admin',
+        approved_by: currentUser?.name || 'Admin',
         items: filledItems.map((r) => ({
           item_id: r.item_id || null,
           item_code: r.item_code,
@@ -449,9 +507,13 @@ export default function CreateIndentPage() {
                     <th className="py-3 px-4 w-72">
                       <div className="flex items-center justify-between">
                         <span>Item Code</span>
-                        <span className="text-blue-600 font-medium text-[11px] flex items-center gap-1 cursor-pointer">
+                        <button
+                          type="button"
+                          onClick={() => setIsSelectModalOpen(true)}
+                          className="text-blue-600 hover:text-blue-800 font-medium text-[11px] flex items-center gap-1 cursor-pointer hover:underline"
+                        >
                           <span>◆</span> Select
-                        </span>
+                        </button>
                       </div>
                     </th>
                     <th className="py-3 px-4 w-72">Item Name</th>
@@ -475,7 +537,7 @@ export default function CreateIndentPage() {
                             <option value="">Select Item Code...</option>
                             {itemsCatalog.map((it) => (
                               <option key={it.id} value={it.item_code}>
-                                {it.item_code} - {it.name}
+                                {it.item_code} - {it.name}{it.site?.name ? ` (${it.site.name})` : ''}
                               </option>
                             ))}
                           </select>
@@ -502,7 +564,11 @@ export default function CreateIndentPage() {
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                 : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}
-                            title={`Available Stock: ${row.current_stock} ${row.unit_stock || 'Pcs'}`}
+                            title={`Site Stock: ${row.current_stock} ${row.unit_stock || 'Pcs'}${
+                              row.total_stock !== undefined && row.total_stock !== row.current_stock
+                                ? ` | Total across all sites: ${row.total_stock}`
+                                : ''
+                            }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${
@@ -609,6 +675,22 @@ export default function CreateIndentPage() {
             </button>
           </div>
         </form>
+
+        {/* Select Items Catalog Modal */}
+        <SelectItemsModal
+          isOpen={isSelectModalOpen}
+          onClose={() => setIsSelectModalOpen(false)}
+          items={itemsCatalog.map((it) => ({
+            id: it.id,
+            item_code: it.item_code,
+            name: it.name,
+            unit: it.unit,
+            available_stock: it.current_stock,
+            site_id: it.site_id,
+          }))}
+          alreadySelectedIds={rows.map((r) => r.item_id).filter(Boolean)}
+          onSelectItems={handleModalSelectItems}
+        />
       </div>
     </div>
   );

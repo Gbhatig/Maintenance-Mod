@@ -1,23 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { verifyPassword } from '@/lib/password';
+import {
+  ACCESS_TTL_SECONDS,
+  AuthConfigError,
+  REFRESH_TTL_SECONDS,
+  SESSION_COOKIE,
+  signToken,
+} from '@/lib/auth';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { username, password } = body;
 
-    if (!username) {
+    const fields: Record<string, string> = {};
+    if (!username) fields.username = 'Username is required';
+    if (!password) fields.password = 'Password is required';
+    if (Object.keys(fields).length > 0) {
       return NextResponse.json(
         {
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'Username is required',
-            fields: { username: 'Username is required' },
+            message: fields.username || fields.password,
+            fields,
           },
         },
         { status: 400 }
       );
     }
+
+    const invalid = () =>
+      NextResponse.json(
+        {
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Invalid username or password',
+          },
+        },
+        { status: 401 }
+      );
 
     const user = await prisma.user.findFirst({
       where: { username },
@@ -32,19 +54,27 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    if (!user) {
+    if (!user) return invalid();
+
+    if (user.isLocked) {
       return NextResponse.json(
-        {
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Invalid username or password',
-          },
-        },
-        { status: 401 }
+        { error: { code: 'ACCOUNT_LOCKED', message: 'This account is locked. Contact an administrator.' } },
+        { status: 403 }
       );
     }
 
-    // Update last login
+    if (user.passwordHash) {
+      if (!(await verifyPassword(String(password), user.passwordHash))) return invalid();
+    } else if (process.env.AUTH_ALLOW_PASSWORDLESS === 'true') {
+      // Legacy behaviour for accounts that never had a password set. Insecure: use only while migrating.
+      console.warn(`[auth] ${username} signed in without a password (AUTH_ALLOW_PASSWORDLESS=true)`);
+    } else {
+      console.warn(
+        `[auth] ${username} has no password set. Run "npm run user:set-password -- ${username} <password>" to set one.`
+      );
+      return invalid();
+    }
+
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
@@ -54,10 +84,19 @@ export async function POST(request: NextRequest) {
     const siteIds = employee?.sites.map((s) => s.siteId) || [];
     const warehouseIds = employee?.warehouses.map((w) => w.warehouseId) || [];
 
-    return NextResponse.json({
+    const claims = {
+      sub: user.id,
+      username: user.username,
+      name: employee?.name || user.username,
+      role: employee?.role.name || '',
+    };
+    const accessToken = await signToken({ ...claims, typ: 'access' }, ACCESS_TTL_SECONDS);
+    const refreshToken = await signToken({ ...claims, typ: 'refresh' }, REFRESH_TTL_SECONDS);
+
+    const response = NextResponse.json({
       data: {
-        access_token: `mock_jwt_access_token_${user.id}`,
-        refresh_token: `mock_jwt_refresh_token_${user.id}`,
+        access_token: accessToken,
+        refresh_token: refreshToken,
         user: {
           id: user.id,
           username: user.username,
@@ -70,7 +109,26 @@ export async function POST(request: NextRequest) {
         },
       },
     });
+
+    // The browser app relies on this cookie, so pages and fetch calls need no changes.
+    // Set AUTH_COOKIE_SECURE=true when the app is served over HTTPS.
+    response.cookies.set(SESSION_COOKIE, accessToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.AUTH_COOKIE_SECURE === 'true',
+      path: '/',
+      maxAge: ACCESS_TTL_SECONDS,
+    });
+
+    return response;
   } catch (error: any) {
+    if (error instanceof AuthConfigError) {
+      console.error('[auth] configuration error:', error.message);
+      return NextResponse.json(
+        { error: { code: 'AUTH_NOT_CONFIGURED', message: 'Sign-in is not configured on the server (AUTH_SECRET).' } },
+        { status: 500 }
+      );
+    }
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
       { status: 500 }

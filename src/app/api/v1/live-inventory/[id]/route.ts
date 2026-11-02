@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { recordLedger, round4 } from '@/lib/stock-service';
+import { actorName, requireRole } from '@/lib/request-user';
 
 export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['admin', 'manager', 'storekeeper']);
+    if (denied) return denied;
+
     const { id } = params;
     const body = await request.json();
     const {
@@ -16,6 +21,7 @@ export async function PUT(
       reorder_level,
       max_level,
       stage,
+      reason,
     } = body;
 
     const data: any = {};
@@ -27,13 +33,38 @@ export async function PUT(
     if (max_level !== undefined) data.maxLevel = Number(max_level);
     if (stage !== undefined) data.stage = stage;
 
-    const updated = await prisma.liveInventory.update({
-      where: { id },
-      data,
-      include: {
-        item: true,
-        warehouse: true,
-      },
+    // Same update as before, plus a ledger row when the stock quantity changes.
+    const updated = await prisma.$transaction(async (tx) => {
+      const before = await tx.liveInventory.findUnique({ where: { id } });
+      if (!before) {
+        throw Object.assign(new Error('Inventory record not found'), { code: 'P2025' });
+      }
+
+      const saved = await tx.liveInventory.update({
+        where: { id },
+        data,
+        include: {
+          item: true,
+          warehouse: true,
+        },
+      });
+
+      const delta = round4(saved.currentStock - before.currentStock);
+      if (delta !== 0) {
+        await recordLedger(tx, {
+          itemId: saved.itemId,
+          warehouseId: saved.warehouseId,
+          stage: saved.stage,
+          movementType: 'MANUAL_EDIT',
+          qtyChange: delta,
+          balanceAfter: saved.currentStock,
+          refType: 'LIVE_INVENTORY',
+          refId: saved.id,
+          reason: reason || 'Manual edit via Live Inventory',
+          actor: actorName(request),
+        });
+      }
+      return saved;
     });
 
     return NextResponse.json({ data: updated, success: true });
@@ -51,9 +82,27 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['admin', 'manager']);
+    if (denied) return denied;
+
     const { id } = params;
-    await prisma.liveInventory.delete({
-      where: { id },
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.liveInventory.findUnique({ where: { id } });
+      if (existing && existing.currentStock !== 0) {
+        await recordLedger(tx, {
+          itemId: existing.itemId,
+          warehouseId: existing.warehouseId,
+          stage: existing.stage,
+          movementType: 'MANUAL_EDIT',
+          qtyChange: round4(-existing.currentStock),
+          balanceAfter: 0,
+          refType: 'LIVE_INVENTORY',
+          refId: existing.id,
+          reason: 'Inventory record removed',
+          actor: actorName(request),
+        });
+      }
+      await tx.liveInventory.delete({ where: { id } });
     });
     return NextResponse.json({ success: true });
   } catch (error: any) {

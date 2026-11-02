@@ -56,7 +56,7 @@ export default function SiteSelector() {
 
   return (
     <div className="relative" ref={dropdownRef}>
-      {/* Site Selector Trigger Button (Placed next to Saurav Khari) */}
+      {/* Site Selector Trigger Button */}
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}

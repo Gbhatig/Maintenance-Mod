@@ -5,7 +5,7 @@ datasource db {
 
 generator client {
   provider      = "prisma-client-js"
-  engineType    = "binary"
+  engineType    = "library"
   binaryTargets = ["native", "windows", "linux-musl", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
 }
 
@@ -48,7 +48,13 @@ model Site {
   vendorReturns  VendorReturn[]
   plantHolidays PlantHoliday[]
   dayShiftOverrides DayShiftOverride[]
+  vehicles       Vehicle[]
+  workOrders     WorkOrder[]
+  downtimeEvents DowntimeEvent[]
+  pmTemplates    PmTemplate[]
 
+  @@index([status, isDeleted], map: "sites_status_is_deleted_idx")
+  @@index([isGlobal], map: "sites_is_global_idx")
   @@map("sites")
 }
 
@@ -81,6 +87,8 @@ model Warehouse {
   destTransactions InventoryTransaction[] @relation("DestWarehouse")
   srcTransactions  InventoryTransaction[] @relation("SrcWarehouse")
 
+  @@index([siteId, isDeleted], map: "warehouses_site_id_is_deleted_idx")
+  @@index([type], map: "warehouses_type_idx")
   @@map("warehouses")
 }
 
@@ -106,6 +114,8 @@ model Role {
   employees     Employee[]
 
   @@unique([departmentId, name])
+  @@index([departmentId], map: "roles_department_id_idx")
+  @@index([isDeleted], map: "roles_is_deleted_idx")
   @@map("roles")
 }
 
@@ -133,6 +143,9 @@ model Employee {
   user         User?
   leaves       EmployeeLeave[]
 
+  @@index([departmentId], map: "employees_department_id_idx")
+  @@index([roleId], map: "employees_role_id_idx")
+  @@index([status], map: "employees_status_idx")
   @@map("employees")
 }
 
@@ -196,6 +209,7 @@ model Shift {
   machines     MachineShiftAssignment[]
 
   @@unique([siteId, name])
+  @@index([siteId, isDeleted], map: "shifts_site_id_is_deleted_idx")
   @@map("shifts")
 }
 
@@ -243,8 +257,15 @@ model Machine {
   parameters       MachineParameter[]
   shifts           MachineShiftAssignment[]
   conversions      MaterialConversion[]
+  workOrders       WorkOrder[]
+  downtimeEvents   DowntimeEvent[]
+  pmSchedules      PmSchedule[] @relation("PmScheduleMachine")
 
   @@unique([parentMachineId, name])
+  @@index([siteId], map: "machines_site_id_idx")
+  @@index([warehouseId], map: "machines_warehouse_id_idx")
+  @@index([level], map: "machines_level_idx")
+  @@index([parentMachineId], map: "machines_parent_machine_id_idx")
   @@map("machines")
 }
 
@@ -331,8 +352,8 @@ model Item {
   gstRate          Float?     @default(18) @map("gst_rate") // e.g. 18 for 18%
   linkedPartners   String?    @map("linked_partners") // Supplier / Partner references
   subcontracted    Boolean    @default(false)
-  createdBy        String?    @default("Saurav Khari") @map("created_by")
-  updatedBy        String?    @default("Saurav Khari") @map("updated_by")
+  createdBy        String?    @map("created_by")
+  updatedBy        String?    @map("updated_by")
   isDeleted        Boolean    @default(false) @map("is_deleted")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at")
@@ -347,6 +368,16 @@ model Item {
   vendorReturns    VendorReturn[]
   cuttingPlans     CuttingPlan[]
 
+  expectedLifeHours        Float?   @map("expected_life_hours")
+  warningThresholdPct      Float?   @default(80) @map("warning_threshold_pct")
+  earlyFailureThresholdPct Float?   @default(80) @map("early_failure_threshold_pct")
+  maxCalendarDays          Int?     @map("max_calendar_days")
+  installations            ItemInstallation[]
+  woSpares                 WorkOrderSpare[]
+
+  @@index([siteId, isDeleted], map: "items_site_id_is_deleted_idx")
+  @@index([itemGroupId], map: "items_item_group_id_idx")
+  @@index([itemType, isDeleted], map: "items_item_type_is_deleted_idx")
   @@map("items")
 }
 
@@ -376,6 +407,7 @@ model AuditLog {
 
   actor      User     @relation(fields: [actorId], references: [id])
 
+  @@index([actorId], map: "audit_log_actor_id_idx")
   @@map("audit_log")
 }
 
@@ -402,6 +434,7 @@ model Vendor {
   site           Site?           @relation(fields: [siteId], references: [id], onDelete: SetNull)
   purchaseOrders PurchaseOrder[]
 
+  @@index([status, isDeleted], map: "vendors_status_is_deleted_idx")
   @@map("vendors")
 }
 
@@ -415,7 +448,7 @@ model PurchaseIndent {
   department   String?
   requiredDate DateTime? @map("required_date")
   requiredBy   DateTime? @map("required_by")
-  requestedBy  String    @default("Saurav Khari") @map("requested_by")
+  requestedBy  String?   @map("requested_by")
   approvedBy   String?   @map("approved_by")
   salesOrder   String?   @map("sales_order")
   priority     String    @default("MEDIUM") // HIGH | MEDIUM | LOW
@@ -430,6 +463,9 @@ model PurchaseIndent {
   purchaseOrders PurchaseOrder[]
   items          PurchaseIndentItem[]
 
+  @@index([siteId, status], map: "purchase_indents_site_id_status_idx")
+  @@index([status], map: "purchase_indents_status_idx")
+  @@index([startDate], map: "purchase_indents_start_date_idx")
   @@map("purchase_indents")
 }
 
@@ -461,11 +497,11 @@ model PurchaseOrder {
   linkedIndentNo       String?   @map("linked_indent_no")
   issueDate            DateTime  @default(now()) @map("issue_date")
   expectedDeliveryDate DateTime? @map("expected_delivery_date")
-  itemValue            Float     @default(0) @map("item_value")
-  discount             Float     @default(0)
-  taxValue             Float     @default(0) @map("tax_value")
-  poTotal              Float     @default(0) @map("po_total")
-  netValue             Float     @default(0) @map("net_value")
+  itemValue            Decimal   @default(0) @map("item_value") @db.Decimal(18, 4)
+  discount             Decimal   @default(0) @db.Decimal(18, 4)
+  taxValue             Decimal   @default(0) @map("tax_value") @db.Decimal(18, 4)
+  poTotal              Decimal   @default(0) @map("po_total") @db.Decimal(18, 4)
+  netValue             Decimal   @default(0) @map("net_value") @db.Decimal(18, 4)
   paymentTerms         String?   @map("payment_terms")
   deliveryTerms        String?   @map("delivery_terms")
   status               String    @default("DRAFT") // DRAFT | ISSUED | PARTIALLY_RECEIVED | RECEIVED | CANCELLED
@@ -475,8 +511,8 @@ model PurchaseOrder {
   closedAt             DateTime? @map("closed_at")
   closedReason         String?   @map("closed_reason")
   notes                String?
-  createdBy            String?   @default("Saurav Khari") @map("created_by")
-  updatedBy            String?   @default("Saurav Khari") @map("updated_by")
+  createdBy            String?   @map("created_by")
+  updatedBy            String?   @map("updated_by")
   isDeleted            Boolean   @default(false) @map("is_deleted")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
@@ -488,6 +524,10 @@ model PurchaseOrder {
   receiptSchedules     PurchaseOrderReceiptSchedule[]
   transactions         InventoryTransaction[]
 
+  @@index([siteId, status], map: "purchase_orders_site_id_status_idx")
+  @@index([status], map: "purchase_orders_status_idx")
+  @@index([issueDate], map: "purchase_orders_issue_date_idx")
+  @@index([isDeleted], map: "purchase_orders_is_deleted_idx")
   @@map("purchase_orders")
 }
 
@@ -501,17 +541,18 @@ model PurchaseOrderItem {
   unit            String   @default("Pcs")
   orderedQuantity Float    @map("ordered_quantity")
   receivedQuantity Float   @default(0) @map("received_quantity")
-  unitPrice       Float    @map("unit_price")
+  unitPrice       Decimal  @map("unit_price") @db.Decimal(18, 4)
   discountPercent Float    @default(0) @map("discount_percent")
   gstRate         Float    @default(18) @map("gst_rate")
-  taxAmount       Float    @default(0) @map("tax_amount")
-  lineTotal       Float    @map("line_total")
+  taxAmount       Decimal  @default(0) @map("tax_amount") @db.Decimal(18, 4)
+  lineTotal       Decimal  @map("line_total") @db.Decimal(18, 4)
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
 
   purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   item            Item?         @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
+  @@index([itemCode], map: "purchase_order_items_item_code_idx")
   @@map("purchase_order_items")
 }
 
@@ -552,6 +593,8 @@ model LiveInventory {
   warehouse    Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
 
   @@unique([itemId, warehouseId, stage])
+  @@index([warehouseId], map: "live_inv_warehouse_id_idx")
+  @@index([stage], map: "live_inv_stage_idx")
   @@map("live_inventory")
 }
 
@@ -580,7 +623,15 @@ model InventoryTransaction {
   destWarehouse   Warehouse?     @relation("DestWarehouse", fields: [destWarehouseId], references: [id], onDelete: SetNull)
   srcWarehouse    Warehouse?     @relation("SrcWarehouse", fields: [srcWarehouseId], references: [id], onDelete: SetNull)
   item            Item?          @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  installations   ItemInstallation[]
 
+  @@index([direction, status], map: "inv_txn_direction_status_idx")
+  @@index([itemId], map: "inv_txn_item_id_idx")
+  @@index([destWarehouseId], map: "inv_txn_dest_warehouse_id_idx")
+  @@index([srcWarehouseId], map: "inv_txn_src_warehouse_id_idx")
+  @@index([poId], map: "inv_txn_po_id_idx")
+  @@index([status, txnDate], map: "inv_txn_status_txn_date_idx")
+  @@index([txnDate], map: "inv_txn_txn_date_idx")
   @@map("inventory_transactions")
 }
 
@@ -600,6 +651,10 @@ model MaterialConversion {
   machine     Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
   item        Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
 
+  @@index([siteId], map: "material_conversions_site_id_idx")
+  @@index([itemId], map: "material_conversions_item_id_idx")
+  @@index([machineId], map: "material_conversions_machine_id_idx")
+  @@index([convertedAt], map: "material_conversions_converted_at_idx")
   @@map("material_conversions")
 }
 
@@ -621,6 +676,10 @@ model VendorReturn {
   site         Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   item         Item?    @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
+  @@index([siteId, status], map: "vendor_returns_site_id_status_idx")
+  @@index([itemId], map: "vendor_returns_item_id_idx")
+  @@index([returnDate], map: "vendor_returns_return_date_idx")
+  @@index([status], map: "vendor_returns_status_idx")
   @@map("vendor_returns")
 }
 
@@ -642,6 +701,9 @@ model CuttingPlan {
   site           Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   stockItem      Item     @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
 
+  @@index([siteId, status], map: "cutting_plans_site_id_status_idx")
+  @@index([stockItemId], map: "cutting_plans_stock_item_id_idx")
+  @@index([siteId], map: "cutting_plans_site_id_idx")
   @@map("cutting_plans")
 }
 
@@ -675,3 +737,410 @@ model DayShiftOverride {
   @@map("day_shift_overrides")
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// Stock control add-on (Phase 1). These models are additive: they reference
+// items and warehouses by plain id columns (no FK relations) so the existing
+// Item / Warehouse models are untouched.
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Append-only history of every change to live_inventory.current_stock.
+model StockLedger {
+  id           String   @id @default(uuid())
+  itemId       String   @map("item_id")
+  warehouseId  String   @map("warehouse_id")
+  stage        String   @default("RM") // RM | WIP | FG | REJECTED
+  movementType String   @map("movement_type") // GRN | MRN | TRANSFER_IN | TRANSFER_OUT | ADJUSTMENT | MANUAL_EDIT
+  qtyChange    Decimal  @map("qty_change") @db.Decimal(18, 4) // signed
+  balanceAfter Decimal  @map("balance_after") @db.Decimal(18, 4)
+  refType      String?  @map("ref_type") // INVENTORY_TRANSACTION | STOCK_TRANSFER | STOCK_ADJUSTMENT | LIVE_INVENTORY
+  refId        String?  @map("ref_id")
+  refNo        String?  @map("ref_no")
+  reason       String?  @db.Text
+  actor        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([itemId, warehouseId, createdAt], map: "stock_ledger_item_wh_created_idx")
+  @@index([warehouseId, createdAt], map: "stock_ledger_warehouse_id_created_at_idx")
+  @@index([movementType, createdAt], map: "stock_ledger_movement_type_created_at_idx")
+  @@index([refType, refId], map: "stock_ledger_ref_type_ref_id_idx")
+  @@index([createdAt], map: "stock_ledger_created_at_idx")
+  @@map("stock_ledger")
+}
+
+/// A manual stock correction with a mandatory reason.
+model StockAdjustment {
+  id           String   @id @default(uuid())
+  adjustmentNo String   @unique @map("adjustment_no")
+  itemId       String   @map("item_id")
+  warehouseId  String   @map("warehouse_id")
+  stage        String   @default("RM")
+  mode         String   @default("SET") // SET | DELTA
+  qtyBefore    Decimal  @map("qty_before") @db.Decimal(18, 4)
+  qtyAfter     Decimal  @map("qty_after") @db.Decimal(18, 4)
+  qtyChange    Decimal  @map("qty_change") @db.Decimal(18, 4)
+  reason       String   @db.Text
+  notes        String?  @db.Text
+  actor        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([itemId, warehouseId], map: "stock_adjustments_item_wh_idx")
+  @@index([warehouseId], map: "stock_adjustments_warehouse_id_idx")
+  @@index([createdAt], map: "stock_adjustments_created_at_idx")
+  @@map("stock_adjustments")
+}
+
+/// Warehouse-to-warehouse transfer. Completed immediately (no in-transit state).
+model StockTransfer {
+  id              String   @id @default(uuid())
+  transferNo      String   @unique @map("transfer_no")
+  srcWarehouseId  String   @map("src_warehouse_id")
+  destWarehouseId String   @map("dest_warehouse_id")
+  status          String   @default("COMPLETED") // COMPLETED
+  notes           String?  @db.Text
+  actor           String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  lines           StockTransferLine[]
+
+  @@index([srcWarehouseId], map: "stock_transfers_src_warehouse_id_idx")
+  @@index([destWarehouseId], map: "stock_transfers_dest_warehouse_id_idx")
+  @@index([createdAt], map: "stock_transfers_created_at_idx")
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id         String   @id @default(uuid())
+  transferId String   @map("transfer_id")
+  itemId     String   @map("item_id")
+  stage      String   @default("RM")
+  qty        Decimal  @db.Decimal(18, 4)
+
+  transfer   StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([transferId], map: "stock_transfer_lines_transfer_id_idx")
+  @@map("stock_transfer_lines")
+}
+
+// ── Phase 2 ──────────────────────────────────────────────────────────────
+
+/// Stock set aside for something (for example a sales order). Outstanding
+/// reserved quantity is mirrored into live_inventory.booked.
+model StockReservation {
+  id            String   @id @default(uuid())
+  reservationNo String   @unique @map("reservation_no")
+  itemId        String   @map("item_id")
+  warehouseId   String   @map("warehouse_id")
+  stage         String   @default("RM")
+  qty           Decimal  @db.Decimal(18, 4)
+  qtyConsumed   Decimal  @default(0) @map("qty_consumed") @db.Decimal(18, 4)
+  reference     String?  // e.g. sales order number; outward dispatches with the same sales order consume it
+  reason        String?  @db.Text
+  status        String   @default("ACTIVE") // ACTIVE | RELEASED | CONSUMED
+  actor         String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([itemId, warehouseId, stage, status], map: "stock_reservations_item_wh_stage_status_idx")
+  @@index([warehouseId, status], map: "stock_reservations_warehouse_id_status_idx")
+  @@index([reference], map: "stock_reservations_reference_idx")
+  @@map("stock_reservations")
+}
+
+/// One row per document whose stock effect has been posted. The unique key
+/// stops the same conversion or cutting plan from being posted twice.
+model StockPosting {
+  id        String   @id @default(uuid())
+  refType   String   @map("ref_type")
+  refId     String   @map("ref_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([refType, refId])
+  @@map("stock_postings")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Vehicle Item Life & Premature Failure Tracking System
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Vehicle or mobile heavy equipment master.
+model Vehicle {
+  id                  String   @id @default(uuid())
+  vehicleNumber       String   @unique @map("vehicle_number") // e.g. V-101
+  name                String?  // e.g. "Hydraulic Excavator 01"
+  model               String?  // e.g. "CAT 320D"
+  type                String   @default("HEAVY_EQUIPMENT") // FORKLIFT | TRUCK | EXCAVATOR | LOADER | CRANE | OTHER
+  siteId              String?  @map("site_id")
+  currentMeterReading Float    @default(0) @map("current_meter_reading")
+  meterUnit           String   @default("HOURS") @map("meter_unit") // HOURS | KM
+  status              String   @default("ACTIVE") // ACTIVE | MAINTENANCE | DECOMMISSIONED
+  isDeleted           Boolean  @default(false) @map("is_deleted")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at")
+
+  site                Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  hourLogs            VehicleHourLog[]
+  installations       ItemInstallation[]
+  maintenanceAlerts   MaintenanceAlert[]
+
+  @@index([siteId, status], map: "vehicles_site_id_status_idx")
+  @@map("vehicles")
+}
+
+/// Vehicle running-hour meter readings history and adjustments.
+model VehicleHourLog {
+  id               String   @id @default(uuid())
+  vehicleId        String   @map("vehicle_id")
+  readingDatetime  DateTime @default(now()) @map("reading_datetime")
+  meterReading     Float    @map("meter_reading")
+  previousReading  Float    @default(0) @map("previous_reading")
+  hoursRun         Float    @default(0) @map("hours_run")
+  isAdjustment     Boolean  @default(false) @map("is_adjustment") // true if meter replaced/reset/rollover
+  adjustmentReason String?  @map("adjustment_reason")
+  notes            String?  @db.Text
+  enteredBy        String?  @map("entered_by")
+  verifiedBy       String?  @map("verified_by")
+  status           String   @default("APPROVED") // PENDING_APPROVAL | APPROVED | REJECTED
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  vehicle          Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, readingDatetime], map: "vehicle_hour_logs_vehicle_id_datetime_idx")
+  @@map("vehicle_hour_logs")
+}
+
+/// Central service-life history for each specific component installation on a vehicle.
+model ItemInstallation {
+  id                        String    @id @default(uuid())
+  installationNo            String    @unique @map("installation_no") // e.g. INST-1001
+  issueId                   String?   @map("issue_id") // Optional link to InventoryTransaction
+  itemId                    String    @map("item_id")
+  vehicleId                 String    @map("vehicle_id")
+  position                  String?   // e.g. "Front Left", "Engine Main Filter", "Axle 1"
+  serialNumber              String?   @map("serial_number")
+  batchNumber               String?   @map("batch_number")
+  installedAt               DateTime  @default(now()) @map("installed_at")
+  installMeter              Float     @map("install_meter")
+  expectedLifeHoursSnapshot Float     @map("expected_life_hours_snapshot")
+  warningThresholdPct       Float     @default(80) @map("warning_threshold_pct")
+  earlyFailureThresholdPct  Float     @default(80) @map("early_failure_threshold_pct")
+  maxCalendarDaysSnapshot   Int?      @map("max_calendar_days_snapshot")
+  removedAt                 DateTime? @map("removed_at")
+  removeMeter               Float?    @map("remove_meter")
+  status                    String    @default("IN_SERVICE") // IN_SERVICE | REPLACED | REMOVED | FAILED
+  notes                     String?   @db.Text
+  actor                     String?
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  item                      Item      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  vehicle                   Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  transaction               InventoryTransaction? @relation(fields: [issueId], references: [id], onDelete: SetNull)
+  failureEvents             ItemFailureEvent[]
+  removalEvents             ItemRemovalEvent[]
+  alerts                    MaintenanceAlert[]
+
+  @@index([vehicleId, status], map: "item_installations_vehicle_id_status_idx")
+  @@index([itemId, status], map: "item_installations_item_id_status_idx")
+  @@index([issueId], map: "item_installations_issue_id_idx")
+  @@map("item_installations")
+}
+
+/// Records component failure events, investigation outcomes, and early-failure metrics.
+model ItemFailureEvent {
+  id                  String    @id @default(uuid())
+  installationId      String    @map("installation_id")
+  failureDatetime     DateTime  @default(now()) @map("failure_datetime")
+  failureMeter        Float     @map("failure_meter")
+  actualLifeHours     Float     @map("actual_life_hours")
+  lifeAchievedPct     Float     @map("life_achieved_pct")
+  isPremature         Boolean   @default(false) @map("is_premature")
+  prematureLossHours  Float     @default(0) @map("premature_loss_hours")
+  failureType         String    @map("failure_type") // WORN_OUT | BROKEN | LEAKING | ELECTRICAL | CONTAMINATION | OTHER
+  symptoms            String?   @db.Text
+  suspectedCause      String?   @map("suspected_cause") @db.Text
+  confirmedRootCause  String?   @map("confirmed_root_cause") @db.Text // MANUFACTURING_DEFECT | INCORRECT_INSTALLATION | OVERLOAD | CONTAMINATION | POOR_MAINTENANCE | WRONG_SPEC | NORMAL_WEAR | EXTERNAL_DAMAGE | INCONCLUSIVE
+  investigationStatus String    @default("PENDING") @map("investigation_status") // PENDING | IN_PROGRESS | CONFIRMED | INCONCLUSIVE | CLOSED
+  investigator        String?
+  investigatedAt      DateTime? @map("investigated_at")
+  actionTaken         String?   @map("action_taken") // REPAIRED | REPLACED | RETURNED_TO_SUPPLIER | SCRAPPED
+  warrantyClaimStatus String    @default("NOT_APPLICABLE") @map("warranty_claim_status") // NOT_APPLICABLE | ELIGIBLE | CLAIMED | SETTLED | REJECTED
+  failureCost         Float?    @default(0) @map("failure_cost") // Item cost + downtime + labor
+  downtimeHours       Float?    @default(0) @map("downtime_hours")
+  supplierFeedback    String?   @map("supplier_feedback") @db.Text
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  installation        ItemInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@index([installationId], map: "item_failure_events_installation_id_idx")
+  @@index([isPremature, investigationStatus], map: "item_failure_events_premature_investigation_idx")
+  @@map("item_failure_events")
+}
+
+/// Records component removal and replacement history.
+model ItemRemovalEvent {
+  id                        String   @id @default(uuid())
+  installationId            String   @map("installation_id")
+  removalDatetime           DateTime @default(now()) @map("removal_datetime")
+  removalMeter              Float    @map("removal_meter")
+  removalReason             String   @map("removal_reason") // ROUTINE_REPLACEMENT | PREMATURE_FAILURE | TRANSFER | DECOMMISSION | INSPECTION
+  actualLifeHours           Float    @map("actual_life_hours")
+  replacementInstallationId String?  @map("replacement_installation_id")
+  actor                     String?
+  remarks                   String?  @db.Text
+  createdAt                 DateTime @default(now()) @map("created_at")
+
+  installation              ItemInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@index([installationId], map: "item_removal_events_installation_id_idx")
+  @@map("item_removal_events")
+}
+
+/// Tracks lifecycle alerts for components nearing or exceeding expected life.
+model MaintenanceAlert {
+  id             String    @id @default(uuid())
+  installationId String    @map("installation_id")
+  vehicleId      String?   @map("vehicle_id")
+  alertType      String    @map("alert_type") // DUE_SOON | DUE_NOW | OVERDUE | PREMATURE_FAILURE | MISSING_READING | SUSPICIOUS_READING
+  severity       String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  message        String    @db.Text
+  triggeredAt    DateTime  @default(now()) @map("triggered_at")
+  status         String    @default("ACTIVE") // ACTIVE | ACKNOWLEDGED | RESOLVED
+  acknowledgedBy String?   @map("acknowledged_by")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  resolvedAt     DateTime? @map("resolved_at")
+
+  installation   ItemInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  vehicle        Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([installationId, alertType, status], map: "maintenance_alerts_installation_alert_status_idx")
+  @@index([vehicleId], map: "maintenance_alerts_vehicle_id_idx")
+  @@map("maintenance_alerts")
+}
+
+// ─── WORK ORDER MODULE ──────────────────────────────────────────────────────
+
+/// A corrective or preventive work order raised against a machine.
+model WorkOrder {
+  id            String    @id @default(uuid())
+  woNumber      String    @unique @map("wo_number")
+  siteId        String?   @map("site_id")
+  machineId     String?   @map("machine_id")
+  title         String
+  description   String?   @db.Text
+  woType        String    @default("CORRECTIVE") @map("wo_type") // CORRECTIVE | PREVENTIVE | BREAKDOWN
+  priority      String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  status        String    @default("DRAFT") // DRAFT | IN_PROGRESS | ON_HOLD | CLOSED | CANCELLED
+  assignedTo    String?   @map("assigned_to")
+  startedAt     DateTime? @map("started_at")
+  closedAt      DateTime? @map("closed_at")
+  estimatedHrs  Float?    @map("estimated_hrs")
+  actualHrs     Float?    @map("actual_hrs")
+  rootCause     String?   @db.Text @map("root_cause")
+  actionTaken   String?   @db.Text @map("action_taken")
+  createdBy     String?   @map("created_by")
+  updatedBy     String?   @map("updated_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  site          Site?     @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  machine       Machine?  @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  spares        WorkOrderSpare[]
+  downtimeEvents DowntimeEvent[]
+
+  @@index([siteId, status], map: "work_orders_site_id_status_idx")
+  @@index([machineId], map: "work_orders_machine_id_idx")
+  @@index([status], map: "work_orders_status_idx")
+  @@index([createdAt], map: "work_orders_created_at_idx")
+  @@map("work_orders")
+}
+
+/// Spare parts consumed or reserved for a work order.
+model WorkOrderSpare {
+  id          String    @id @default(uuid())
+  workOrderId String    @map("work_order_id")
+  itemId      String?   @map("item_id")
+  itemCode    String    @map("item_code")
+  itemName    String    @map("item_name")
+  qtyRequired Float     @default(0) @map("qty_required")
+  qtyIssued   Float     @default(0) @map("qty_issued")
+  unit        String    @default("Pcs")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  item        Item?     @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@index([workOrderId], map: "wo_spares_work_order_id_idx")
+  @@map("work_order_spares")
+}
+
+/// Records a machine downtime event, optionally linked to a work order.
+model DowntimeEvent {
+  id          String    @id @default(uuid())
+  siteId      String?   @map("site_id")
+  machineId   String?   @map("machine_id")
+  workOrderId String?   @map("work_order_id")
+  reason      String
+  category    String    @default("BREAKDOWN") // BREAKDOWN | PLANNED | IDLE | SETUP
+  startedAt   DateTime  @map("started_at")
+  endedAt     DateTime? @map("ended_at")
+  durationMin Float?    @map("duration_min") // computed: (endedAt - startedAt) in minutes
+  recordedBy  String?   @map("recorded_by")
+  notes       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  site        Site?     @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  machine     Machine?  @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  workOrder   WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+
+  @@index([siteId, machineId], map: "downtime_events_site_machine_idx")
+  @@index([machineId, startedAt], map: "downtime_events_machine_started_idx")
+  @@index([workOrderId], map: "downtime_events_work_order_id_idx")
+  @@map("downtime_events")
+}
+
+/// Preventive maintenance template defining service intervals for a machine type.
+model PmTemplate {
+  id              String    @id @default(uuid())
+  siteId          String?   @map("site_id")
+  name            String
+  machineType     String?   @map("machine_type")
+  frequencyDays   Int?      @map("frequency_days")   // calendar-based interval
+  frequencyHours  Float?    @map("frequency_hours")  // hour-meter-based interval
+  description     String?   @db.Text
+  checklist       String?   @db.Text // JSON array of checklist items
+  isActive        Boolean   @default(true) @map("is_active")
+  createdBy       String?   @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  site            Site?     @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  schedules       PmSchedule[]
+
+  @@index([siteId, isActive], map: "pm_templates_site_id_is_active_idx")
+  @@map("pm_templates")
+}
+
+/// A scheduled preventive maintenance run generated from a PmTemplate.
+model PmSchedule {
+  id              String    @id @default(uuid())
+  templateId      String    @map("template_id")
+  machineId       String?   @map("machine_id")
+  scheduledDate   DateTime  @map("scheduled_date")
+  status          String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED | SKIPPED | OVERDUE
+  workOrderId     String?   @map("work_order_id") // linked WO when executed
+  completedAt     DateTime? @map("completed_at")
+  completedBy     String?   @map("completed_by")
+  notes           String?   @db.Text
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  template        PmTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  machine         Machine?   @relation("PmScheduleMachine", fields: [machineId], references: [id], onDelete: SetNull)
+
+  @@index([templateId, status], map: "pm_schedules_template_status_idx")
+  @@index([machineId, scheduledDate], map: "pm_schedules_machine_date_idx")
+  @@index([status, scheduledDate], map: "pm_schedules_status_date_idx")
+  @@map("pm_schedules")
+}

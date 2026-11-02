@@ -243,12 +243,18 @@ export default function LiveInventoryPage() {
       if (!clearAll) {
         params.append('stage', stageTab);
         if (selectedWarehouse !== 'ALL') params.append('warehouse_id', selectedWarehouse);
+      } else {
+        // The API refuses an unfiltered delete unless it is explicitly confirmed
+        // (the user already confirmed in the dialog above).
+        params.append('confirm', 'DELETE_ALL');
       }
       const res = await fetch(`/api/v1/live-inventory?${params.toString()}`, { method: 'DELETE' });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
-        const json = await res.json();
         showNotification(json.message || 'Inventory records removed');
         fetchInventory();
+      } else {
+        showNotification(json.error?.message || 'Could not remove inventory records', 'error');
       }
     } catch (err: any) {
       showNotification(err.message, 'error');

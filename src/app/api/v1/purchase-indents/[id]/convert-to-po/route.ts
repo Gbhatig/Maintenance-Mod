@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
@@ -7,15 +8,17 @@ export async function POST(
 ) {
   try {
     const { id } = params;
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const body = await request.json().catch(() => ({}));
     const {
       vendor_id,
       site_id,
       delivery_date,
       payment_terms = 'Net 30 Days',
-      created_by = 'SAM',
-      updated_by = 'SAM',
     } = body;
+    const created_by = actorName(request, body.created_by);
+    const updated_by = actorName(request, body.updated_by);
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },

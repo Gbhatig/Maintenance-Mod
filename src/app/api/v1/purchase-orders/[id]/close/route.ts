@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     const body = await request.json();
-    const { closed_reason, closed_by = 'SAM' } = body;
+    const { closed_reason } = body;
+    const closed_by = actorName(request, body.closed_by);
 
     if (!closed_reason || !closed_reason.trim()) {
       return NextResponse.json(

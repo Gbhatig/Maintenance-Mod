@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { lockInventoryRow, recordLedger, round4 } from '@/lib/stock-service';
+import { actorName, requireRole } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
   try {
@@ -69,6 +71,7 @@ export async function GET(request: NextRequest) {
       current_stock: r.currentStock,
       booked: r.booked,
       on_hand: r.onHand,
+      available: Math.max(0, round4(r.currentStock - r.booked)),
       subcon_qty: r.subconQty,
       reorder_level: r.reorderLevel,
       max_level: r.maxLevel,
@@ -89,6 +92,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['admin', 'manager', 'storekeeper']);
+    if (denied) return denied;
+
     const body = await request.json();
     const {
       item_id,
@@ -100,6 +106,7 @@ export async function POST(request: NextRequest) {
       subcon_qty = 0,
       reorder_level = 0,
       max_level = 0,
+      reason,
     } = body;
 
     if (!item_id || !warehouse_id || !stage || current_stock === undefined || isNaN(Number(current_stock))) {
@@ -110,38 +117,57 @@ export async function POST(request: NextRequest) {
     }
 
     const effectiveOnHand = on_hand !== undefined ? Number(on_hand) : Number(current_stock);
+    const key = { itemId: item_id, warehouseId: warehouse_id, stage };
 
-    const record = await prisma.liveInventory.upsert({
-      where: {
-        itemId_warehouseId_stage: {
+    // Same overwrite behaviour as before, but now the change is recorded in the
+    // stock ledger (who, how much, why) inside the same transaction.
+    const record = await prisma.$transaction(async (tx) => {
+      await lockInventoryRow(tx, key);
+      const before = await tx.liveInventory.findUnique({
+        where: { itemId_warehouseId_stage: key },
+      });
+
+      const saved = await tx.liveInventory.upsert({
+        where: { itemId_warehouseId_stage: key },
+        update: {
+          currentStock: Number(current_stock),
+          booked: Number(booked),
+          onHand: effectiveOnHand,
+          subconQty: Number(subcon_qty),
+          reorderLevel: Number(reorder_level),
+          maxLevel: Number(max_level),
+        },
+        create: {
           itemId: item_id,
           warehouseId: warehouse_id,
           stage,
+          currentStock: Number(current_stock),
+          booked: Number(booked),
+          onHand: effectiveOnHand,
+          subconQty: Number(subcon_qty),
+          reorderLevel: Number(reorder_level),
+          maxLevel: Number(max_level),
         },
-      },
-      update: {
-        currentStock: Number(current_stock),
-        booked: Number(booked),
-        onHand: effectiveOnHand,
-        subconQty: Number(subcon_qty),
-        reorderLevel: Number(reorder_level),
-        maxLevel: Number(max_level),
-      },
-      create: {
-        itemId: item_id,
-        warehouseId: warehouse_id,
-        stage,
-        currentStock: Number(current_stock),
-        booked: Number(booked),
-        onHand: effectiveOnHand,
-        subconQty: Number(subcon_qty),
-        reorderLevel: Number(reorder_level),
-        maxLevel: Number(max_level),
-      },
-      include: {
-        item: true,
-        warehouse: true,
-      },
+        include: {
+          item: true,
+          warehouse: true,
+        },
+      });
+
+      const delta = round4(saved.currentStock - (before?.currentStock ?? 0));
+      if (delta !== 0) {
+        await recordLedger(tx, {
+          ...key,
+          movementType: 'MANUAL_EDIT',
+          qtyChange: delta,
+          balanceAfter: saved.currentStock,
+          refType: 'LIVE_INVENTORY',
+          refId: saved.id,
+          reason: reason || 'Manual edit via Live Inventory',
+          actor: actorName(request),
+        });
+      }
+      return saved;
     });
 
     return NextResponse.json({ data: record, success: true });
@@ -156,6 +182,9 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['admin', 'manager']);
+    if (denied) return denied;
+
     const { searchParams } = new URL(request.url);
     const stage = searchParams.get('stage');
     const warehouseId = searchParams.get('warehouse_id');
@@ -164,11 +193,49 @@ export async function DELETE(request: NextRequest) {
     if (stage && stage !== 'ALL') where.stage = stage;
     if (warehouseId && warehouseId !== 'ALL') where.warehouseId = warehouseId;
 
-    const result = await prisma.liveInventory.deleteMany({ where });
+    // Without any filter this would remove EVERY inventory record, so it has to be asked for explicitly.
+    if (Object.keys(where).length === 0 && searchParams.get('confirm') !== 'DELETE_ALL') {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'CONFIRMATION_REQUIRED',
+            message:
+              'This would remove all inventory records. Filter by stage or warehouse_id, or add confirm=DELETE_ALL to proceed.',
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const actor = actorName(request);
+    const count = await prisma.$transaction(async (tx) => {
+      // Keep a trail: every row that still holds stock is written off in the ledger before it is removed.
+      const rows = await tx.liveInventory.findMany({ where });
+      const writeOffs = rows
+        .filter((r) => r.currentStock !== 0)
+        .map((r) => ({
+          itemId: r.itemId,
+          warehouseId: r.warehouseId,
+          stage: r.stage,
+          movementType: 'MANUAL_EDIT',
+          qtyChange: round4(-r.currentStock),
+          balanceAfter: 0,
+          refType: 'LIVE_INVENTORY',
+          refId: r.id,
+          reason: 'Inventory record removed',
+          actor,
+        }));
+      if (writeOffs.length > 0) {
+        await tx.stockLedger.createMany({ data: writeOffs });
+      }
+      const result = await tx.liveInventory.deleteMany({ where });
+      return result.count;
+    }, { timeout: 60000, maxWait: 10000 });
+
     return NextResponse.json({
       success: true,
-      count: result.count,
-      message: `Removed ${result.count} inventory records`,
+      count,
+      message: `Removed ${count} inventory records`,
     });
   } catch (error: any) {
     console.error('Error in DELETE /api/v1/live-inventory:', error);

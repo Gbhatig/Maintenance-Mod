@@ -1,102 +1,137 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { honorReservations, postMovement, stageForItemType, StockError } from '@/lib/stock-service';
+import { consumeReservations, outstandingReserved } from '@/lib/reservation-service';
+import { actorName, requireRole } from '@/lib/request-user';
+
+/** Thrown inside the transaction to roll it back and answer with a specific HTTP response. */
+class ApprovalError extends Error {
+  status: number;
+  body: unknown;
+  constructor(status: number, body: unknown) {
+    super('approval rejected');
+    this.status = status;
+    this.body = body;
+  }
+}
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
+    if (denied) return denied;
+
     const { id } = params;
+    const actor = actorName(request);
 
-    const txn = await prisma.inventoryTransaction.findUnique({
-      where: { id },
-      include: { item: true },
-    });
-
-    if (!txn) {
-      return NextResponse.json({ error: { message: 'Transaction not found' } }, { status: 404 });
-    }
-
-    if (txn.status === 'APPROVED') {
-      return NextResponse.json({ error: { message: 'Transaction is already approved' } }, { status: 400 });
-    }
-
-    // 1. Pre-validation for OUTWARD transactions: verify available stock
-    const stage = txn.item?.itemType === 'MANUFACTURED' ? 'FG' : 'RM';
-    let existingOutwardStock: any = null;
-
-    if (txn.direction === 'OUTWARD' && txn.itemId && txn.srcWarehouseId) {
-      existingOutwardStock = await prisma.liveInventory.findUnique({
-        where: {
-          itemId_warehouseId_stage: {
-            itemId: txn.itemId,
-            warehouseId: txn.srcWarehouseId,
-            stage,
-          },
-        },
+    // Stock change, ledger row and status change all happen in ONE transaction:
+    // either everything is saved or nothing is.
+    const { txn, updatedTxn } = await prisma.$transaction(async (tx) => {
+      const found = await tx.inventoryTransaction.findUnique({
+        where: { id },
+        include: { item: true },
       });
 
-      const currentAvailable = existingOutwardStock?.currentStock || 0;
-      if (!existingOutwardStock || currentAvailable < txn.qty) {
-        return NextResponse.json(
-          {
-            error: {
-              code: 'INSUFFICIENT_STOCK',
-              message: `Cannot approve dispatch: Insufficient stock in source warehouse. (Available: ${currentAvailable} ${txn.item?.unit || 'units'}, Requested: ${txn.qty})`,
-            },
-          },
-          { status: 400 }
-        );
+      if (!found) {
+        throw new ApprovalError(404, { error: { message: 'Transaction not found' } });
       }
-    }
+      if (found.status === 'APPROVED') {
+        throw new ApprovalError(400, { error: { message: 'Transaction is already approved' } });
+      }
+      if (found.status === 'WITHDRAWN') {
+        throw new ApprovalError(400, {
+          error: { message: 'Transaction was withdrawn and cannot be approved' },
+        });
+      }
 
-    // 2. Synchronize Live Inventory
-    if (txn.itemId) {
-      if (txn.direction === 'INWARD' && txn.destWarehouseId) {
-        // Increment stock in destination warehouse
-        await prisma.liveInventory.upsert({
-          where: {
-            itemId_warehouseId_stage: {
-              itemId: txn.itemId,
-              warehouseId: txn.destWarehouseId,
-              stage,
-            },
-          },
-          update: {
-            currentStock: { increment: txn.qty },
-            onHand: { increment: txn.qty },
-          },
-          create: {
-            itemId: txn.itemId,
-            warehouseId: txn.destWarehouseId,
+      // Claim the approval. If two people approve at the same moment only one
+      // update matches, so stock can never be moved twice.
+      const claim = await tx.inventoryTransaction.updateMany({
+        where: { id, status: { not: 'APPROVED' } },
+        data: { status: 'APPROVED' },
+      });
+      if (claim.count !== 1) {
+        throw new ApprovalError(400, { error: { message: 'Transaction is already approved' } });
+      }
+
+      const stage = stageForItemType(found.item?.itemType);
+      const actor = actorName(request, found.inspectedBy);
+
+      if (found.itemId) {
+        const isInward = found.direction === 'INWARD' && found.destWarehouseId;
+        const isOutward = found.direction === 'OUTWARD' && found.srcWarehouseId;
+
+        if ((isInward || isOutward) && !(found.qty > 0)) {
+          throw new ApprovalError(400, {
+            error: { message: 'Transaction quantity must be greater than 0' },
+          });
+        }
+
+        if (isInward) {
+          await postMovement(tx, {
+            itemId: found.itemId,
+            warehouseId: found.destWarehouseId as string,
             stage,
-            currentStock: txn.qty,
-            onHand: txn.qty,
-            booked: 0,
-            subconQty: 0,
-            reorderLevel: 50,
-            maxLevel: 1000,
-          },
-        });
-      } else if (txn.direction === 'OUTWARD' && txn.srcWarehouseId && existingOutwardStock) {
-        // Decrement stock in source warehouse safely
-        await prisma.liveInventory.update({
-          where: { id: existingOutwardStock.id },
-          data: {
-            currentStock: Math.max(0, existingOutwardStock.currentStock - txn.qty),
-            onHand: Math.max(0, existingOutwardStock.onHand - txn.qty),
-          },
-        });
+            qtyChange: found.qty,
+            movementType: 'GRN',
+            refType: 'INVENTORY_TRANSACTION',
+            refId: found.id,
+            refNo: found.grnNo,
+            actor,
+          });
+        } else if (isOutward) {
+          // Optional (STOCK_HONOR_RESERVATIONS=true): reserved stock is protected from other
+          // dispatches, and a dispatch carrying a sales order uses up that order's reservations.
+          const honor = honorReservations();
+          const reservationKey = {
+            itemId: found.itemId,
+            warehouseId: found.srcWarehouseId as string,
+            stage,
+          };
+          const covered =
+            honor && found.salesOrder
+              ? await outstandingReserved(tx, reservationKey, found.salesOrder, found.qty)
+              : 0;
+
+          try {
+            await postMovement(tx, {
+              itemId: found.itemId,
+              warehouseId: found.srcWarehouseId as string,
+              stage,
+              qtyChange: -found.qty,
+              movementType: 'MRN',
+              refType: 'INVENTORY_TRANSACTION',
+              refId: found.id,
+              refNo: found.grnNo,
+              actor,
+              respectReservations: honor ? { coveredQty: covered } : undefined,
+            });
+            if (honor && found.salesOrder && covered > 0) {
+              await consumeReservations(tx, reservationKey, found.salesOrder, covered);
+            }
+          } catch (err) {
+            if (err instanceof StockError && err.code === 'INSUFFICIENT_STOCK') {
+              const available = err.details?.available ?? 0;
+              throw new ApprovalError(400, {
+                error: {
+                  code: 'INSUFFICIENT_STOCK',
+                  message: `Cannot approve dispatch: Insufficient stock in source warehouse. (Available: ${available} ${found.item?.unit || 'units'}, Requested: ${found.qty})`,
+                },
+              });
+            }
+            throw err;
+          }
+        }
       }
-    }
 
-    // 3. Mark transaction as APPROVED
-    const updatedTxn = await prisma.inventoryTransaction.update({
-      where: { id },
-      data: { status: 'APPROVED' },
-    });
+      const updated = await tx.inventoryTransaction.findUniqueOrThrow({ where: { id } });
+      return { txn: found, updatedTxn: updated };
+    }, { timeout: 15000, maxWait: 10000 });
 
-    // 4. If transaction was linked to a Purchase Order, ensure PO status is synchronized to RECEIVED
+    // If the transaction was received against a Purchase Order, refresh the PO status.
+    // Done after the stock transaction commits and never fails the approval (as before).
     if (txn.direction === 'INWARD' && txn.poId) {
       try {
         const po = await prisma.purchaseOrder.findUnique({
@@ -105,27 +140,25 @@ export async function POST(
         });
 
         if (po && !po.isDeleted) {
-          if (txn.itemId) {
-            const matchLine = po.items.find(
-              (i) => i.itemId === txn.itemId || i.id === txn.itemId
-            );
-            if (matchLine) {
-              await prisma.purchaseOrderItem.update({
-                where: { id: matchLine.id },
-                data: {
-                  receivedQuantity: Math.max(matchLine.receivedQuantity, matchLine.orderedQuantity),
-                },
-              });
-            }
+          // Received quantities were already added when the inward was created.
+          // Approval must not inflate them to the ordered quantity; it only
+          // re-evaluates the PO status from what has actually been received.
+          const totalOrdered = po.items.reduce((acc, i) => acc + (i.orderedQuantity || 0), 0);
+          const totalReceived = po.items.reduce((acc, i) => acc + (i.receivedQuantity || 0), 0);
+
+          let newStatus = po.status;
+          if (totalOrdered > 0 && totalReceived >= totalOrdered) {
+            newStatus = 'RECEIVED';
+          } else if (totalReceived > 0) {
+            newStatus = 'PARTIALLY_RECEIVED';
           }
 
-          await prisma.purchaseOrder.update({
-            where: { id: txn.poId },
-            data: {
-              status: 'RECEIVED',
-              updatedBy: txn.inspectedBy || 'SAM',
-            },
-          });
+          if (newStatus !== po.status) {
+            await prisma.purchaseOrder.update({
+              where: { id: txn.poId },
+              data: { status: newStatus, updatedBy: txn.inspectedBy || actor || 'System' },
+            });
+          }
         }
       } catch (poErr) {
         console.error(`Failed to update linked PO ${txn.poId} on transaction approval:`, poErr);
@@ -138,6 +171,9 @@ export async function POST(
       message: `Transaction ${txn.grnNo} approved and Live Inventory stock updated successfully!`,
     });
   } catch (error: any) {
+    if (error instanceof ApprovalError) {
+      return NextResponse.json(error.body, { status: error.status });
+    }
     console.error('Error approving transaction:', error);
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },

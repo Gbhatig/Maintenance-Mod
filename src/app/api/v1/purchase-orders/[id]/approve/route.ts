@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const { id } = params;
     const body = await request.json().catch(() => ({}));
-    const approvedBy = body.approved_by || 'SAM';
+    const approvedBy = actorName(request, body.approved_by);
 
     const po = await prisma.purchaseOrder.findUnique({
       where: { id },

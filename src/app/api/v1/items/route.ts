@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireRole, actorName } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
   try {
@@ -10,6 +11,8 @@ export async function GET(request: NextRequest) {
     const sortDir = searchParams.get('sort_dir') === 'desc' ? 'desc' : 'asc';
 
     const siteId = searchParams.get('site_id');
+    const allSites = searchParams.get('all_sites') === 'true';
+    const stockSiteId = searchParams.get('stock_site_id') || (allSites ? (siteId && siteId !== 'ALL' ? siteId : null) : siteId);
     const itemGroupId = searchParams.get('item_group_id');
     const q = searchParams.get('q');
     const qDetails = searchParams.get('q_details');
@@ -20,7 +23,7 @@ export async function GET(request: NextRequest) {
 
     const andConditions: any[] = [{ isDeleted: false }];
 
-    if (siteId && siteId !== 'ALL') {
+    if (siteId && siteId !== 'ALL' && !allSites) {
       andConditions.push({ siteId });
     }
 
@@ -132,9 +135,10 @@ export async function GET(request: NextRequest) {
         (sum, inv) => sum + (inv.currentStock || 0),
         0
       );
-      const siteStock = siteId && siteId !== 'ALL'
+      const targetSiteStockId = stockSiteId && stockSiteId !== 'ALL' ? stockSiteId : null;
+      const siteStock = targetSiteStockId
         ? (item.liveInventories || [])
-            .filter((inv) => inv.warehouse?.siteId === siteId)
+            .filter((inv) => inv.warehouse?.siteId === targetSiteStockId)
             .reduce((sum, inv) => sum + (inv.currentStock || 0), 0)
         : totalStock;
 
@@ -161,10 +165,14 @@ export async function GET(request: NextRequest) {
         gst_rate: item.gstRate,
         linked_partners: item.linkedPartners,
         subcontracted: item.subcontracted,
+        expected_life_hours: item.expectedLifeHours,
+        warning_threshold_pct: item.warningThresholdPct,
+        early_failure_threshold_pct: item.earlyFailureThresholdPct,
+        max_calendar_days: item.maxCalendarDays,
         current_stock: siteStock,
         total_stock: totalStock,
-        created_by: item.createdBy || 'Saurav Khari',
-        updated_by: item.updatedBy || 'Saurav Khari',
+        created_by: item.createdBy || 'Admin',
+        updated_by: item.updatedBy || 'Admin',
         created_at: item.createdAt,
         updated_at: item.updatedAt,
       };
@@ -189,6 +197,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
+
     const body = await request.json();
     const {
       item_code,
@@ -210,9 +221,16 @@ export async function POST(request: NextRequest) {
       gst_rate = 18,
       linked_partners,
       subcontracted = false,
-      created_by = 'Saurav Khari',
-      updated_by = 'Saurav Khari',
+      expected_life_hours,
+      warning_threshold_pct,
+      early_failure_threshold_pct,
+      max_calendar_days,
+      created_by,
+      updated_by,
     } = body;
+
+    const resolvedCreatedBy = actorName(request, created_by);
+    const resolvedUpdatedBy = actorName(request, updated_by || created_by);
 
     const fieldsErr: Record<string, string> = {};
     if (!name || !name.trim()) fieldsErr.name = 'Item Name is required';
@@ -297,8 +315,12 @@ export async function POST(request: NextRequest) {
         gstRate: gst_rate !== undefined && gst_rate !== null ? parseFloat(gst_rate) : 18,
         linkedPartners: linked_partners?.trim() || null,
         subcontracted: Boolean(subcontracted),
-        createdBy: created_by || 'Saurav Khari',
-        updatedBy: updated_by || 'Saurav Khari',
+        expectedLifeHours: expected_life_hours !== undefined && expected_life_hours !== null && expected_life_hours !== '' ? parseFloat(expected_life_hours) : null,
+        warningThresholdPct: warning_threshold_pct !== undefined && warning_threshold_pct !== null && warning_threshold_pct !== '' ? parseFloat(warning_threshold_pct) : 80,
+        earlyFailureThresholdPct: early_failure_threshold_pct !== undefined && early_failure_threshold_pct !== null && early_failure_threshold_pct !== '' ? parseFloat(early_failure_threshold_pct) : 80,
+        maxCalendarDays: max_calendar_days !== undefined && max_calendar_days !== null && max_calendar_days !== '' ? parseInt(max_calendar_days) : null,
+        createdBy: resolvedCreatedBy,
+        updatedBy: resolvedUpdatedBy,
       },
       include: {
         itemGroup: true,
