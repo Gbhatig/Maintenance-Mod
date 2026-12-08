@@ -17,7 +17,17 @@ import {
   UserPlus,
   Trash2,
   Filter,
+  Shield,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
+import EmployeeIamDrawer from '@/components/EmployeeIamDrawer';
+import {
+  ERP_MODULES,
+  ROLE_TEMPLATE_DEFINITIONS,
+  getRoleTemplateSpec,
+  type RoleTemplateCode,
+} from '@/lib/iam-constants';
 
 interface Employee {
   id: string;
@@ -77,6 +87,21 @@ export default function EmployeesMasterPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
+  // IAM & RBAC Provisioning State
+  const [iamUsersByEmpId, setIamUsersByEmpId] = useState<Record<string, any>>({});
+  const [roleTemplates, setRoleTemplates] = useState<any[]>(ROLE_TEMPLATE_DEFINITIONS);
+  const [selectedRoleTemplateCode, setSelectedRoleTemplateCode] = useState<RoleTemplateCode>('STORE_KEEPER');
+  const [autoProvisionIam, setAutoProvisionIam] = useState(true);
+  const [drawerIamUserId, setDrawerIamUserId] = useState<string | null>(null);
+  const [credentialCard, setCredentialCard] = useState<{
+    name: string;
+    employeeCode: string;
+    username: string;
+    temporaryPassword: string;
+    roleName: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
+
   // Bulk Import Modal State
   const [isBulkOpen, setIsBulkOpen] = useState(false);
 
@@ -125,19 +150,42 @@ export default function EmployeesMasterPage() {
     }
   };
 
+  const fetchIamUsers = async () => {
+    try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
+      const res = await fetch(`/api/v1/iam/employees${siteQuery}`);
+      if (res.ok) {
+        const json = await res.json();
+        const byEmp: Record<string, any> = {};
+        for (const u of json.data || []) {
+          if (u.employeeId) byEmp[u.employeeId] = u;
+          if (u.employeeCode) byEmp[u.employeeCode] = u;
+        }
+        setIamUsersByEmpId(byEmp);
+      }
+    } catch (err) {
+      console.error('Fetch IAM users error:', err);
+    }
+  };
+
   const fetchLookups = async () => {
     try {
-      const [deptRes, roleRes, siteRes, whRes] = await Promise.all([
+      const [deptRes, roleRes, siteRes, whRes, iamRoleRes] = await Promise.all([
         fetch('/api/v1/departments'),
         fetch('/api/v1/roles'),
         fetch('/api/v1/sites'),
         fetch('/api/v1/warehouses'),
+        fetch('/api/v1/iam/roles'),
       ]);
 
       if (deptRes.ok) setDepartments((await deptRes.json()).data || []);
       if (roleRes.ok) setAllRoles((await roleRes.json()).data || []);
       if (siteRes.ok) setAllSites((await siteRes.json()).data || []);
       if (whRes.ok) setAllWarehouses((await whRes.json()).data || []);
+      if (iamRoleRes.ok) {
+        const iamData = (await iamRoleRes.json()).data;
+        if (Array.isArray(iamData) && iamData.length > 0) setRoleTemplates(iamData);
+      }
     } catch (err) {
       console.error('Fetch lookups error:', err);
     }
@@ -145,6 +193,7 @@ export default function EmployeesMasterPage() {
 
   useEffect(() => {
     fetchEmployees();
+    fetchIamUsers();
     fetchLookups();
   }, [page, activeSiteId]);
 
@@ -204,6 +253,42 @@ export default function EmployeesMasterPage() {
 
     try {
       const isEdit = !!editingEmpId;
+      if (!isEdit && autoProvisionIam) {
+        const deptName =
+          departments.find((d) => d.id === formData.department_id)?.name || 'Operations';
+        const res = await fetch('/api/v1/iam/employees', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: formData.name,
+            mobile: formData.mobile,
+            email: formData.email,
+            site_id: formData.site_ids[0],
+            department: deptName,
+            department_id: formData.department_id,
+            role_id: formData.role_id,
+            role_template_code: selectedRoleTemplateCode,
+            warehouse_ids: formData.warehouse_ids,
+          }),
+        });
+        const result = await res.json();
+        if (!res.ok) {
+          setFormErrors({ general: result.error?.message || 'Provisioning failed' });
+          return;
+        }
+        setIsModalOpen(false);
+        setCopiedCreds(false);
+        setCredentialCard({
+          name: formData.name,
+          employeeCode: result.data.employeeUser.employeeCode,
+          username: result.data.employeeUser.username,
+          temporaryPassword: result.data.temporaryPassword,
+          roleName: result.data.roleTemplate.name,
+        });
+        await Promise.all([fetchEmployees(), fetchIamUsers()]);
+        return;
+      }
+
       const url = isEdit ? `/api/v1/employees/${editingEmpId}` : '/api/v1/employees';
       const method = isEdit ? 'PUT' : 'POST';
 
@@ -225,11 +310,47 @@ export default function EmployeesMasterPage() {
       }
 
       setIsModalOpen(false);
-      fetchEmployees();
+      await Promise.all([fetchEmployees(), fetchIamUsers()]);
     } catch (err: any) {
       setFormErrors({ general: err.message });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleQuickProvision = async (emp: Employee) => {
+    const siteId = emp.sites?.[0]?.id || (activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : allSites[0]?.id);
+    if (!siteId) {
+      alert('Assign at least one Site to this employee first.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/v1/iam/employees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: emp.name,
+          mobile: emp.mobile,
+          email: emp.email,
+          site_id: siteId,
+          department: emp.department?.name || 'Operations',
+          role_template_code: 'STORE_KEEPER',
+          employee_id: emp.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Provisioning failed');
+      setCopiedCreds(false);
+      setCredentialCard({
+        name: emp.name,
+        employeeCode: json.data.employeeUser.employeeCode,
+        username: json.data.employeeUser.username,
+        temporaryPassword: json.data.temporaryPassword,
+        roleName: json.data.roleTemplate.name,
+      });
+      await fetchIamUsers();
+    } catch (err: any) {
+      alert(err.message);
     }
   };
 
@@ -424,6 +545,43 @@ export default function EmployeesMasterPage() {
           <span>Manage Leaves</span>
         </button>
       ),
+    },
+    {
+      key: 'iam',
+      header: 'RBAC & Access',
+      render: (r) => {
+        const iam = iamUsersByEmpId[r.id] || iamUsersByEmpId[r.emp_code];
+        if (!iam) {
+          return (
+            <button
+              type="button"
+              onClick={() => handleQuickProvision(r)}
+              className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded text-[11px] font-semibold flex items-center gap-1"
+            >
+              <KeyRound className="w-3 h-3" />
+              <span>Provision Access</span>
+            </button>
+          );
+        }
+        const overrideCount = (iam.permissionGrants || []).filter((g: any) => g.isCustomOverride).length;
+        return (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDrawerIamUserId(iam.id)}
+              className="px-2 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded text-[11px] font-semibold flex items-center gap-1"
+            >
+              <Shield className="w-3 h-3" />
+              <span>{iam.roleTemplate?.code || 'RBAC'}</span>
+            </button>
+            {overrideCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                {overrideCount} override{overrideCount === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -856,22 +1014,22 @@ export default function EmployeesMasterPage() {
 
       {/* Add / Edit Employee Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-xl shadow-2xl p-6 space-y-4 my-8 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between border-b border-[#E0E3E8] pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="bg-white border border-[#E0E3E8] rounded-[6px] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in duration-200">
+            <div className="flex items-center justify-between border-b border-[#E0E3E8] px-6 py-4 shrink-0">
               <h3 className="text-base font-bold text-[#2E3A87]">
                 {editingEmpId ? 'Edit Employee Record' : 'Add New Employee'}
               </h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+              <button type="button" onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600 font-bold">✕</button>
             </div>
 
-            {formErrors.general && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px]">
-                {formErrors.general}
-              </div>
-            )}
-
-            <form onSubmit={handleSaveSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveSubmit} className="flex flex-col min-h-0 flex-1 text-xs">
+              <div className="px-6 py-4 overflow-y-auto flex-1 space-y-3.5">
+                {formErrors.general && (
+                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-[4px]">
+                    {formErrors.general}
+                  </div>
+                )}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
                   Full Name <span className="text-[#D93025]">*</span>
@@ -984,7 +1142,76 @@ export default function EmployeesMasterPage() {
                 placeholder="Select warehouses..."
               />
 
-              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#E0E3E8]">
+              {/* Zero-Touch Role Template & Live Permission Preview (Create Mode) */}
+              {!editingEmpId && (
+                <div className="bg-indigo-50/60 border border-indigo-200 rounded-[6px] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-[#2E3A87] flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-indigo-600" />
+                      <span>Zero-Touch IAM Role Template</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoProvisionIam}
+                        onChange={(e) => setAutoProvisionIam(e.target.checked)}
+                        className="accent-[#2E3A87]"
+                      />
+                      <span>Auto-provision credentials &amp; rights</span>
+                    </label>
+                  </div>
+
+                  {autoProvisionIam && (
+                    <>
+                      <select
+                        value={selectedRoleTemplateCode}
+                        onChange={(e) => setSelectedRoleTemplateCode(e.target.value as RoleTemplateCode)}
+                        aria-label="IAM Role Template"
+                        className="w-full px-3 py-2 border border-indigo-200 bg-white rounded-[4px] font-semibold text-slate-800"
+                      >
+                        {roleTemplates.map((rt) => (
+                          <option key={rt.code} value={rt.code}>
+                            {rt.name} ({rt.code})
+                          </option>
+                        ))}
+                      </select>
+
+                      {/* Real-time Access / Read / Write / Task Responsibility Preview */}
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        {ERP_MODULES.map((mod) => {
+                          const spec = getRoleTemplateSpec(selectedRoleTemplateCode);
+                          const flags = spec.grants[mod.key];
+                          const badges: string[] = [];
+                          if (flags.canAccess) badges.push('Access');
+                          if (flags.canRead) badges.push('Read');
+                          if (flags.canWrite) badges.push('Write');
+                          if (flags.canApprovePO) badges.push('Approve PO');
+                          if (flags.canPostStockMovement) badges.push('Post Stock');
+                          if (flags.canExecuteCuttingPlan) badges.push('Cutting');
+                          if (flags.canRunMaterialConversion) badges.push('Convert');
+                          if (flags.canProcessVendorReturn) badges.push('V. Return');
+                          if (flags.canBulkCsvImportExport) badges.push('CSV');
+                          return (
+                            <div
+                              key={mod.key}
+                              className="bg-white border border-indigo-100 rounded px-2 py-1.5 text-[10px]"
+                            >
+                              <div className="font-bold text-slate-800">{mod.label}</div>
+                              <div className="text-indigo-700 mt-0.5 truncate">
+                                {badges.length > 0 ? badges.join(' · ') : 'No Access'}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 px-6 py-3 border-t border-[#E0E3E8] bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
@@ -997,13 +1224,83 @@ export default function EmployeesMasterPage() {
                   disabled={submitting}
                   className="px-5 py-2 bg-[#2E3A87] hover:bg-[#232d69] text-white font-bold rounded-[4px]"
                 >
-                  {submitting ? 'Saving...' : editingEmpId ? 'Update Employee' : 'Save Employee'}
+                  {submitting ? 'Saving...' : editingEmpId ? 'Update Employee' : 'Save & Provision'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* One-Time Onboarding Credential Card Modal */}
+      {credentialCard && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="bg-white border border-emerald-200 rounded-[8px] w-full max-w-md shadow-2xl p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
+                <KeyRound className="w-5 h-5" />
+                <span>Employee Onboarded &amp; Provisioned</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCredentialCard(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-slate-600">
+              Share these one-time credentials with <span className="font-bold text-slate-900">{credentialCard.name}</span>. Password reset will be required on first sign-in.
+            </p>
+            <div className="bg-slate-50 border border-slate-200 rounded p-3.5 space-y-2 font-mono">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Role Template:</span>
+                <span className="font-bold text-indigo-800">{credentialCard.roleName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Employee Code:</span>
+                <span className="font-bold text-slate-900">{credentialCard.employeeCode}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Username:</span>
+                <span className="font-bold text-slate-900">{credentialCard.username}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Temp Password:</span>
+                <span className="font-bold text-emerald-700">{credentialCard.temporaryPassword}</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const text = `Employee: ${credentialCard.name}\nCode: ${credentialCard.employeeCode}\nUsername: ${credentialCard.username}\nTemp Password: ${credentialCard.temporaryPassword}\nRole: ${credentialCard.roleName}`;
+                  navigator.clipboard?.writeText(text);
+                  setCopiedCreds(true);
+                }}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded font-semibold flex items-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedCreds ? 'Copied!' : 'Copy Credentials'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCredentialCard(null)}
+                className="px-5 py-2 bg-[#2E3A87] text-white font-bold rounded"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Permission Matrix Editor Drawer */}
+      <EmployeeIamDrawer
+        employeeUserId={drawerIamUserId}
+        onClose={() => setDrawerIamUserId(null)}
+        onSaved={fetchIamUsers}
+      />
     </div>
   );
 }

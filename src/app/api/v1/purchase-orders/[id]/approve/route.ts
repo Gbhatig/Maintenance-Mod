@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function POST(
   request: NextRequest,
@@ -25,6 +26,12 @@ export async function POST(
       );
     }
 
+    await assertRoutePermission(request, prisma, {
+      siteId: po.siteId || '',
+      moduleKey: 'PURCHASE_ORDERS',
+      capability: 'canApprovePO',
+    });
+
     const updated = await prisma.purchaseOrder.update({
       where: { id },
       data: {
@@ -45,6 +52,12 @@ export async function POST(
       data: updated,
     });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
       { status: 500 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { StockError } from './stock-service';
+import { PermissionError } from './employee-provisioning-service';
 
 /** Thrown inside a transaction to roll it back and answer with a specific HTTP response. */
 export class HttpError extends Error {
@@ -20,6 +21,19 @@ export function errorResponse(error: any, label: string): NextResponse {
     const fields = (error as any).fields;
     return NextResponse.json(
       { error: { code: error.code, message: error.message, ...(fields ? { fields } : {}) } },
+      { status: error.status }
+    );
+  }
+  if (error instanceof PermissionError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: error.code,
+          message: error.message,
+          moduleKey: error.moduleKey,
+          capability: error.capability,
+        },
+      },
       { status: error.status }
     );
   }

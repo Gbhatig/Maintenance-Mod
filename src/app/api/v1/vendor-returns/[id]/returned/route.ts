@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
-import { requireRole } from '@/lib/request-user';
+import { assertRoutePermission, requireRole } from '@/lib/request-user';
 
 /** POST /api/v1/vendor-returns/[id]/returned — APPROVED -> RETURNED (goods physically sent). No stock effect: stock left at approval. */
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
@@ -9,6 +9,14 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
     if (denied) return denied;
     const { id } = params;
+    const existingForAuth = await prisma.vendorReturn.findUnique({ where: { id }, select: { siteId: true } });
+    if (existingForAuth?.siteId) {
+      await assertRoutePermission(request, prisma, {
+        siteId: existingForAuth.siteId,
+        moduleKey: 'CUTTING_PLANS',
+        capability: 'canProcessVendorReturn',
+      });
+    }
     const claim = await prisma.vendorReturn.updateMany({
       where: { id, status: 'APPROVED' },
       data: { status: 'RETURNED' },

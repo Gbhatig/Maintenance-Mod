@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { honorReservations, postMovement, stageForItemType } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
@@ -42,6 +42,17 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       const warehouse = await tx.warehouse.findFirst({ where: { id: warehouse_id, isDeleted: false } });
       if (!warehouse) throw new HttpError(404, 'NOT_FOUND', 'Warehouse not found');
 
+      await assertRoutePermission(request, tx, {
+        siteId: warehouse.siteId,
+        moduleKey: 'CUTTING_PLANS',
+        capability: 'canProcessVendorReturn',
+      });
+      const stockPermCtx = resolvePermissionContext(request, {
+        siteId: warehouse.siteId,
+        moduleKey: 'INVENTORY_LIVE',
+        capability: 'canPostStockMovement',
+      });
+
       const actor = actorName(request, approved_by);
 
       // Claim the approval so two clicks cannot both take the stock out.
@@ -66,6 +77,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         reason: `Returned to ${note.vendorName}`,
         actor,
         respectReservations: honorReservations() ? {} : undefined,
+        permissionContext: stockPermCtx,
       });
 
       return tx.vendorReturn.findUniqueOrThrow({ where: { id }, include: { item: true } });

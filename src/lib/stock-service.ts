@@ -13,6 +13,8 @@
  * unit-tested with a fake `tx`.
  */
 import type { Prisma } from '@prisma/client';
+import { assertPermission } from './employee-provisioning-service';
+import type { ErpModuleKey } from './iam-constants';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -127,6 +129,12 @@ export interface MovementInput {
    * coveredQty is the part of the removal that is covered by the caller's own reservations.
    */
   respectReservations?: { coveredQty?: number };
+  /** Optional IAM responsibility context; when present enforces canPostStockMovement. */
+  permissionContext?: {
+    employeeUserId: string;
+    siteId: string;
+    moduleKey?: ErpModuleKey;
+  };
 }
 
 /**
@@ -137,6 +145,15 @@ export interface MovementInput {
  * fails the whole surrounding transaction should be rolled back by throwing.
  */
 export async function postMovement(tx: Tx, m: MovementInput) {
+  if (m.permissionContext) {
+    await assertPermission(tx, {
+      employeeUserId: m.permissionContext.employeeUserId,
+      siteId: m.permissionContext.siteId,
+      moduleKey: m.permissionContext.moduleKey || 'INVENTORY_LIVE',
+      capability: 'canPostStockMovement',
+    });
+  }
+
   const qty = round4(m.qtyChange);
   if (!Number.isFinite(qty) || qty === 0) {
     throw new StockError('INVALID_QUANTITY', 'Quantity change must be a non-zero number');

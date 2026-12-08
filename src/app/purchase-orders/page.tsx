@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useSiteContext } from '@/context/SiteContext';
 import { useUserContext } from '@/context/UserContext';
+import { downloadCsvFile } from '@/lib/csv-parser';
 import {
   RefreshCw,
   Plus,
@@ -203,7 +204,9 @@ const DEFAULT_PO_COLUMNS: ColumnConfig[] = [
 
 export default function PurchaseOrdersPage() {
   const { activeSiteId, activeSite, setActiveSiteId } = useSiteContext();
-  const { currentUser } = useUserContext();
+  const { currentUser, hasPermission } = useUserContext();
+  const canApprovePo = hasPermission('PURCHASE_ORDERS', 'canApprovePO');
+  const canWritePo = hasPermission('PURCHASE_ORDERS', 'canWrite');
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [itemLines, setItemLines] = useState<any[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -1092,13 +1095,7 @@ export default function PurchaseOrdersPage() {
       `"${i.linked_po_number || ''}"`,
       i.items_count || 0,
     ].join(','));
-    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const link = document.createElement('a');
-    link.setAttribute('href', encodeURI(csv));
-    link.setAttribute('download', `purchase_indents${siteSuffix}_${timestamp}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvFile(`purchase_indents${siteSuffix}_${timestamp}.csv`, headers, rows);
     showNotification(`Exported ${exportIndents.length} purchase indents to CSV`);
   };
 
@@ -1126,13 +1123,7 @@ export default function PurchaseOrdersPage() {
         row.line_total,
         `"${row.status}"`,
       ].join(','));
-      const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-      const link = document.createElement('a');
-      link.setAttribute('href', encodeURI(csv));
-      link.setAttribute('download', `po_items_export${siteSuffix}_${timestamp}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      downloadCsvFile(`po_items_export${siteSuffix}_${timestamp}.csv`, headers, rows);
       showNotification(`Exported ${itemLines.length} item lines to CSV`);
     } else {
       const activeCols = columns.filter((c) => c.visible);
@@ -1503,13 +1494,25 @@ export default function PurchaseOrdersPage() {
         {/* Right Toolbar Controls */}
         {activeMainTab === 'INDENTS' ? (
           <div className="flex items-center flex-wrap gap-3 text-xs">
-            <Link
-              href="/indents/create"
-              className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>+ CREATE INDENT</span>
-            </Link>
+            {canWritePo ? (
+              <Link
+                href="/indents/create"
+                className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ CREATE INDENT</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title="Requires [canWrite] permission on Purchase Orders"
+                className="h-8 px-4 bg-slate-200 text-slate-400 cursor-not-allowed font-semibold rounded flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ CREATE INDENT</span>
+              </button>
+            )}
 
             <button
               onClick={handleExportIndentsCSV}
@@ -1544,8 +1547,17 @@ export default function PurchaseOrdersPage() {
             {isGlobalContext ? (
               <button
                 onClick={handleOpenNewPoModal}
-                className="h-8 px-4 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
-                title="Create and issue new Purchase Order (Global HQ Central Procurement)"
+                disabled={!canWritePo}
+                className={`h-8 px-4 font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors ${
+                  canWritePo
+                    ? 'bg-[#1E293B] hover:bg-slate-800 text-white'
+                    : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                }`}
+                title={
+                  canWritePo
+                    ? 'Create and issue new Purchase Order (Global HQ Central Procurement)'
+                    : 'Requires [canWrite] permission on Purchase Orders'
+                }
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>+ NEW</span>
@@ -2357,9 +2369,10 @@ export default function PurchaseOrdersPage() {
                           {/* Approve (If Draft) */}
                           {po.status === 'DRAFT' && (
                             <button
+                              disabled={!canApprovePo}
                               onClick={() => handleApprovePo(po.id)}
-                              title="Approve and Issue PO"
-                              className="p-1 rounded text-slate-500 hover:text-emerald-600 hover:bg-emerald-50"
+                              title={canApprovePo ? 'Approve and Issue PO' : 'Requires [canApprovePO] responsibility'}
+                              className="p-1 rounded text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <CheckSquare className="w-3.5 h-3.5" />
                             </button>

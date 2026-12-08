@@ -1,6 +1,6 @@
 {
   "schema_version": "4.0.6-r3",
-  "revision": 0,
+  "revision": 4,
   "activation": "STAGED",
   "project": {
     "id": "discrete-manufacturing-erp",
@@ -19,15 +19,15 @@
   "coordination": {
     "state_writer": "Antigravity",
     "serialization_method": "SINGLE_PROCESS_FILE_WRITE",
-    "last_expected_revision": 0,
-    "last_updated_at": "2026-10-18T00:55:00Z",
+    "last_expected_revision": 4,
+    "last_updated_at": "2026-12-06T21:08:06.340Z",
     "active_contract": "STAGE_GOVERNANCE_ADOPTION_MID_PROJECT_UNGOVERNED",
     "execution_envelope_ref": null,
     "last_handoff_ref": null
   },
   "candidate_identity": {
     "subject_ref": "candidate-c0b3354-dirty-inventory-phase-1-2",
-    "subject_digest": null,
+    "subject_digest": "3e3ecbbcd896c4f67f58db096395b16b48c62765fcbfdcb14e3bc50ae3fd9730",
     "subject_scope": [
       "prisma/schema.prisma",
       "src/lib/stock-service.ts",
@@ -36,9 +36,21 @@
       "src/lib/auth.ts",
       "src/middleware.ts",
       "src/app/api/v1/stock/",
-      "tests/"
+      "tests/",
+      "src/lib/vendor-csv.ts",
+      "src/lib/vendor-excel.ts",
+      "src/app/api/v1/vendors/",
+      "src/lib/iam-constants.ts",
+      "src/lib/employee-provisioning-service.ts",
+      "src/app/api/v1/iam/",
+      "src/components/EmployeeIamDrawer.tsx",
+      "src/lib/request-user.ts",
+      "src/lib/csv-parser.ts",
+      "scripts/chrysalis/ast-extract.ts",
+      "scripts/co-scientist/harness.ts",
+      "scripts/co-scientist/meta-review.ts"
     ],
-    "frozen_at_state_revision": null
+    "frozen_at_state_revision": 4
   },
   "current_objective": "Stage Universal Governance Minimal v4.0.6-r3 in MID_PROJECT_UNGOVERNED mode",
   "objectives": [
@@ -64,19 +76,61 @@
   "capabilities": {
     "CAP-MASTERS": {
       "status": "IMPLEMENTED",
-      "scope": ["Sites", "Employees", "Shifts", "Machines"]
+      "scope": [
+        "Sites",
+        "Employees",
+        "Shifts",
+        "Machines",
+        "Items",
+        "Vendors",
+        "VendorCsvExcelImport"
+      ]
     },
     "CAP-INV-PHASE1": {
       "status": "VERIFIED_IN_TESTS",
-      "scope": ["StockLedger", "StockAdjustment", "StockTransfer", "AtomicApprovals"]
+      "scope": [
+        "StockLedger",
+        "StockAdjustment",
+        "StockTransfer",
+        "AtomicApprovals"
+      ]
     },
     "CAP-INV-PHASE2": {
       "status": "VERIFIED_IN_TESTS",
-      "scope": ["VendorReturns", "MaterialConversions", "CuttingPlans", "StockReservations", "AutoReorder"]
+      "scope": [
+        "VendorReturns",
+        "MaterialConversions",
+        "CuttingPlans",
+        "StockReservations",
+        "AutoReorder"
+      ]
     },
     "CAP-AUTH": {
       "status": "VERIFIED_IN_TESTS",
-      "scope": ["ScryptHashing", "SignedJWT", "EdgeMiddleware"]
+      "scope": [
+        "ScryptHashing",
+        "SignedJWT",
+        "EdgeMiddleware"
+      ]
+    },
+    "CAP-IAM-RBAC": {
+      "status": "VERIFIED_IN_TESTS",
+      "scope": [
+        "ZeroTouchProvisioning",
+        "RoleTemplates",
+        "UserPermissionGrants",
+        "AccessAuditLogs",
+        "StockServiceRbacGuard",
+        "RoutePermissionEnforcement"
+      ]
+    },
+    "CAP-CO-SCIENTIST-REORDER": {
+      "status": "VERIFIED_IN_TESTS",
+      "scope": [
+        "PairwiseEloTournament",
+        "MetaReviewPromotion",
+        "H3_HybridLeadTimeBuffered"
+      ]
     }
   },
   "external_systems": {
@@ -89,37 +143,49 @@
   "hard_gates": {
     "gate_prisma_validate": {
       "status": "PASS",
-      "subject_digest": null,
-      "evidence_refs": ["ev-prisma-validate-20261015"]
+      "subject_digest": "3e3ecbbcd896c4f67f58db096395b16b48c62765fcbfdcb14e3bc50ae3fd9730",
+      "evidence_refs": [
+        "ev-prisma-validate-20261206"
+      ]
     },
     "gate_typecheck": {
       "status": "PASS",
-      "subject_digest": null,
-      "evidence_refs": ["ev-tsc-noemit-20261015"]
+      "subject_digest": "3e3ecbbcd896c4f67f58db096395b16b48c62765fcbfdcb14e3bc50ae3fd9730",
+      "evidence_refs": [
+        "ev-tsc-noemit-20261206"
+      ]
     },
     "gate_unit_tests": {
       "status": "PASS",
-      "subject_digest": null,
-      "evidence_refs": ["ev-npm-test-50-20261015"]
+      "subject_digest": "3e3ecbbcd896c4f67f58db096395b16b48c62765fcbfdcb14e3bc50ae3fd9730",
+      "evidence_refs": [
+        "ev-npm-test-71-20261206"
+      ]
     },
-    "gate_production_build": {
+    "gate_chrysalis_janitor": {
       "status": "PASS",
-      "subject_digest": null,
-      "evidence_refs": ["ev-next-build-46-routes-20261015"]
+      "subject_digest": "3e3ecbbcd896c4f67f58db096395b16b48c62765fcbfdcb14e3bc50ae3fd9730",
+      "evidence_refs": [
+        "ev-chrysalis-janitor-20261206"
+      ]
     }
   },
   "evidence_refs": [
-    "ev-prisma-validate-20261015",
-    "ev-tsc-noemit-20261015",
-    "ev-npm-test-50-20261015",
-    "ev-next-build-46-routes-20261015"
+    "ev-prisma-validate-20261206",
+    "ev-tsc-noemit-20261206",
+    "ev-npm-test-71-20261206",
+    "ev-chrysalis-janitor-20261206",
+    "ev-verify-package-20261206"
   ],
   "negative_history_refs": [],
   "regression_protection_refs": [
     "tests/stock-service.test.ts",
     "tests/approve-route.test.ts",
     "tests/phase2-routes.test.ts",
-    "tests/phase2-services.test.ts"
+    "tests/phase2-services.test.ts",
+    "tests/vendor-csv.test.ts",
+    "tests/employee-provisioning-rbac.test.ts",
+    "tests/co-scientist-reorder.test.ts"
   ],
   "operational_diagnostics_refs": [],
   "blockers": [],
@@ -127,10 +193,6 @@
     {
       "id": "RISK-DB-PASSWORDS",
       "description": "Rotate default credentials in production environment before deployment"
-    },
-    {
-      "id": "RISK-FRONTEND-PHASE2-BUTTONS",
-      "description": "Phase 2 operational APIs are tested and live but dedicated frontend UI buttons remain to be built"
     }
   ],
   "reserved_actions": [
@@ -169,10 +231,12 @@
   "overhead": {
     "measurement": "ESTIMATED_LOW",
     "last_sampled_at": "2026-10-18T00:55:00Z",
-    "notes": ["Advisory governance overhead <= 5%"]
+    "notes": [
+      "Advisory governance overhead <= 5%"
+    ]
   },
   "views": {
-    "last_validated_revision": 0,
+    "last_validated_revision": 4,
     "evidence_refs": []
   },
   "lifecycle_review_refs": []

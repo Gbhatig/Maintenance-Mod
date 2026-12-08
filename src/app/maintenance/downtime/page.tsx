@@ -122,17 +122,17 @@ export default function DowntimePage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 p-6 space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-400">
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-600">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Machine Breakdown &amp; Downtime Register</h1>
-              <p className="text-xs text-slate-400">
+              <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Machine Breakdown &amp; Downtime Register</h1>
+              <p className="text-xs text-slate-500">
                 Log stoppage incidents, track MTTR recovery duration, and categorize root causes
               </p>
             </div>
@@ -142,7 +142,7 @@ export default function DowntimePage() {
         <div className="flex items-center space-x-3">
           <button
             onClick={fetchEvents}
-            className="p-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors"
+            className="p-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 hover:text-slate-900 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
             title="Refresh"
           >
             <RefreshCw className="w-4 h-4" />
@@ -150,7 +150,7 @@ export default function DowntimePage() {
 
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg shadow-rose-600/20 transition-all"
+            className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
             <span>Log Breakdown Event</span>
@@ -159,23 +159,23 @@ export default function DowntimePage() {
       </div>
 
       {/* Search Bar */}
-      <div className="bg-slate-900/60 border border-slate-800/80 p-3 rounded-2xl flex items-center space-x-3">
-        <Search className="w-4 h-4 text-slate-500" />
+      <div className="bg-white border border-slate-200 p-3 rounded-2xl flex items-center space-x-3 shadow-2xs">
+        <Search className="w-4 h-4 text-slate-400" />
         <input
           type="text"
           placeholder="Search by reason, category, or machine..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          className="w-full bg-transparent text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
+          className="w-full bg-transparent text-xs text-slate-800 placeholder-slate-400 focus:outline-none"
         />
       </div>
 
       {/* Events Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-950/40 text-slate-400 uppercase text-[10px] tracking-wider">
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 uppercase text-[10px] tracking-wider font-semibold">
                 <th className="py-3 px-4">Event Date</th>
                 <th className="py-3 px-4">Machine Asset</th>
                 <th className="py-3 px-4">Reason / Symptom</th>
@@ -184,7 +184,7 @@ export default function DowntimePage() {
                 <th className="py-3 px-4">Recorded By</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
                   <td colSpan={6} className="text-center py-10 text-slate-500">
@@ -199,33 +199,33 @@ export default function DowntimePage() {
                 </tr>
               ) : (
                 filteredEvents.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="py-3 px-4 font-mono text-slate-300">
+                  <tr key={ev.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="py-3 px-4 font-mono text-slate-700 font-medium">
                       {new Date(ev.startedAt).toLocaleString('en-IN', {
                         dateStyle: 'short',
                         timeStyle: 'short',
                       })}
                     </td>
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-200">{ev.machine?.name || 'MCH-Asset'}</div>
+                      <div className="font-bold text-slate-900">{ev.machine?.name || 'MCH-Asset'}</div>
                       <div className="text-[10px] text-slate-500">{ev.machine?.path || ''}</div>
                     </td>
-                    <td className="py-3 px-4 text-slate-200 font-medium">{ev.reason}</td>
+                    <td className="py-3 px-4 text-slate-800 font-medium">{ev.reason}</td>
                     <td className="py-3 px-4">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           ev.category === 'BREAKDOWN'
-                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
                         {ev.category}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-300">
+                    <td className="py-3 px-4 font-mono text-slate-700 font-bold">
                       {ev.durationMin ? `${ev.durationMin} mins` : 'Ongoing'}
                     </td>
-                    <td className="py-3 px-4 text-slate-400">{ev.recordedBy || 'System'}</td>
+                    <td className="py-3 px-4 text-slate-500">{ev.recordedBy || 'System'}</td>
                   </tr>
                 ))
               )}

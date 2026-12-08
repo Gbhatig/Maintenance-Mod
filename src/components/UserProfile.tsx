@@ -42,6 +42,7 @@ export default function UserProfile() {
 
   // Employee list for switching
   const [employees, setEmployees] = useState<any[]>([]);
+  const [iamUsers, setIamUsers] = useState<any[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [searchEmployeeQuery, setSearchEmployeeQuery] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -56,12 +57,15 @@ export default function UserProfile() {
       setFormDepartment(currentUser.department || '');
       setSaveSuccess(false);
 
-      // Load active employees
+      // Load active employees & IAM grants
       setLoadingEmployees(true);
-      fetch('/api/v1/employees')
-        .then((res) => res.json())
-        .then((json) => {
-          setEmployees(json.data || []);
+      Promise.all([
+        fetch('/api/v1/employees').then((res) => res.json()),
+        fetch('/api/v1/iam/employees').then((res) => res.json()).catch(() => ({ data: [] })),
+      ])
+        .then(([empJson, iamJson]) => {
+          setEmployees(empJson.data || []);
+          setIamUsers(iamJson.data || []);
         })
         .catch((err) => console.error('Failed to load employees:', err))
         .finally(() => setLoadingEmployees(false));
@@ -102,12 +106,36 @@ export default function UserProfile() {
   };
 
   const handleSelectEmployee = (emp: any) => {
+    const iamMatch = iamUsers.find(
+      (u) => u.employeeId === emp.id || (emp.emp_code && u.employeeCode === emp.emp_code)
+    );
+    const grantsMap: Record<string, any> = {};
+    if (iamMatch?.permissionGrants) {
+      for (const g of iamMatch.permissionGrants) {
+        grantsMap[g.moduleKey] = {
+          canAccess: g.canAccess,
+          canRead: g.canRead,
+          canWrite: g.canWrite,
+          canDelete: g.canDelete,
+          canApprovePO: g.canApprovePO,
+          canPostStockMovement: g.canPostStockMovement,
+          canExecuteCuttingPlan: g.canExecuteCuttingPlan,
+          canRunMaterialConversion: g.canRunMaterialConversion,
+          canProcessVendorReturn: g.canProcessVendorReturn,
+          canBulkCsvImportExport: g.canBulkCsvImportExport,
+        };
+      }
+    }
+
     updateUser({
       name: emp.name,
-      role: emp.role?.name || 'OPERATOR',
+      role: iamMatch?.roleTemplate?.name || emp.role?.name || 'OPERATOR',
       email: emp.email || '',
-      empCode: emp.emp_code || '',
-      department: emp.department?.name || '',
+      empCode: emp.emp_code || iamMatch?.employeeCode || '',
+      department: emp.department?.name || iamMatch?.department || '',
+      employeeUserId: iamMatch?.id,
+      roleTemplateCode: iamMatch?.roleTemplate?.code,
+      permissionGrants: iamMatch ? grantsMap : undefined,
     });
 
     setSaveSuccess(true);

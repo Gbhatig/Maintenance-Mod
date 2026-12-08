@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useCurrentUser } from '@/context/UserContext';
 
 interface LiveInventoryItem {
   id: string;
@@ -44,6 +45,9 @@ interface LiveInventoryItem {
 
 export default function LiveInventoryPage() {
   const { activeSiteId, sites, activeWarehouseId, setActiveWarehouseId } = useSiteContext();
+  const { hasPermission } = useCurrentUser();
+  const canPostStock = hasPermission('INVENTORY_LIVE', 'canPostStockMovement');
+  const canReorder = hasPermission('INVENTORY_LIVE', 'canWrite');
 
   const [stageTab, setStageTab] = useState<'RM' | 'WIP' | 'FG' | 'REJECTED'>('RM');
   const [inventory, setInventory] = useState<LiveInventoryItem[]>([]);
@@ -73,6 +77,12 @@ export default function LiveInventoryPage() {
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
+
+  // Phase 2 Reorder Preview & Indent Generator Modal
+  const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
+  const [reorderLoading, setReorderLoading] = useState(false);
+  const [reorderGenerating, setReorderGenerating] = useState(false);
+  const [reorderSuggestions, setReorderSuggestions] = useState<any[]>([]);
 
   // Notification
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -261,6 +271,51 @@ export default function LiveInventoryPage() {
     }
   };
 
+  const openReorderModal = async () => {
+    setIsReorderModalOpen(true);
+    setReorderLoading(true);
+    try {
+      const q = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
+      const res = await fetch(`/api/v1/stock/reorder${q}`);
+      if (res.ok) {
+        const json = await res.json();
+        setReorderSuggestions(json.data || []);
+      } else {
+        showNotification('Failed to load reorder suggestions', 'error');
+      }
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setReorderLoading(false);
+    }
+  };
+
+  const handleGenerateReorderIndents = async () => {
+    setReorderGenerating(true);
+    try {
+      const res = await fetch('/api/v1/stock/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          site_id: activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to generate reorder indents');
+      const count = json.createdCount ?? (json.data?.length || 0);
+      showNotification(
+        count > 0
+          ? `Generated ${count} draft Purchase Indent(s) for low stock`
+          : 'All low-stock items already have open indents'
+      );
+      setIsReorderModalOpen(false);
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setReorderGenerating(false);
+    }
+  };
+
   const lowStockCount = inventory.filter((i) => i.is_reorder).length;
 
   return (
@@ -341,6 +396,8 @@ export default function LiveInventoryPage() {
 
           {/* + Add / Adjust Stock Button */}
           <button
+            disabled={!canPostStock}
+            title={canPostStock ? 'Adjust live stock' : 'Requires [canPostStockMovement] responsibility'}
             onClick={() => {
               setAdjustFormData({
                 item_id: '',
@@ -354,11 +411,35 @@ export default function LiveInventoryPage() {
               });
               setIsAdjustModalOpen(true);
             }}
-            className="h-8 px-3.5 bg-[#1E293B] hover:bg-slate-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
+            className="h-8 px-3.5 bg-[#1E293B] hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>+ Adjust Stock</span>
           </button>
+
+          {/* Phase 2 Reorder Suggestions Trigger */}
+          <button
+            type="button"
+            disabled={!canReorder}
+            title={canReorder ? 'Check low-stock reorder suggestions' : 'Requires [canWrite] responsibility'}
+            onClick={openReorderModal}
+            className="h-8 px-3 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed border border-amber-300 text-amber-800 font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+            <span>Reorder Check</span>
+            {lowStockCount > 0 && (
+              <span className="px-1.5 py-0.2 bg-amber-600 text-white rounded-full text-[10px]">
+                {lowStockCount}
+              </span>
+            )}
+          </button>
+
+          <Link
+            href="/inventory/cutting-plans"
+            className="h-8 px-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
+          >
+            <span>Cutting &amp; Returns</span>
+          </Link>
 
           {/* Clear / Reset Inventory Button */}
           <button
@@ -669,6 +750,89 @@ export default function LiveInventoryPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Low-Stock Reorder Preview & Indent Generator Modal */}
+      {isReorderModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Low-Stock Reorder Preview
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Purchasable items at or below reorder level after subtracting open Purchase Indents.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReorderModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {reorderLoading ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-blue-600" />
+                <span>Calculating reorder suggestions...</span>
+              </div>
+            ) : reorderSuggestions.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                All purchasable raw-material stock levels are healthy or covered by open indents.
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-72 mb-4 text-xs">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="p-2.5">Item</th>
+                      <th className="p-2.5 text-right">Available</th>
+                      <th className="p-2.5 text-right">Reorder</th>
+                      <th className="p-2.5 text-right">Open Indent</th>
+                      <th className="p-2.5 text-right">Suggested Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {reorderSuggestions.map((s: any, idx: number) => (
+                      <tr key={`${s.site_id}-${s.item_id}-${idx}`}>
+                        <td className="p-2.5 font-medium text-slate-900">
+                          {s.item_code} - {s.item_name}
+                        </td>
+                        <td className="p-2.5 text-right font-mono">{s.available_stock}</td>
+                        <td className="p-2.5 text-right font-mono">{s.reorder_level}</td>
+                        <td className="p-2.5 text-right font-mono text-slate-500">{s.open_indent_qty}</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-amber-700">
+                          {s.suggested_qty} {s.unit}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setIsReorderModalOpen(false)}
+                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-semibold rounded"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={reorderGenerating || reorderSuggestions.length === 0}
+                onClick={handleGenerateReorderIndents}
+                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold rounded"
+              >
+                {reorderGenerating ? 'Generating...' : 'Generate Draft Purchase Indents'}
+              </button>
+            </div>
           </div>
         </div>
       )}

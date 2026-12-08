@@ -9,7 +9,8 @@ import {
   stageForItemType,
   StockError,
 } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -132,6 +133,11 @@ export async function POST(request: NextRequest) {
     const stage = body.stage || stageForItemType(item.itemType);
     const actor = actorName(request);
     const key = { itemId: item.id, warehouseId: warehouse.id, stage };
+    const permissionContext = resolvePermissionContext(request, {
+      siteId: warehouse.siteId,
+      moduleKey: 'INVENTORY_LIVE',
+      capability: 'canPostStockMovement',
+    });
 
     const adjustment = await retryOnUnique(() =>
       prisma.$transaction(async (tx) => {
@@ -171,6 +177,7 @@ export async function POST(request: NextRequest) {
           refNo: adjustmentNo,
           reason: String(reason).trim(),
           actor,
+          permissionContext,
         });
 
         return record;
@@ -198,6 +205,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     if (error instanceof StockError) {
       return NextResponse.json(
         { error: { code: error.code, message: error.message } },

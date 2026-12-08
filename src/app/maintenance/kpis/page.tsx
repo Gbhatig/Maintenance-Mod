@@ -78,17 +78,17 @@ export default function MaintenanceKpisPage() {
   }, [fetchKpis, fetchAuxData]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 p-6 space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-400">
+            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-600">
               <Activity className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Plant Maintenance Intelligence &amp; Reliability KPIs</h1>
-              <p className="text-xs text-slate-400">
+              <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Plant Maintenance Intelligence &amp; Reliability KPIs</h1>
+              <p className="text-xs text-slate-500">
                 Continuous MTBF, MTTR, Plant Asset Availability %, and Bad Actor Pareto analysis
               </p>
             </div>
@@ -98,7 +98,7 @@ export default function MaintenanceKpisPage() {
         <div className="flex items-center space-x-3">
           <button
             onClick={fetchKpis}
-            className="p-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors"
+            className="p-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 hover:text-slate-900 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
             title="Refresh"
           >
             <RefreshCw className="w-4 h-4" />
@@ -107,7 +107,7 @@ export default function MaintenanceKpisPage() {
       </div>
 
       {loading ? (
-        <div className="text-center py-20 text-slate-500 text-sm">
+        <div className="text-center py-20 text-slate-400 text-sm">
           Calculating MTBF, MTTR, and Availability metrics...
         </div>
       ) : (

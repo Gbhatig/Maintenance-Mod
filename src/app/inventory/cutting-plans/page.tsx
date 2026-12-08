@@ -14,9 +14,14 @@ import {
   FileText,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useCurrentUser } from '@/context/UserContext';
 
 export default function CuttingPlansAndConversionsPage() {
   const { activeSiteId } = useSiteContext();
+  const { hasPermission } = useCurrentUser();
+  const canConsumeCutting = hasPermission('CUTTING_PLANS', 'canExecuteCuttingPlan');
+  const canConvertMaterial = hasPermission('CUTTING_PLANS', 'canRunMaterialConversion');
+  const canProcessReturn = hasPermission('CUTTING_PLANS', 'canProcessVendorReturn');
   const [activeTab, setActiveTab] = useState<'CUTTING' | 'CONVERSION' | 'RETURNS'>('CUTTING');
 
   const [cuttingPlans, setCuttingPlans] = useState<any[]>([]);
@@ -33,6 +38,33 @@ export default function CuttingPlansAndConversionsPage() {
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [machinesList, setMachinesList] = useState<any[]>([]);
   const [vendorsList, setVendorsList] = useState<any[]>([]);
+  const [warehousesList, setWarehousesList] = useState<any[]>([]);
+
+  // Phase 2 Operational Action Modals
+  const [consumeTarget, setConsumeTarget] = useState<any | null>(null);
+  const [consumeForm, setConsumeForm] = useState({
+    warehouse_id: '',
+    consumed: '' as any,
+    waste: '' as any,
+    reusable_offcut: '' as any,
+  });
+
+  const [postConvTarget, setPostConvTarget] = useState<any | null>(null);
+  const [postConvForm, setPostConvForm] = useState({
+    warehouse_id: '',
+    from_stage: 'RM',
+    to_stage: 'WIP',
+    output_item_id: '',
+    output_qty: '' as any,
+  });
+  const [postedConversionIds, setPostedConversionIds] = useState<Record<string, boolean>>({});
+
+  const [approveReturnTarget, setApproveReturnTarget] = useState<any | null>(null);
+  const [approveReturnForm, setApproveReturnForm] = useState({
+    warehouse_id: '',
+    stage: 'REJECTED',
+  });
+  const [actioningId, setActioningId] = useState<string | null>(null);
 
   // Forms
   const [planForm, setPlanForm] = useState({
@@ -97,14 +129,16 @@ export default function CuttingPlansAndConversionsPage() {
   const fetchLookups = async () => {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
-      const [itRes, mcRes, vnRes] = await Promise.all([
+      const [itRes, mcRes, vnRes, whRes] = await Promise.all([
         fetch(`/api/v1/items?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
         fetch(`/api/v1/machines${siteQuery ? `?${siteQuery}` : ''}`),
         fetch(`/api/v1/vendors${siteQuery ? `?${siteQuery}` : ''}`),
+        fetch(`/api/v1/warehouses${siteQuery ? `?${siteQuery}` : ''}`),
       ]);
       if (itRes.ok) setItemsCatalog((await itRes.json()).data || []);
       if (mcRes.ok) setMachinesList((await mcRes.json()).data || []);
       if (vnRes.ok) setVendorsList((await vnRes.json()).data || []);
+      if (whRes.ok) setWarehousesList((await whRes.json()).data || []);
     } catch (err) {
       console.error('Lookups error:', err);
     }
@@ -239,6 +273,157 @@ export default function CuttingPlansAndConversionsPage() {
       showNotification(err.message, 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openConsumeModal = (cp: any) => {
+    setConsumeTarget(cp);
+    setConsumeForm({
+      warehouse_id: warehousesList[0]?.id || '',
+      consumed: cp.consumed > 0 ? cp.consumed : cp.stockNeeded,
+      waste: cp.waste || 0,
+      reusable_offcut: cp.reusableOffcut || 0,
+    });
+  };
+
+  const handleConsumePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!consumeTarget || !consumeForm.warehouse_id) {
+      showNotification('Please select a source warehouse', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/v1/cutting-plans/${consumeTarget.id}/consume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warehouse_id: consumeForm.warehouse_id,
+          consumed: Number(consumeForm.consumed),
+          waste: Number(consumeForm.waste || 0),
+          reusable_offcut: Number(consumeForm.reusable_offcut || 0),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to consume cutting plan');
+      showNotification(json.message || `Cutting plan ${consumeTarget.planNo} consumed`);
+      setConsumeTarget(null);
+      fetchData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openPostConversionModal = (cv: any) => {
+    setPostConvTarget(cv);
+    setPostConvForm({
+      warehouse_id: cv.machine?.warehouseId || warehousesList[0]?.id || '',
+      from_stage: 'RM',
+      to_stage: 'WIP',
+      output_item_id: cv.itemId || '',
+      output_qty: cv.qty,
+    });
+  };
+
+  const handlePostConversion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postConvTarget || !postConvForm.warehouse_id) {
+      showNotification('Please select a target warehouse', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/v1/material-conversions/${postConvTarget.id}/post`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warehouse_id: postConvForm.warehouse_id,
+          from_stage: postConvForm.from_stage,
+          to_stage: postConvForm.to_stage,
+          output_item_id: postConvForm.output_item_id || undefined,
+          output_qty: Number(postConvForm.output_qty),
+        }),
+      });
+      const json = await res.json();
+      if (res.status === 409) {
+        setPostedConversionIds((prev) => ({ ...prev, [postConvTarget.id]: true }));
+        throw new Error(json.error?.message || 'This conversion has already been posted');
+      }
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to post conversion');
+      setPostedConversionIds((prev) => ({ ...prev, [postConvTarget.id]: true }));
+      showNotification(json.message || 'Conversion posted to inventory ledger');
+      setPostConvTarget(null);
+      fetchData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openApproveReturnModal = (vr: any) => {
+    setApproveReturnTarget(vr);
+    setApproveReturnForm({
+      warehouse_id: warehousesList[0]?.id || '',
+      stage: 'REJECTED',
+    });
+  };
+
+  const handleApproveReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approveReturnTarget || !approveReturnForm.warehouse_id) {
+      showNotification('Please select a warehouse to deduct returned stock from', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/v1/vendor-returns/${approveReturnTarget.id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(approveReturnForm),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to approve vendor return');
+      showNotification(json.message || `Return ${approveReturnTarget.returnNoteNo} approved & stock deducted`);
+      setApproveReturnTarget(null);
+      fetchData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRejectReturn = async (vr: any) => {
+    if (!window.confirm(`Reject vendor return "${vr.returnNoteNo}"?`)) return;
+    setActioningId(vr.id);
+    try {
+      const res = await fetch(`/api/v1/vendor-returns/${vr.id}/reject`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to reject return');
+      showNotification(`Return ${vr.returnNoteNo} rejected`);
+      fetchData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setActioningId(null);
+    }
+  };
+
+  const handleMarkReturned = async (vr: any) => {
+    setActioningId(vr.id);
+    try {
+      const res = await fetch(`/api/v1/vendor-returns/${vr.id}/returned`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to mark returned');
+      showNotification(`Return ${vr.returnNoteNo} marked as RETURNED`);
+      fetchData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setActioningId(null);
     }
   };
 
@@ -402,12 +587,13 @@ export default function CuttingPlansAndConversionsPage() {
                     <th className="py-3 px-4 text-right">Waste</th>
                     <th className="py-3 px-4 text-right">Reusable Offcut</th>
                     <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {cuttingPlans.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-12 text-center text-slate-400">
+                      <td colSpan={11} className="py-12 text-center text-slate-400">
                         No cutting plans found. Click "+ New Cutting Plan" to schedule stock cutting.
                       </td>
                     </tr>
@@ -416,7 +602,15 @@ export default function CuttingPlansAndConversionsPage() {
                       <tr key={cp.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-4 font-mono font-bold text-blue-700">{cp.planNo}</td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              cp.status === 'CONSUMED'
+                                ? 'bg-blue-100 text-blue-800'
+                                : cp.status === 'APPROVED' || cp.status === 'OPEN'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
                             {cp.status}
                           </span>
                         </td>
@@ -430,6 +624,23 @@ export default function CuttingPlansAndConversionsPage() {
                         <td className="py-3 px-4 text-right font-mono text-rose-600 font-semibold">{cp.waste}</td>
                         <td className="py-3 px-4 text-right font-mono text-emerald-600 font-semibold">{cp.reusableOffcut}</td>
                         <td className="py-3 px-4 text-slate-500">{new Date(cp.createdAt).toLocaleDateString()}</td>
+                        <td className="py-3 px-4 text-right">
+                          {cp.status === 'OPEN' || cp.status === 'APPROVED' ? (
+                            <button
+                              type="button"
+                              disabled={!canConsumeCutting}
+                              title={canConsumeCutting ? 'Consume cutting plan' : 'Requires [canExecuteCuttingPlan] responsibility'}
+                              onClick={() => openConsumeModal(cp)}
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded text-[11px] font-semibold shadow-2xs"
+                            >
+                              Consume Plan
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 font-medium">
+                              {cp.status === 'CONSUMED' ? 'Posted' : cp.status}
+                            </span>
+                          )}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -450,12 +661,13 @@ export default function CuttingPlansAndConversionsPage() {
                     <th className="py-3 px-4 text-right">Quantity</th>
                     <th className="py-3 px-4">Attributes</th>
                     <th className="py-3 px-4">Converted At</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {conversions.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         No material conversions logged. Click "+ Record Conversion" to add a process record.
                       </td>
                     </tr>
@@ -472,6 +684,23 @@ export default function CuttingPlansAndConversionsPage() {
                           {typeof cv.attributes === 'string' ? cv.attributes : JSON.stringify(cv.attributes)}
                         </td>
                         <td className="py-3 px-4 text-slate-500">{new Date(cv.convertedAt).toLocaleString()}</td>
+                        <td className="py-3 px-4 text-right">
+                          {postedConversionIds[cv.id] ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              Posted
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canConvertMaterial}
+                              title={canConvertMaterial ? 'Post conversion to stock' : 'Requires [canRunMaterialConversion] responsibility'}
+                              onClick={() => openPostConversionModal(cv)}
+                              className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded text-[11px] font-semibold shadow-2xs"
+                            >
+                              Post to Stock
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -494,12 +723,13 @@ export default function CuttingPlansAndConversionsPage() {
                     <th className="py-3 px-4">Requested By</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Return Date</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {vendorReturns.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={9} className="py-12 text-center text-slate-400">
                         No vendor returns recorded. Click "+ New Vendor Return" to issue a debit return note.
                       </td>
                     </tr>
@@ -515,11 +745,59 @@ export default function CuttingPlansAndConversionsPage() {
                         <td className="py-3 px-4 text-slate-600">{vr.inspectedBy || '-'}</td>
                         <td className="py-3 px-4 text-slate-600">{vr.requestedBy || '-'}</td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              vr.status === 'APPROVED'
+                                ? 'bg-blue-100 text-blue-800'
+                                : vr.status === 'RETURNED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : vr.status === 'REJECTED'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
                             {vr.status}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-slate-500">{new Date(vr.returnDate).toLocaleDateString()}</td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {vr.status === 'DRAFT' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={actioningId === vr.id || !canProcessReturn}
+                                  title={canProcessReturn ? 'Approve & deduct returned stock' : 'Requires [canProcessVendorReturn] responsibility'}
+                                  onClick={() => openApproveReturnModal(vr)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded text-[11px] font-semibold"
+                                >
+                                  Approve &amp; Deduct
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actioningId === vr.id}
+                                  onClick={() => handleRejectReturn(vr)}
+                                  className="px-2 py-1 border border-rose-300 text-rose-700 hover:bg-rose-50 rounded text-[11px] font-semibold"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {vr.status === 'APPROVED' && (
+                              <button
+                                type="button"
+                                disabled={actioningId === vr.id}
+                                onClick={() => handleMarkReturned(vr)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold"
+                              >
+                                Mark Returned
+                              </button>
+                            )}
+                            {(vr.status === 'RETURNED' || vr.status === 'REJECTED') && (
+                              <span className="text-[11px] text-slate-400 font-medium">Closed</span>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))
                   )}
@@ -775,6 +1053,261 @@ export default function CuttingPlansAndConversionsPage() {
                   className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded"
                 >
                   {submitting ? 'Saving...' : 'Issue Return Note'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Consume Cutting Plan Modal */}
+      {consumeTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <h3 className="text-base font-bold text-slate-900">
+                Consume Cutting Plan ({consumeTarget.planNo})
+              </h3>
+              <button onClick={() => setConsumeTarget(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleConsumePlan} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Source Warehouse *</label>
+                <select
+                  required
+                  value={consumeForm.warehouse_id}
+                  onChange={(e) => setConsumeForm({ ...consumeForm, warehouse_id: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                >
+                  <option value="">Select Warehouse</option>
+                  {warehousesList.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Consumed *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={consumeForm.consumed}
+                    onChange={(e) => setConsumeForm({ ...consumeForm, consumed: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Waste</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={consumeForm.waste}
+                    onChange={(e) => setConsumeForm({ ...consumeForm, waste: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Offcut Return</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={consumeForm.reusable_offcut}
+                    onChange={(e) => setConsumeForm({ ...consumeForm, reusable_offcut: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded font-mono"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Deducts consumed stock and credits reusable offcut back to inventory atomically.
+              </p>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setConsumeTarget(null)}
+                  className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded"
+                >
+                  {submitting ? 'Posting...' : 'Confirm Consume'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Post Material Conversion Modal */}
+      {postConvTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <h3 className="text-base font-bold text-slate-900">
+                Post Conversion ({postConvTarget.process})
+              </h3>
+              <button onClick={() => setPostConvTarget(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handlePostConversion} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Warehouse *</label>
+                <select
+                  required
+                  value={postConvForm.warehouse_id}
+                  onChange={(e) => setPostConvForm({ ...postConvForm, warehouse_id: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded"
+                >
+                  <option value="">Select Warehouse</option>
+                  {warehousesList.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">From Stage *</label>
+                  <select
+                    value={postConvForm.from_stage}
+                    onChange={(e) => setPostConvForm({ ...postConvForm, from_stage: e.target.value })}
+                    className="w-full h-9 px-3 border border-slate-300 rounded"
+                  >
+                    {['RM', 'WIP', 'FG', 'REJECTED'].map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">To Stage *</label>
+                  <select
+                    value={postConvForm.to_stage}
+                    onChange={(e) => setPostConvForm({ ...postConvForm, to_stage: e.target.value })}
+                    className="w-full h-9 px-3 border border-slate-300 rounded"
+                  >
+                    {['WIP', 'FG', 'RM', 'REJECTED'].map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Output Item</label>
+                  <select
+                    value={postConvForm.output_item_id}
+                    onChange={(e) => setPostConvForm({ ...postConvForm, output_item_id: e.target.value })}
+                    className="w-full h-9 px-2 border border-slate-300 rounded"
+                  >
+                    {itemsCatalog.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.item_code} - {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Output Qty *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={postConvForm.output_qty}
+                    onChange={(e) => setPostConvForm({ ...postConvForm, output_qty: e.target.value })}
+                    className="w-full h-9 px-3 border border-slate-300 rounded font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setPostConvTarget(null)}
+                  className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded"
+                >
+                  {submitting ? 'Posting...' : 'Post to Stock'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Approve Vendor Return Modal */}
+      {approveReturnTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <h3 className="text-base font-bold text-slate-900">
+                Approve Return ({approveReturnTarget.returnNoteNo})
+              </h3>
+              <button onClick={() => setApproveReturnTarget(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleApproveReturn} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Source Warehouse *</label>
+                <select
+                  required
+                  value={approveReturnForm.warehouse_id}
+                  onChange={(e) => setApproveReturnForm({ ...approveReturnForm, warehouse_id: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded"
+                >
+                  <option value="">Select Warehouse</option>
+                  {warehousesList.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Stock Stage *</label>
+                <select
+                  value={approveReturnForm.stage}
+                  onChange={(e) => setApproveReturnForm({ ...approveReturnForm, stage: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded"
+                >
+                  <option value="REJECTED">REJECTED (Failed Inspection)</option>
+                  <option value="RM">RM (Raw Material)</option>
+                  <option value="WIP">WIP</option>
+                  <option value="FG">FG</option>
+                </select>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Approving deducts {approveReturnTarget.qty} units from the selected warehouse and records a VENDOR_RETURN ledger entry.
+              </p>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setApproveReturnTarget(null)}
+                  className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded"
+                >
+                  {submitting ? 'Approving...' : 'Approve & Deduct'}
                 </button>
               </div>
             </form>

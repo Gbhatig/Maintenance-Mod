@@ -41,12 +41,12 @@ export async function POST(request: NextRequest) {
     await prisma.purchaseIndent.deleteMany();
     await prisma.vendor.deleteMany();
     // Raw stock tables
-    await prisma.$executeRawUnsafe('DELETE FROM stock_postings').catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM stock_transfer_lines').catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM stock_transfers').catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM stock_reservations').catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM stock_adjustments').catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM stock_ledger').catch(() => {});
+    await prisma.stockPosting.deleteMany();
+    await prisma.stockTransferLine.deleteMany();
+    await prisma.stockTransfer.deleteMany();
+    await prisma.stockReservation.deleteMany();
+    await prisma.stockAdjustment.deleteMany();
+    await prisma.stockLedger.deleteMany();
 
     // Items
     await prisma.item.deleteMany();

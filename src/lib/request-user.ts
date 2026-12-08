@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { assertPermission, PermissionError } from './employee-provisioning-service';
+import type { ErpModuleKey, PermissionCapability } from './iam-constants';
+import type { MovementInput } from './stock-service';
 
 /**
  * The signed-in user as seen by API routes.
@@ -76,4 +79,66 @@ export function requireRole(request: NextRequest, allowedRoles: string[]): NextR
     );
   }
   return null;
+}
+
+/**
+ * Resolve the active IAM EmployeeUser ID from request headers.
+ * `x-employee-user-id` is honored explicitly for IAM-scoped requests;
+ * when AUTH_ENFORCE=true, falls back to middleware-verified `x-user-id`.
+ */
+export function getEmployeeUserId(request: NextRequest): string | null {
+  const explicit = request.headers.get('x-employee-user-id');
+  if (explicit) return explicit;
+  if (authEnforced()) {
+    return request.headers.get('x-user-id');
+  }
+  return null;
+}
+
+/**
+ * Build a MovementPermissionContext for stock-service.ts -> postMovement().
+ * Enforces PermissionError (401/403) whenever an IAM caller is present or AUTH_ENFORCE=true.
+ */
+export function resolvePermissionContext(
+  request: NextRequest,
+  opts: {
+    siteId: string;
+    moduleKey: ErpModuleKey;
+    capability: PermissionCapability;
+  }
+): NonNullable<MovementInput['permissionContext']> | undefined {
+  const employeeUserId = getEmployeeUserId(request);
+  if (!employeeUserId) {
+    if (authEnforced()) {
+      throw new PermissionError(opts.moduleKey, opts.capability, 'Sign in required');
+    }
+    return undefined;
+  }
+  return {
+    employeeUserId,
+    siteId: opts.siteId,
+    moduleKey: opts.moduleKey,
+  };
+}
+
+/**
+ * Enforce granular IAM task-responsibility permission for an API mutation route.
+ */
+export async function assertRoutePermission(
+  request: NextRequest,
+  db: any,
+  opts: {
+    siteId: string;
+    moduleKey: ErpModuleKey;
+    capability: PermissionCapability;
+  }
+): Promise<void> {
+  const ctx = resolvePermissionContext(request, opts);
+  if (!ctx) return;
+  await assertPermission(db, {
+    employeeUserId: ctx.employeeUserId,
+    siteId: opts.siteId,
+    moduleKey: opts.moduleKey,
+    capability: opts.capability,
+  });
 }

@@ -398,21 +398,36 @@ export default function SitesMasterPage() {
     }
   };
 
-  const handleDelete = async (site: Site) => {
+  const handleDelete = async (site: Site, force = false) => {
     setDeleteConflict(null);
-    if (!confirm(`Are you sure you want to delete site "${site.name}"?`)) return;
+    const confirmMsg = force
+      ? `Force delete "${site.name}"? This will liquidate any remaining stock in its warehouses (recorded in Stock Ledger) and deactivate its assigned warehouses/machines.`
+      : `Are you sure you want to delete site "${site.name}"?`;
+    if (!confirm(confirmMsg)) return;
 
     try {
-      const res = await fetch(`/api/v1/sites/${site.id}`, {
+      const url = force ? `/api/v1/sites/${site.id}?force=true` : `/api/v1/sites/${site.id}`;
+      const res = await fetch(url, {
         method: 'DELETE',
       });
 
       if (res.status === 409) {
-        const result = await res.json();
+        const result = await res.json().catch(() => ({}));
         setDeleteConflict({
+          site,
           siteName: site.name,
-          message: result.error?.message,
+          message: result.error?.message || 'Site has active dependents.',
           dependents: result.error?.dependents,
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        const result = await res.json().catch(() => ({}));
+        setDeleteConflict({
+          site,
+          siteName: site.name,
+          message: result.error?.message || `Failed to delete site (HTTP ${res.status}).`,
         });
         return;
       }
@@ -422,8 +437,13 @@ export default function SitesMasterPage() {
       if (selectedSiteId === site.id) {
         setSelectedSiteId('ALL');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Delete site error:', err);
+      setDeleteConflict({
+        site,
+        siteName: site.name,
+        message: err?.message || 'Network error while deleting site.',
+      });
     }
   };
 
@@ -1139,19 +1159,47 @@ export default function SitesMasterPage() {
 
       {/* Conflict Error Message */}
       {deleteConflict && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-3 text-rose-800">
-          <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
-          <div className="text-xs space-y-1">
-            <div className="font-bold">Cannot Delete Site: {deleteConflict.siteName}</div>
-            <div>{deleteConflict.message}</div>
-            {deleteConflict.dependents && (
-              <div className="text-[11px] text-rose-700">
-                Dependents: {deleteConflict.dependents.warehouses || 0} warehouses,{' '}
-                {deleteConflict.dependents.machines || 0} machines,{' '}
-                {deleteConflict.dependents.employees || 0} employees.
-              </div>
-            )}
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg flex items-start justify-between gap-3 text-rose-800">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
+            <div className="text-xs space-y-1.5">
+              <div className="font-bold">Cannot Delete Site: {deleteConflict.siteName}</div>
+              <div>{deleteConflict.message}</div>
+              {deleteConflict.dependents && (
+                <div className="text-[11px] text-rose-700">
+                  Dependents: {deleteConflict.dependents.warehouses || 0} warehouses,{' '}
+                  {deleteConflict.dependents.machines || 0} machines,{' '}
+                  {deleteConflict.dependents.employees || 0} employees.
+                </div>
+              )}
+              {deleteConflict.site && deleteConflict.dependents && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenWarehouseModal(deleteConflict.site)}
+                    className="px-3 py-1 bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 rounded text-[11px] font-semibold"
+                  >
+                    Manage Warehouses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(deleteConflict.site, true)}
+                    className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-semibold"
+                  >
+                    Force Delete Site &amp; Clear Dependents
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setDeleteConflict(null)}
+            className="text-rose-500 hover:text-rose-700 p-1"
+            title="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

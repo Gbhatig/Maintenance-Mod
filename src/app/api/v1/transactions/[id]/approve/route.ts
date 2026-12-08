@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { honorReservations, postMovement, stageForItemType, StockError } from '@/lib/stock-service';
 import { consumeReservations, outstandingReserved } from '@/lib/reservation-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 /** Thrown inside the transaction to roll it back and answer with a specific HTTP response. */
 class ApprovalError extends Error {
@@ -58,6 +59,15 @@ export async function POST(
 
       const stage = stageForItemType(found.item?.itemType);
       const actor = actorName(request, found.inspectedBy);
+      const whIdForPerm = found.destWarehouseId || found.srcWarehouseId;
+      const whForPerm = whIdForPerm
+        ? await tx.warehouse.findUnique({ where: { id: whIdForPerm }, select: { siteId: true } })
+        : null;
+      const permissionContext = resolvePermissionContext(request, {
+        siteId: whForPerm?.siteId || found.item?.siteId || '',
+        moduleKey: 'INVENTORY_LIVE',
+        capability: 'canPostStockMovement',
+      });
 
       if (found.itemId) {
         const isInward = found.direction === 'INWARD' && found.destWarehouseId;
@@ -80,6 +90,7 @@ export async function POST(
             refId: found.id,
             refNo: found.grnNo,
             actor,
+            permissionContext,
           });
         } else if (isOutward) {
           // Optional (STOCK_HONOR_RESERVATIONS=true): reserved stock is protected from other
@@ -107,6 +118,7 @@ export async function POST(
               refNo: found.grnNo,
               actor,
               respectReservations: honor ? { coveredQty: covered } : undefined,
+              permissionContext,
             });
             if (honor && found.salesOrder && covered > 0) {
               await consumeReservations(tx, reservationKey, found.salesOrder, covered);
@@ -171,6 +183,12 @@ export async function POST(
       message: `Transaction ${txn.grnNo} approved and Live Inventory stock updated successfully!`,
     });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     if (error instanceof ApprovalError) {
       return NextResponse.json(error.body, { status: error.status });
     }

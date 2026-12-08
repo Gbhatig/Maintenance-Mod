@@ -1,6 +1,11 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import type {
+  ErpModuleKey,
+  ModulePermissionFlags,
+  PermissionCapability,
+} from '@/lib/iam-constants';
 
 export interface CurrentUser {
   name: string;
@@ -8,12 +13,16 @@ export interface CurrentUser {
   email?: string;
   empCode?: string;
   department?: string;
+  employeeUserId?: string;
+  roleTemplateCode?: string;
+  permissionGrants?: Partial<Record<ErpModuleKey, Partial<ModulePermissionFlags>>>;
 }
 
 interface UserContextType {
   currentUser: CurrentUser;
   updateUser: (user: Partial<CurrentUser>) => void;
   resetUser: () => void;
+  hasPermission: (moduleKey: ErpModuleKey, capability: PermissionCapability) => boolean;
 }
 
 const DEFAULT_USER: CurrentUser = {
@@ -41,6 +50,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
             empCode: u.empCode || '',
             department: u.department || '',
             email: u.email || '',
+            employeeUserId: u.employeeUserId,
+            roleTemplateCode: u.roleTemplateCode,
+            permissionGrants: u.permissionGrants,
           });
           return;
         }
@@ -72,8 +84,21 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   };
 
+  const hasPermission = useCallback(
+    (moduleKey: ErpModuleKey, capability: PermissionCapability): boolean => {
+      // When explicit permissionGrants are bound on the active IAM user, enforce them strictly
+      const grants = currentUser.permissionGrants;
+      if (!grants) return true;
+      const mod = grants[moduleKey];
+      if (!mod) return false;
+      if (mod.canAccess === false) return false;
+      return Boolean(mod[capability]);
+    },
+    [currentUser.permissionGrants]
+  );
+
   return (
-    <UserContext.Provider value={{ currentUser, updateUser, resetUser }}>
+    <UserContext.Provider value={{ currentUser, updateUser, resetUser, hasPermission }}>
       {children}
     </UserContext.Provider>
   );
@@ -88,4 +113,3 @@ export function useCurrentUser() {
 }
 
 export const useUserContext = useCurrentUser;
-

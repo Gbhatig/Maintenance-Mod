@@ -21,6 +21,7 @@ import {
   ClipboardList,
   LayoutDashboard,
   Gauge,
+  Truck,
 } from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
@@ -263,14 +264,6 @@ export default function RootLayout({
                             <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                             <span>Indents | PO</span>
                           </Link>
-                          <Link
-                            href="/procurement"
-                            onClick={closeAllDropdowns}
-                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
-                          >
-                            <ArrowLeftRight className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
-                            <span>Procurement Suite</span>
-                          </Link>
                         </div>
                       )}
                     </div>
@@ -320,6 +313,14 @@ export default function RootLayout({
                           >
                             <ArrowLeftRight className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
                             <span>Transactions (GRN/MRN)</span>
+                          </Link>
+                          <Link
+                            href="/inventory/transfers"
+                            onClick={closeAllDropdowns}
+                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                          >
+                            <Truck className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
+                            <span>Material Requisitions (Transfers)</span>
                           </Link>
                         </div>
                       )}

@@ -52,6 +52,9 @@ model Site {
   workOrders     WorkOrder[]
   downtimeEvents DowntimeEvent[]
   pmTemplates    PmTemplate[]
+  employeeUsers  EmployeeUser[]
+  permissionGrants UserPermissionGrant[]
+  accessAuditLogs  AccessAuditLog[]
 
   @@index([status, isDeleted], map: "sites_status_is_deleted_idx")
   @@index([isGlobal], map: "sites_is_global_idx")
@@ -62,7 +65,7 @@ model Warehouse {
   id        String   @id @default(uuid())
   siteId    String   @map("site_id")
   name                      String
-  code                      String?
+  code                      String?  @unique
   type                      String   @default("FABRICATION") // FABRICATION | GALVANIZING | FG_YARD | RAW_MATERIAL | OTHER
   linkedPartners            String?  @db.Text @map("linked_partners")
   mrnToIssue                Boolean  @default(false) @map("mrn_to_issue")
@@ -141,6 +144,7 @@ model Employee {
   warehouses   EmployeeWarehouse[]
   roster       EmployeeShiftRoster[]
   user         User?
+  employeeUser EmployeeUser?
   leaves       EmployeeLeave[]
 
   @@index([departmentId], map: "employees_department_id_idx")
@@ -1143,4 +1147,102 @@ model PmSchedule {
   @@index([machineId, scheduledDate], map: "pm_schedules_machine_date_idx")
   @@index([status, scheduledDate], map: "pm_schedules_status_date_idx")
   @@map("pm_schedules")
+}
+
+// =========================================================================
+// AUTOMATED EMPLOYEE PROVISIONING, TASK RBAC & ACCESS AUDIT (IAM)
+// =========================================================================
+
+model RoleTemplate {
+  id             String   @id @default(uuid())
+  code           String   @unique // PLANT_ADMIN | PROCUREMENT_OFFICER | STORE_KEEPER | PRODUCTION_ENGINEER | MAINTENANCE_TECH | AUDITOR_READONLY
+  name           String
+  description    String?
+  baselineGrants String   @db.Text @map("baseline_grants") // JSON map of moduleKey -> capability flags
+  isSystem       Boolean  @default(true) @map("is_system")
+  isDeleted      Boolean  @default(false) @map("is_deleted")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  employeeUsers  EmployeeUser[]
+
+  @@index([isDeleted], map: "role_templates_is_deleted_idx")
+  @@map("role_templates")
+}
+
+model EmployeeUser {
+  id                String   @id @default(uuid())
+  employeeId        String?  @unique @map("employee_id")
+  employeeCode      String   @unique @map("employee_code")
+  username          String   @unique
+  passwordHash      String   @map("password_hash")
+  mustResetPassword Boolean  @default(true) @map("must_reset_password")
+  siteId            String   @map("site_id")
+  department        String
+  roleTemplateId    String   @map("role_template_id")
+  status            String   @default("ACTIVE") // ACTIVE | INACTIVE | LOCKED
+  isDeleted         Boolean  @default(false) @map("is_deleted")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  employee          Employee?             @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  site              Site                  @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  roleTemplate      RoleTemplate          @relation(fields: [roleTemplateId], references: [id], onDelete: Restrict)
+  permissionGrants  UserPermissionGrant[]
+  auditLogs         AccessAuditLog[]
+
+  @@index([siteId, isDeleted], map: "employee_users_site_id_is_deleted_idx")
+  @@index([siteId, status], map: "employee_users_site_id_status_idx")
+  @@index([roleTemplateId], map: "employee_users_role_template_id_idx")
+  @@map("employee_users")
+}
+
+model UserPermissionGrant {
+  id                       String   @id @default(uuid())
+  employeeUserId           String   @map("employee_user_id")
+  siteId                   String   @map("site_id")
+  moduleKey                String   @map("module_key")
+  canAccess                Boolean  @default(false) @map("can_access")
+  canRead                  Boolean  @default(false) @map("can_read")
+  canWrite                 Boolean  @default(false) @map("can_write")
+  canDelete                Boolean  @default(false) @map("can_delete")
+  canApprovePO             Boolean  @default(false) @map("can_approve_po")
+  canPostStockMovement     Boolean  @default(false) @map("can_post_stock_movement")
+  canExecuteCuttingPlan    Boolean  @default(false) @map("can_execute_cutting_plan")
+  canRunMaterialConversion Boolean  @default(false) @map("can_run_material_conversion")
+  canProcessVendorReturn   Boolean  @default(false) @map("can_process_vendor_return")
+  canBulkCsvImportExport   Boolean  @default(false) @map("can_bulk_csv_import_export")
+  isCustomOverride         Boolean  @default(false) @map("is_custom_override")
+  isDeleted                Boolean  @default(false) @map("is_deleted")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @default(now()) @updatedAt @map("updated_at")
+
+  employeeUser             EmployeeUser @relation(fields: [employeeUserId], references: [id], onDelete: Cascade)
+  site                     Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeUserId, siteId, moduleKey], map: "user_permission_grants_user_site_module_key")
+  @@index([siteId, isDeleted], map: "user_permission_grants_site_id_is_deleted_idx")
+  @@index([employeeUserId], map: "user_permission_grants_employee_user_id_idx")
+  @@index([moduleKey], map: "user_permission_grants_module_key_idx")
+  @@map("user_permission_grants")
+}
+
+model AccessAuditLog {
+  id             String   @id @default(uuid())
+  employeeUserId String   @map("employee_user_id")
+  siteId         String   @map("site_id")
+  action         String   // PROVISIONED | PERMISSION_UPDATED | STATUS_CHANGED
+  actor          String
+  beforeState    String   @db.Text @map("before_state")
+  afterState     String   @db.Text @map("after_state")
+  isDeleted      Boolean  @default(false) @map("is_deleted")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  employeeUser   EmployeeUser @relation(fields: [employeeUserId], references: [id], onDelete: Cascade)
+  site           Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId, isDeleted], map: "access_audit_logs_site_id_is_deleted_idx")
+  @@index([employeeUserId], map: "access_audit_logs_employee_user_id_idx")
+  @@index([createdAt], map: "access_audit_logs_created_at_idx")
+  @@map("access_audit_logs")
 }

@@ -149,17 +149,17 @@ export default function WorkOrdersPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 p-6 space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-blue-500/10 border border-blue-500/20 rounded-xl text-blue-400">
+            <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-600">
               <Wrench className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Plant Work Orders Registry</h1>
-              <p className="text-xs text-slate-400">
+              <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Plant Work Orders Registry</h1>
+              <p className="text-xs text-slate-500">
                 Corrective breakdowns, scheduled PM routines, and spare parts allocation
               </p>
             </div>
@@ -169,7 +169,7 @@ export default function WorkOrdersPage() {
         <div className="flex items-center space-x-3">
           <button
             onClick={fetchWorkOrders}
-            className="p-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors"
+            className="p-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 hover:text-slate-900 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
             title="Refresh"
           >
             <RefreshCw className="w-4 h-4" />
@@ -177,7 +177,7 @@ export default function WorkOrdersPage() {
 
           <button
             onClick={() => setIsNewModalOpen(true)}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg shadow-blue-600/20 transition-all"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
             <span>Raise Work Order</span>
@@ -186,25 +186,25 @@ export default function WorkOrdersPage() {
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-3 bg-slate-900/60 border border-slate-800/80 p-3 rounded-2xl">
+      <div className="flex flex-wrap items-center gap-3 bg-white border border-slate-200 p-3 rounded-2xl shadow-2xs">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
             placeholder="Search by WO#, title, or asset..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+            className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-blue-500"
           />
         </div>
 
         <div className="flex items-center space-x-2">
-          <Filter className="w-3.5 h-3.5 text-slate-400" />
-          <span className="text-xs text-slate-400 font-semibold">Status:</span>
+          <Filter className="w-3.5 h-3.5 text-slate-500" />
+          <span className="text-xs text-slate-600 font-bold">Status:</span>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+            className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-blue-500"
           >
             <option value="ALL">All Statuses</option>
             <option value="DRAFT">Draft</option>
@@ -217,11 +217,11 @@ export default function WorkOrdersPage() {
       </div>
 
       {/* Work Orders Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-950/40 text-slate-400 uppercase text-[10px] tracking-wider">
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 uppercase text-[10px] tracking-wider font-semibold">
                 <th className="py-3 px-4">WO Number</th>
                 <th className="py-3 px-4">Title &amp; Asset</th>
                 <th className="py-3 px-4">Type</th>
@@ -231,7 +231,7 @@ export default function WorkOrdersPage() {
                 <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="text-center py-10 text-slate-500">
@@ -249,11 +249,11 @@ export default function WorkOrdersPage() {
                   <tr
                     key={wo.id}
                     onClick={() => handleOpenDrawer(wo)}
-                    className="hover:bg-slate-800/40 cursor-pointer transition-colors"
+                    className="hover:bg-slate-50 cursor-pointer transition-colors"
                   >
-                    <td className="py-3 px-4 font-bold text-blue-400">{wo.woNumber}</td>
+                    <td className="py-3 px-4 font-bold text-blue-600 font-mono">{wo.woNumber}</td>
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-200">{wo.title}</div>
+                      <div className="font-bold text-slate-900">{wo.title}</div>
                       <div className="text-[11px] text-slate-500">
                         Asset: {wo.machine?.name || 'General Facility'}
                       </div>
@@ -262,8 +262,8 @@ export default function WorkOrdersPage() {
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           wo.woType === 'BREAKDOWN'
-                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                            : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200'
                         }`}
                       >
                         {wo.woType}
@@ -273,10 +273,10 @@ export default function WorkOrdersPage() {
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           wo.priority === 'CRITICAL'
-                            ? 'bg-rose-500/20 text-rose-400'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : wo.priority === 'HIGH'
-                            ? 'bg-amber-500/20 text-amber-400'
-                            : 'bg-slate-800 text-slate-300'
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-slate-100 text-slate-700'
                         }`}
                       >
                         {wo.priority}
@@ -286,20 +286,20 @@ export default function WorkOrdersPage() {
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           wo.status === 'CLOSED'
-                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : wo.status === 'IN_PROGRESS'
-                            ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                            : 'bg-slate-800 text-slate-300'
+                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            : 'bg-slate-100 text-slate-700'
                         }`}
                       >
                         {wo.status}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-300">
+                    <td className="py-3 px-4 font-mono text-slate-700 font-medium">
                       {wo.estimatedHrs ?? 0}h / {wo.actualHrs ?? 0}h
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <span className="inline-flex items-center text-blue-400 hover:text-blue-300 font-semibold">
+                      <span className="inline-flex items-center text-blue-600 hover:text-blue-800 font-bold">
                         Details <ChevronRight className="w-3.5 h-3.5 ml-1" />
                       </span>
                     </td>
@@ -328,32 +328,32 @@ export default function WorkOrdersPage() {
 
       {/* Create Work Order Modal */}
       {isNewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-100 flex items-center space-x-2">
-              <Wrench className="w-5 h-5 text-blue-400" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg shadow-2xl p-6 space-y-4">
+            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+              <Wrench className="w-5 h-5 text-blue-600" />
               <span>Raise New Work Order</span>
             </h3>
 
             <form onSubmit={handleCreateWo} className="space-y-4 text-xs">
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Work Order Title *</label>
+                <label className="block text-slate-700 font-bold mb-1">Work Order Title *</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Hydraulic Pump Valve Seal Leakage"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Target Machine Asset</label>
+                <label className="block text-slate-700 font-bold mb-1">Target Machine Asset</label>
                 <select
                   value={selectedMachineId}
                   onChange={(e) => setSelectedMachineId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                 >
                   {machines.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -365,11 +365,11 @@ export default function WorkOrdersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Type</label>
+                  <label className="block text-slate-700 font-bold mb-1">Type</label>
                   <select
                     value={newWoType}
                     onChange={(e) => setNewWoType(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                   >
                     <option value="CORRECTIVE">Corrective Maintenance</option>
                     <option value="PREVENTIVE">Preventive Maintenance</option>
@@ -378,11 +378,11 @@ export default function WorkOrdersPage() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Priority</label>
+                  <label className="block text-slate-700 font-bold mb-1">Priority</label>
                   <select
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                   >
                     <option value="LOW">Low</option>
                     <option value="MEDIUM">Medium</option>
@@ -393,39 +393,39 @@ export default function WorkOrdersPage() {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Estimated Hours</label>
+                <label className="block text-slate-700 font-bold mb-1">Estimated Hours</label>
                 <input
                   type="number"
                   min="0.5"
                   step="0.5"
                   value={newEstHours}
                   onChange={(e) => setNewEstHours(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Description / Symptoms</label>
+                <label className="block text-slate-700 font-bold mb-1">Description / Symptoms</label>
                 <textarea
                   rows={3}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
                   placeholder="Observed noise, vibration, overheating..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500"
                 />
               </div>
 
-              <div className="flex justify-end space-x-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end space-x-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setIsNewModalOpen(false)}
-                  className="px-4 py-2 border border-slate-800 hover:bg-slate-800 text-slate-400 rounded-xl font-semibold"
+                  className="px-4 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-sm"
                 >
                   Create Work Order
                 </button>

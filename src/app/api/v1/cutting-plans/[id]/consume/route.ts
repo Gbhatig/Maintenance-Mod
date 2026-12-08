@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { honorReservations, postMovement, round4, stageForItemType } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 /**
@@ -51,6 +51,17 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       const warehouse = await tx.warehouse.findFirst({ where: { id: warehouse_id, isDeleted: false } });
       if (!warehouse) throw new HttpError(404, 'NOT_FOUND', 'Warehouse not found');
 
+      await assertRoutePermission(request, tx, {
+        siteId: warehouse.siteId,
+        moduleKey: 'CUTTING_PLANS',
+        capability: 'canExecuteCuttingPlan',
+      });
+      const stockPermCtx = resolvePermissionContext(request, {
+        siteId: warehouse.siteId,
+        moduleKey: 'INVENTORY_LIVE',
+        capability: 'canPostStockMovement',
+      });
+
       const claim = await tx.cuttingPlan.updateMany({
         where: { id, status: { in: ['OPEN', 'APPROVED'] } },
         data: { status: 'CONSUMED', consumed, waste, reusableOffcut: offcut },
@@ -74,6 +85,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         reason: plan.salesOrder ? `Cutting for ${plan.salesOrder}` : 'Cutting plan consumed',
         actor,
         respectReservations: honorReservations() ? {} : undefined,
+        permissionContext: stockPermCtx,
       });
 
       if (offcut > 0) {
@@ -88,6 +100,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
           refNo: plan.planNo,
           reason: 'Reusable offcut returned to stock',
           actor,
+          permissionContext: stockPermCtx,
         });
       }
 

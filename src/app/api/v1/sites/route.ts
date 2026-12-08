@@ -28,9 +28,9 @@ export async function GET(request: NextRequest) {
         subSites: { where: { isDeleted: false }, select: { id: true, name: true, code: true } },
         _count: {
           select: {
-            employees: true,
-            machines: true,
-            subSites: true,
+            employees: { where: { employee: { isDeleted: false } } },
+            machines: { where: { isDeleted: false } },
+            subSites: { where: { isDeleted: false } },
           },
         },
       },

@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useCurrentUser } from '@/context/UserContext';
+import { parseCsvText } from '@/lib/csv-parser';
 import {
   RefreshCw,
   Plus,
@@ -122,6 +124,8 @@ const DEFAULT_COLUMNS: ColumnConfig[] = [
 
 export default function ItemsMasterPage() {
   const { activeSiteId, setActiveSiteId } = useSiteContext();
+  const { hasPermission } = useCurrentUser();
+  const canBulkCsvItems = hasPermission('MASTERS_ITEMS', 'canBulkCsvImportExport');
   const [items, setItems] = useState<Item[]>([]);
   const [itemGroups, setItemGroups] = useState<ItemGroup[]>([]);
   const [sites, setSites] = useState<any[]>([]);
@@ -765,46 +769,7 @@ export default function ItemsMasterPage() {
     reader.onload = (evt) => {
       try {
         const text = evt.target?.result as string;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length < 2) {
-          setImportError('CSV must have a header row and at least 1 data row.');
-          return;
-        }
-
-        const parseLine = (line: string) => {
-          const result = [];
-          let current = '';
-          let inQuotes = false;
-          for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-            if (char === '"' && line[i + 1] === '"') {
-              current += '"';
-              i++;
-            } else if (char === '"') {
-              inQuotes = !inQuotes;
-            } else if (char === ',' && !inQuotes) {
-              result.push(current.trim());
-              current = '';
-            } else {
-              current += char;
-            }
-          }
-          result.push(current.trim());
-          return result;
-        };
-
-        const headers = parseLine(lines[0]);
-        const parsedRows = [];
-        for (let i = 1; i < lines.length; i++) {
-          const vals = parseLine(lines[i]);
-          if (vals.length === 0 || vals.every((v) => !v)) continue;
-          const rowObj: any = {};
-          headers.forEach((h, idx) => {
-            rowObj[h] = vals[idx] || '';
-          });
-          parsedRows.push(rowObj);
-        }
-
+        const { rows: parsedRows } = parseCsvText(text);
         setImportPreviewData(parsedRows);
       } catch (err: any) {
         setImportError(`Failed to parse CSV file: ${err.message}`);
@@ -884,48 +849,12 @@ export default function ItemsMasterPage() {
     reader.onload = (evt) => {
       try {
         const text = evt.target?.result as string;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length < 2) {
-          setGroupImportError('CSV must have a header row and at least 1 data row.');
-          return;
-        }
-
-        const parseLine = (line: string) => {
-          const result = [];
-          let current = '';
-          let inQuotes = false;
-          for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-            if (char === '"' && line[i + 1] === '"') {
-              current += '"';
-              i++;
-            } else if (char === '"') {
-              inQuotes = !inQuotes;
-            } else if (char === ',' && !inQuotes) {
-              result.push(current.trim());
-              current = '';
-            } else {
-              current += char;
-            }
-          }
-          result.push(current.trim());
-          return result;
-        };
-
-        const headers = parseLine(lines[0]);
-        const parsedRows = [];
-        for (let i = 1; i < lines.length; i++) {
-          const vals = parseLine(lines[i]);
-          if (vals.length === 0 || vals.every((v) => !v)) continue;
-          const rowObj: any = {};
-          headers.forEach((h, idx) => {
-            rowObj[h] = vals[idx] || '';
-          });
+        const { rows: parsedRows } = parseCsvText(text);
+        for (const rowObj of parsedRows) {
           // Default to selected site if none provided in row
           if (!rowObj['Site Code / ID'] && !rowObj['site_id'] && selectedSiteId && selectedSiteId !== 'ALL') {
             rowObj['site_id'] = selectedSiteId;
           }
-          parsedRows.push(rowObj);
         }
 
         setGroupImportPreviewData(parsedRows);
@@ -1018,7 +947,7 @@ export default function ItemsMasterPage() {
         for (const groupId of deleteConfirmation.ids) {
           try {
             const res = await fetch(`/api/v1/item-groups/${groupId}`, { method: 'DELETE' });
-            const data = await res.json();
+            const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
             if (res.ok) {
               deletedCount++;
             } else {
@@ -2362,8 +2291,10 @@ export default function ItemsMasterPage() {
                   <span>Add First Item</span>
                 </button>
                 <button
+                  disabled={!canBulkCsvItems}
+                  title={canBulkCsvItems ? 'Import Items from CSV' : 'Requires [canBulkCsvImportExport] responsibility'}
                   onClick={() => setIsImportModalOpen(true)}
-                  className="px-4 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-md hover:bg-slate-50 shadow-sm flex items-center gap-1.5"
+                  className="px-4 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm flex items-center gap-1.5"
                 >
                   <Upload className="w-4 h-4" />
                   <span>Import from CSV</span>

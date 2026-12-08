@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { postMovement } from '@/lib/stock-service';
+import { actorName, resolvePermissionContext } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function PUT(
   request: NextRequest,
@@ -95,6 +98,12 @@ export async function PUT(
 
     return NextResponse.json(updated);
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
       { status: 500 }
@@ -108,15 +117,16 @@ export async function DELETE(
 ) {
   try {
     const { id } = params;
+    const force = new URL(request.url).searchParams.get('force') === 'true';
 
     const site = await prisma.site.findUnique({
       where: { id },
       include: {
         _count: {
           select: {
-            warehouses: true,
-            employees: true,
-            machines: true,
+            warehouses: { where: { isDeleted: false } },
+            employees: { where: { employee: { isDeleted: false } } },
+            machines: { where: { isDeleted: false } },
           },
         },
       },
@@ -133,7 +143,7 @@ export async function DELETE(
     const employeesCount = site._count.employees;
     const machinesCount = site._count.machines;
 
-    if (warehousesCount > 0 || employeesCount > 0 || machinesCount > 0) {
+    if (!force && (warehousesCount > 0 || employeesCount > 0 || machinesCount > 0)) {
       return NextResponse.json(
         {
           error: {
@@ -150,14 +160,72 @@ export async function DELETE(
       );
     }
 
-    // Soft delete
-    await prisma.site.update({
-      where: { id },
-      data: { isDeleted: true },
+    const actor = actorName(request);
+    const permissionContext = resolvePermissionContext(request, {
+      siteId: id,
+      moduleKey: 'MASTERS_SITES',
+      capability: 'canDelete',
+    });
+
+    await prisma.$transaction(async (tx) => {
+      if (force) {
+        const activeWarehouses = await tx.warehouse.findMany({
+          where: { siteId: id, isDeleted: false },
+          select: { id: true },
+        });
+
+        for (const wh of activeWarehouses) {
+          const stockedRows = await tx.liveInventory.findMany({
+            where: { warehouseId: wh.id, currentStock: { gt: 0 } },
+          });
+          for (const inv of stockedRows) {
+            await postMovement(tx, {
+              itemId: inv.itemId,
+              warehouseId: wh.id,
+              stage: inv.stage,
+              qtyChange: -inv.currentStock,
+              movementType: 'ADJUSTMENT',
+              refType: 'LIVE_INVENTORY',
+              refId: inv.id,
+              reason: `Site "${site.name}" deactivated`,
+              actor,
+              permissionContext,
+            });
+          }
+        }
+
+        await tx.warehouse.updateMany({
+          where: { siteId: id, isDeleted: false },
+          data: { isDeleted: true },
+        });
+        await tx.machine.updateMany({
+          where: { siteId: id, isDeleted: false },
+          data: { isDeleted: true },
+        });
+        await tx.employeeSite.deleteMany({
+          where: { siteId: id },
+        });
+      }
+
+      await tx.site.updateMany({
+        where: { parentSiteId: id },
+        data: { parentSiteId: null },
+      });
+
+      await tx.site.update({
+        where: { id },
+        data: { isDeleted: true },
+      });
     });
 
     return new NextResponse(null, { status: 204 });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
       { status: 500 }

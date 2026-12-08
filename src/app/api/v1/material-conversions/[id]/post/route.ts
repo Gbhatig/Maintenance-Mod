@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { claimPosting, honorReservations, postMovement, round4 } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
@@ -49,6 +49,17 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       const warehouse = await tx.warehouse.findFirst({ where: { id: warehouseId, isDeleted: false } });
       if (!warehouse) throw new HttpError(404, 'NOT_FOUND', 'Warehouse not found');
 
+      await assertRoutePermission(request, tx, {
+        siteId: warehouse.siteId,
+        moduleKey: 'CUTTING_PLANS',
+        capability: 'canRunMaterialConversion',
+      });
+      const stockPermCtx = resolvePermissionContext(request, {
+        siteId: warehouse.siteId,
+        moduleKey: 'INVENTORY_LIVE',
+        capability: 'canPostStockMovement',
+      });
+
       const outputItemId = output_item_id || conversion.itemId;
       const outputQty = body.output_qty !== undefined ? Number(body.output_qty) : conversion.qty;
       if (!Number.isFinite(outputQty) || outputQty <= 0) {
@@ -79,6 +90,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         reason,
         actor,
         respectReservations: honorReservations() ? {} : undefined,
+        permissionContext: stockPermCtx,
       });
       await postMovement(tx, {
         itemId: outputItemId,
@@ -91,6 +103,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         refNo: conversion.process,
         reason,
         actor,
+        permissionContext: stockPermCtx,
       });
 
       return { conversion, warehouseId, outputItemId, outputQty };

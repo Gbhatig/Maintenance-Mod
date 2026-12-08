@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function POST(
   request: NextRequest,
@@ -45,6 +46,12 @@ export async function POST(
       );
     }
 
+    await assertRoutePermission(request, prisma, {
+      siteId: indent.siteId || '',
+      moduleKey: 'PURCHASE_ORDERS',
+      capability: 'canApprovePO',
+    });
+
     // Update Indent status to APPROVED (without automatically generating a PO)
     const updated = await prisma.purchaseIndent.update({
       where: { id },
@@ -64,6 +71,12 @@ export async function POST(
       data: updated,
     });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     console.error('Error in POST /api/v1/purchase-indents/[id]/approve:', error);
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },

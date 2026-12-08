@@ -13,7 +13,7 @@
  * Takes a Prisma client or transaction client so it can be tested without a database.
  */
 import type { Tx } from './stock-service';
-import { documentNumber, round4 } from './stock-service';
+import { documentNumber, honorReservations, round4 } from './stock-service';
 
 export const PURCHASABLE_ITEM_TYPES = ['RAW_MATERIAL', 'TRADING'];
 export const OPEN_INDENT_STATUSES = ['FOR_APPROVAL', 'APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'];
@@ -34,7 +34,10 @@ export interface ReorderSuggestion {
   warehouses: string[];
 }
 
-export async function computeReorderSuggestions(db: Tx, opts: { siteId?: string | null } = {}) {
+export async function computeReorderSuggestions(
+  db: Tx,
+  opts: { siteId?: string | null; leadTimeSafetyFactor?: number } = {}
+) {
   const rows = await db.liveInventory.findMany({
     where: {
       stage: 'RM',
@@ -45,12 +48,32 @@ export async function computeReorderSuggestions(db: Tx, opts: { siteId?: string 
     include: { item: true, warehouse: { include: { site: true } } },
   });
 
+  // Co-Scientist H2/H3: deduct active StockReservations when STOCK_HONOR_RESERVATIONS=true
+  const reservedByWhItem = new Map<string, number>();
+  if (honorReservations() && (db as any).stockReservation?.findMany) {
+    const reservations = await (db as any).stockReservation.findMany({
+      where: { stage: 'RM', status: 'ACTIVE' },
+    });
+    for (const res of reservations) {
+      const remaining = Math.max(0, round4(Number(res.qty) - Number(res.qtyConsumed ?? 0)));
+      if (remaining <= 0) continue;
+      const rk = `${res.warehouseId}|${res.itemId}`;
+      reservedByWhItem.set(rk, round4((reservedByWhItem.get(rk) ?? 0) + remaining));
+    }
+  }
+
   const grouped = new Map<string, ReorderSuggestion>();
   for (const r of rows) {
-    const available = Math.max(0, round4(r.currentStock - r.booked));
+    const activeReserved = reservedByWhItem.get(`${r.warehouseId}|${r.itemId}`) ?? 0;
+    const available = Math.max(0, round4(r.currentStock - r.booked - activeReserved));
     if (available > r.reorderLevel) continue;
 
-    const target = r.maxLevel > r.reorderLevel ? r.maxLevel : r.reorderLevel * 2;
+    const baseTarget = r.maxLevel > r.reorderLevel ? r.maxLevel : r.reorderLevel * 2;
+    const safetyBuffer =
+      opts.leadTimeSafetyFactor && opts.leadTimeSafetyFactor > 0
+        ? round4(r.reorderLevel * opts.leadTimeSafetyFactor)
+        : 0;
+    const target = round4(baseTarget + safetyBuffer);
     const shortage = round4(target - available);
     const key = `${r.warehouse.siteId}|${r.itemId}`;
     const existing = grouped.get(key);
@@ -83,17 +106,44 @@ export async function computeReorderSuggestions(db: Tx, opts: { siteId?: string 
   const suggestions = Array.from(grouped.values());
   if (suggestions.length === 0) return suggestions;
 
+  const itemIds = Array.from(new Set(suggestions.map((s) => s.itemId)));
+  const siteIds = Array.from(new Set(suggestions.map((s) => s.siteId)));
+
   const open = await db.purchaseIndentItem.findMany({
     where: {
-      itemId: { in: Array.from(new Set(suggestions.map((s) => s.itemId))) },
+      itemId: { in: itemIds },
       indent: {
         isDeleted: false,
-        siteId: { in: Array.from(new Set(suggestions.map((s) => s.siteId))) },
+        siteId: { in: siteIds },
         status: { in: OPEN_INDENT_STATUSES },
       },
     },
     include: { indent: { select: { siteId: true } } },
   });
+
+  // Co-Scientist H1/H3: deduct already-received PO quantities linked to open indents
+  const receivedBySiteItem = new Map<string, number>();
+  const openIndentIds = Array.from(new Set(open.map((l: any) => l.indentId).filter(Boolean)));
+  if (openIndentIds.length > 0 && (db as any).purchaseOrderItem?.findMany) {
+    const linkedPoItems = await (db as any).purchaseOrderItem.findMany({
+      where: {
+        itemId: { in: itemIds },
+        purchaseOrder: {
+          isDeleted: false,
+          siteId: { in: siteIds },
+          linkedIndentId: { in: openIndentIds },
+        },
+      },
+      include: { purchaseOrder: { select: { siteId: true } } },
+    });
+    for (const poi of linkedPoItems) {
+      const sId = poi.purchaseOrder?.siteId;
+      if (!sId || !poi.itemId) continue;
+      const pk = `${sId}|${poi.itemId}`;
+      receivedBySiteItem.set(pk, round4((receivedBySiteItem.get(pk) ?? 0) + Number(poi.receivedQuantity ?? 0)));
+    }
+  }
+
   const openByKey = new Map<string, number>();
   for (const line of open) {
     const key = `${line.indent.siteId}|${line.itemId}`;
@@ -101,7 +151,10 @@ export async function computeReorderSuggestions(db: Tx, opts: { siteId?: string 
   }
 
   for (const s of suggestions) {
-    s.openIndentQty = openByKey.get(`${s.siteId}|${s.itemId}`) ?? 0;
+    const key = `${s.siteId}|${s.itemId}`;
+    const grossOpen = openByKey.get(key) ?? 0;
+    const received = receivedBySiteItem.get(key) ?? 0;
+    s.openIndentQty = Math.max(0, round4(grossOpen - received));
     s.suggestedQty = Math.max(0, round4(s.shortage - s.openIndentQty));
   }
 

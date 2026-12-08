@@ -97,6 +97,37 @@ export async function DELETE(
 ) {
   try {
     const { id } = params;
+
+    const warehouse = await prisma.warehouse.findUnique({
+      where: { id },
+      include: {
+        liveInventories: {
+          where: { currentStock: { gt: 0 } },
+          select: { id: true, currentStock: true },
+        },
+      },
+    });
+
+    if (!warehouse || warehouse.isDeleted) {
+      return NextResponse.json(
+        { error: { code: 'NOT_FOUND', message: 'Warehouse not found' } },
+        { status: 404 }
+      );
+    }
+
+    if (warehouse.liveInventories && warehouse.liveInventories.length > 0) {
+      const totalActiveUnits = warehouse.liveInventories.reduce((acc, cur) => acc + cur.currentStock, 0);
+      return NextResponse.json(
+        {
+          error: {
+            code: 'PRECONDITION_FAILED',
+            message: `Cannot deactivate warehouse "${warehouse.name}". It contains ${totalActiveUnits} active units across ${warehouse.liveInventories.length} item line(s). Please transfer or liquidate all inventory before deactivation.`,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
     await prisma.warehouse.update({
       where: { id },
       data: { isDeleted: true },

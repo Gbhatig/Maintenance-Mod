@@ -13,6 +13,7 @@ export function createFakeDb() {
     txns: new Map<string, any>(),
     items: new Map<string, any>(),
     pos: new Map<string, any>(),
+    poItems: [] as any[],
     warehouses: new Map<string, any>(),
     machines: new Map<string, any>(),
     vendorReturns: new Map<string, any>(),
@@ -244,6 +245,32 @@ export function createFakeDb() {
           );
         });
         return rows.map((l: any) => ({ ...clone(l), indent: { siteId: state.indents.get(l.indentId).siteId } }));
+      },
+    },
+
+    purchaseOrderItem: {
+      findMany: async ({ where }: any) => {
+        const rows = state.poItems.filter((l: any) => {
+          const po = state.pos.get(l.purchaseOrderId);
+          if (!po) return false;
+          if (where?.itemId && !test(l.itemId, where.itemId)) return false;
+          if (where?.purchaseOrder) {
+            if (where.purchaseOrder.isDeleted !== undefined && !!po.isDeleted !== where.purchaseOrder.isDeleted) {
+              return false;
+            }
+            if (where.purchaseOrder.siteId && !test(po.siteId, where.purchaseOrder.siteId)) {
+              return false;
+            }
+            if (where.purchaseOrder.linkedIndentId && !test(po.linkedIndentId, where.purchaseOrder.linkedIndentId)) {
+              return false;
+            }
+          }
+          return true;
+        });
+        return rows.map((l: any) => ({
+          ...clone(l),
+          purchaseOrder: { siteId: state.pos.get(l.purchaseOrderId)?.siteId ?? null },
+        }));
       },
     },
   };

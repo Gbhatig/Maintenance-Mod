@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function POST(
   request: NextRequest,
@@ -19,6 +20,12 @@ export async function POST(
       return NextResponse.json({ error: 'Work Order not found' }, { status: 404 });
     }
 
+    await assertRoutePermission(request, prisma, {
+      siteId: wo.siteId || '',
+      moduleKey: 'MAINTENANCE',
+      capability: 'canWrite',
+    });
+
     const updated = await prisma.workOrder.update({
       where: { id },
       data: {
@@ -33,6 +40,12 @@ export async function POST(
       data: updated,
     });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

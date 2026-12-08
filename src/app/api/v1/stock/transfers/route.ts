@@ -8,7 +8,8 @@ import {
   stageForItemType,
   StockError,
 } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -125,7 +126,7 @@ export async function POST(request: NextRequest) {
 
     const warehouses = await prisma.warehouse.findMany({
       where: { id: { in: [src_warehouse_id, dest_warehouse_id] }, isDeleted: false },
-      select: { id: true },
+      select: { id: true, siteId: true },
     });
     if (warehouses.length !== 2) {
       return NextResponse.json(
@@ -133,6 +134,18 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+    const srcSiteId = warehouses.find((w) => w.id === src_warehouse_id)?.siteId || '';
+    const destSiteId = warehouses.find((w) => w.id === dest_warehouse_id)?.siteId || srcSiteId;
+    const srcPermissionContext = resolvePermissionContext(request, {
+      siteId: srcSiteId,
+      moduleKey: 'INVENTORY_LIVE',
+      capability: 'canPostStockMovement',
+    });
+    const destPermissionContext = resolvePermissionContext(request, {
+      siteId: destSiteId,
+      moduleKey: 'INVENTORY_LIVE',
+      capability: 'canPostStockMovement',
+    });
 
     const itemRows = await prisma.item.findMany({
       where: { id: { in: Array.from(new Set(rawItems.map((i) => i.item_id as string))) }, isDeleted: false },
@@ -193,6 +206,7 @@ export async function POST(request: NextRequest) {
               refId: created.id,
               refNo: transferNo,
               actor,
+              permissionContext: srcPermissionContext,
             });
           } catch (err) {
             if (err instanceof StockError && err.code === 'INSUFFICIENT_STOCK') {
@@ -217,6 +231,7 @@ export async function POST(request: NextRequest) {
             refId: created.id,
             refNo: transferNo,
             actor,
+            permissionContext: destPermissionContext,
           });
         }
 
@@ -244,6 +259,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status }
+      );
+    }
     if (error instanceof StockError) {
       return NextResponse.json(
         { error: { code: error.code, message: error.message } },
