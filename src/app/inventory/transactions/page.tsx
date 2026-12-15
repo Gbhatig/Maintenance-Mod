@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 import SelectItemsModal, { CatalogItem } from '@/components/SelectItemsModal';
+import { ModalSizeControls, ModalSize, MODAL_SIZE_CLASSES } from '@/components/ModalSizeControls';
 
 interface Transaction {
   id: string;
@@ -79,6 +80,8 @@ export default function TransactionsPage() {
   const [iqcRemarks, setIqcRemarks] = useState('');
   const [iqcShowRemarks, setIqcShowRemarks] = useState(false);
   const [submittingIqc, setSubmittingIqc] = useState(false);
+  const [inwardModalSize, setInwardModalSize] = useState<ModalSize>('xl');
+  const [iqcModalSize, setIqcModalSize] = useState<ModalSize>('lg');
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemGroupsList, setItemGroupsList] = useState<any[]>([]);
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
@@ -175,18 +178,27 @@ export default function TransactionsPage() {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Quality and General Employees
+  // Warehouse-scoped Quality and General Employees for Inward GRN
+  const inwardWarehouseEmployees = React.useMemo(() => {
+    if (!inwardForm.dest_warehouse_id) return [];
+    return employeesList.filter(
+      (e) =>
+        Array.isArray(e.warehouses) &&
+        e.warehouses.some((w: any) => w.id === inwardForm.dest_warehouse_id)
+    );
+  }, [employeesList, inwardForm.dest_warehouse_id]);
+
   const qualityEmployees = React.useMemo(() => {
-    return employeesList.filter((e) => {
+    return inwardWarehouseEmployees.filter((e) => {
       const deptName = (e.department?.name || '').toLowerCase();
       const roleName = (e.role?.name || '').toLowerCase();
       return deptName.includes('quality') || roleName.includes('quality') || roleName.includes('inspector');
     });
-  }, [employeesList]);
+  }, [inwardWarehouseEmployees]);
 
   const otherEmployees = React.useMemo(() => {
-    return employeesList.filter((e) => !qualityEmployees.some((q) => q.id === e.id));
-  }, [employeesList, qualityEmployees]);
+    return inwardWarehouseEmployees.filter((e) => !qualityEmployees.some((q) => q.id === e.id));
+  }, [inwardWarehouseEmployees, qualityEmployees]);
 
   // All approved POs across current site for awaiting inward banner
   const approvedPurchaseOrders = React.useMemo(() => {
@@ -926,8 +938,8 @@ export default function TransactionsPage() {
   // Submit Outward Request
   const handleSaveOutward = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!outwardForm.partner_name?.trim()) {
-      showNotification('Workshop is required', 'error');
+    if (!outwardForm.outward_to?.trim()) {
+      showNotification('Destination Warehouse is required', 'error');
       return;
     }
     if (!outwardForm.src_warehouse_id) {
@@ -980,13 +992,13 @@ export default function TransactionsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           direction: 'OUTWARD',
-          partner_name: outwardForm.partner_name.trim(),
+          partner_name: matchedDestWh ? matchedDestWh.name : outwardForm.outward_to.trim(),
           dest_warehouse_id: matchedDestWh?.id || null,
           truck_number: outwardForm.truck_number || null,
           invoice_number: outwardForm.invoice_number || null,
           src_warehouse_id: outwardForm.src_warehouse_id,
           inspected_by: outwardForm.inspected_by || null,
-          mrn_type: matchedDestWh ? matchedDestWh.name : (outwardForm.outward_to || 'Workshop Dispatch'),
+          mrn_type: matchedDestWh ? matchedDestWh.name : (outwardForm.outward_to || 'Site Dispatch'),
           status: 'PENDING',
           items: filledItems.map((it) => ({
             item_id: it.item_id,
@@ -1417,14 +1429,17 @@ export default function TransactionsPage() {
 
       {/* New Inward Request Modal */}
       {isInwardModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+        <div
+          data-modal-size-managed="true"
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+        >
           <div
-            className={`bg-white rounded-xl shadow-2xl w-full border border-slate-200 flex flex-col max-h-[92vh] ${
-              inwardForm.po_id ? 'max-w-5xl' : 'max-w-2xl'
+            className={`bg-white rounded-xl shadow-2xl w-full border border-slate-200 flex flex-col transition-all duration-150 ${
+              MODAL_SIZE_CLASSES[inwardModalSize]
             }`}
           >
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/70 rounded-t-xl shrink-0">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/70 rounded-t-xl shrink-0 gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
@@ -1434,13 +1449,20 @@ export default function TransactionsPage() {
                   Receive inbound material against Purchase Orders or direct inward receipt
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsInwardModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <ModalSizeControls
+                  size={inwardModalSize}
+                  onChange={setInwardModalSize}
+                  variant="light"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIsInwardModalOpen(false)}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Modal Form Body */}
@@ -1552,7 +1574,20 @@ export default function TransactionsPage() {
                   <select
                     required
                     value={inwardForm.dest_warehouse_id}
-                    onChange={(e) => setInwardForm({ ...inwardForm, dest_warehouse_id: e.target.value })}
+                    onChange={(e) => {
+                      const nextWhId = e.target.value;
+                      const validForWh = employeesList.some(
+                        (emp) =>
+                          emp.name === inwardForm.inspected_by &&
+                          Array.isArray(emp.warehouses) &&
+                          emp.warehouses.some((w: any) => w.id === nextWhId)
+                      );
+                      setInwardForm({
+                        ...inwardForm,
+                        dest_warehouse_id: nextWhId,
+                        inspected_by: validForWh ? inwardForm.inspected_by : '',
+                      });
+                    }}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
                   >
                     <option value="">Select Destination Warehouse</option>
@@ -1601,7 +1636,13 @@ export default function TransactionsPage() {
                     onChange={(e) => setInwardForm({ ...inwardForm, inspected_by: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
                   >
-                    <option value="">Select Employee / Quality Inspector</option>
+                    <option value="">
+                      {!inwardForm.dest_warehouse_id
+                        ? 'Select Destination Warehouse first'
+                        : inwardWarehouseEmployees.length === 0
+                        ? 'No employees assigned to this warehouse'
+                        : 'Select Employee / Quality Inspector'}
+                    </option>
                     {qualityEmployees.length > 0 && (
                       <optgroup label="⭐ Quality Department & Inspectors">
                         {qualityEmployees.map((e) => (
@@ -1612,20 +1653,13 @@ export default function TransactionsPage() {
                       </optgroup>
                     )}
                     {otherEmployees.length > 0 && (
-                      <optgroup label="Other Personnel / Staff">
+                      <optgroup label="Warehouse Assigned Staff">
                         {otherEmployees.map((e) => (
                           <option key={e.id} value={e.name}>
                             {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.department?.name || 'Staff'}
                           </option>
                         ))}
                       </optgroup>
-                    )}
-                    {employeesList.length === 0 && (
-                      <>
-                        <option value="Quality In-charge">Quality In-charge</option>
-                        <option value="Warehouse Supervisor">Warehouse Supervisor</option>
-                        <option value="Store Manager">Store Manager</option>
-                      </>
                     )}
                   </select>
                 </div>
@@ -1962,13 +1996,16 @@ export default function TransactionsPage() {
           >
             {/* Top Form Controls matching Image 1 */}
             <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs space-y-4">
-              {/* Row 1: Outward to (all warehouses in all sites) & Workshop (with + Create Workshop) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* 1. Outward to */}
+              {/* Row 1: Outward to (Destination Warehouse) */}
+              <div className="grid grid-cols-1 gap-5">
+                {/* Outward to */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Outward to (Destination Warehouse)</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Outward to (Destination Warehouse) <span className="text-rose-500">*</span>
+                  </label>
                   <div className="relative">
                     <select
+                      required
                       value={outwardForm.outward_to}
                       onChange={(e) => setOutwardForm({ ...outwardForm, outward_to: e.target.value })}
                       className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
@@ -1983,53 +2020,6 @@ export default function TransactionsPage() {
                           ))}
                         </optgroup>
                       ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
-                  </div>
-                </div>
-
-                {/* 2. Workshop * */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-bold text-slate-700">
-                      Workshop <span className="text-rose-500">*</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsCreateWorkshopModalOpen(true)}
-                      className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-1 transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Create Workshop</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <select
-                      required
-                      value={outwardForm.partner_name}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === '__CREATE_NEW__') {
-                          setIsCreateWorkshopModalOpen(true);
-                          return;
-                        }
-                        const foundWs = workshopsList.find((w) => w.name === val || w.id === val);
-                        setOutwardForm({
-                          ...outwardForm,
-                          partner_name: foundWs ? foundWs.name : val,
-                          workshop_id: foundWs?.id || '',
-                          outward_to: outwardForm.outward_to || foundWs?.warehouse_name || '',
-                        });
-                      }}
-                      className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
-                    >
-                      <option value="">Select Workshop</option>
-                      {workshopsList.map((ws) => (
-                        <option key={ws.id} value={ws.name}>
-                          {ws.name} {ws.code ? `[${ws.code}]` : ''} {ws.site_name ? `• ${ws.site_name}` : ''}
-                        </option>
-                      ))}
-                      <option value="__CREATE_NEW__">+ Create New Workshop...</option>
                     </select>
                     <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
                   </div>
@@ -2585,8 +2575,15 @@ export default function TransactionsPage() {
       )}
       {/* IQC Inspection Modal */}
       {iqcModalTxn && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-md shadow-xl w-full max-w-5xl overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          data-modal-size-managed="true"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+          <div
+            className={`bg-white rounded-md shadow-xl w-full overflow-y-auto border border-slate-200 animate-in fade-in zoom-in-95 duration-150 transition-all ${
+              MODAL_SIZE_CLASSES[iqcModalSize]
+            }`}
+          >
             {/* Top Tabs Header matching reference */}
             <div className="px-6 pt-3 border-b border-slate-200 flex items-center justify-between bg-white">
               <div className="flex items-center gap-6">
@@ -2614,14 +2611,21 @@ export default function TransactionsPage() {
                   Rejection
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIqcModalTxn(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded mb-1"
-                title="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 mb-1">
+                <ModalSizeControls
+                  size={iqcModalSize}
+                  onChange={setIqcModalSize}
+                  variant="light"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIqcModalTxn(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                  title="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-4">

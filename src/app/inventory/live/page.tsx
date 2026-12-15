@@ -57,6 +57,7 @@ export default function LiveInventoryPage() {
   const canReorder = hasPermission('INVENTORY_LIVE', 'canWrite');
 
   const [stageTab, setStageTab] = useState<'RM' | 'REJECTED'>('RM');
+  const [stageCounts, setStageCounts] = useState<{ RM: number; REJECTED: number }>({ RM: 0, REJECTED: 0 });
   const [inventory, setInventory] = useState<LiveInventoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,22 +123,31 @@ export default function LiveInventoryPage() {
   const fetchInventory = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append('stage', stageTab);
+      const baseParams = new URLSearchParams();
       if (selectedWarehouse && selectedWarehouse !== 'ALL') {
-        params.append('warehouse_id', selectedWarehouse);
+        baseParams.append('warehouse_id', selectedWarehouse);
       } else if (activeSiteId && activeSiteId !== 'ALL') {
-        params.append('site_id', activeSiteId);
+        baseParams.append('site_id', activeSiteId);
       }
       if (searchQuery.trim()) {
-        params.append('q', searchQuery.trim());
+        baseParams.append('q', searchQuery.trim());
       }
 
-      const res = await fetch(`/api/v1/live-inventory?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setInventory(json.data || []);
-      }
+      const rmParams = new URLSearchParams(baseParams);
+      rmParams.append('stage', 'RM');
+      const rejParams = new URLSearchParams(baseParams);
+      rejParams.append('stage', 'REJECTED');
+
+      const [rmRes, rejRes] = await Promise.all([
+        fetch(`/api/v1/live-inventory?${rmParams.toString()}`),
+        fetch(`/api/v1/live-inventory?${rejParams.toString()}`),
+      ]);
+
+      const rmRows = rmRes.ok ? (await rmRes.json()).data || [] : [];
+      const rejRows = rejRes.ok ? (await rejRes.json()).data || [] : [];
+
+      setStageCounts({ RM: rmRows.length, REJECTED: rejRows.length });
+      setInventory(stageTab === 'RM' ? rmRows : rejRows);
     } catch (err) {
       console.error('Error fetching live inventory:', err);
     } finally {
@@ -522,12 +532,12 @@ export default function LiveInventoryPage() {
       <div className="bg-white border-b border-slate-200 px-6 flex items-center justify-between">
         <div className="flex items-center space-x-1">
           {[
-            { id: 'RM', label: 'Raw Material (RM)', countBadge: 'RM' },
-            { id: 'REJECTED', label: 'Rejected / Quarantine', countBadge: 'REJ' },
+            { id: 'RM' as const, label: 'Raw Material (RM)', count: stageCounts.RM },
+            { id: 'REJECTED' as const, label: 'Rejected / Quarantine', count: stageCounts.REJECTED },
           ].map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setStageTab(tab.id as any)}
+              onClick={() => setStageTab(tab.id)}
               className={`py-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
                 stageTab === tab.id
                   ? 'border-blue-600 text-blue-600'
@@ -535,6 +545,17 @@ export default function LiveInventoryPage() {
               }`}
             >
               <span>{tab.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  tab.id === 'REJECTED' && tab.count > 0
+                    ? 'bg-rose-100 text-rose-700'
+                    : stageTab === tab.id
+                    ? 'bg-blue-100 text-blue-700'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {tab.count}
+              </span>
             </button>
           ))}
         </div>

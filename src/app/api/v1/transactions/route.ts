@@ -1,6 +1,78 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireRole, actorName } from '@/lib/request-user';
+import { emitNotification } from '@/lib/notification-service';
+
+async function createSiteInwardAndNotify(
+  outwardTxns: Array<{
+    id: string;
+    grnNo: string | null;
+    itemId: string | null;
+    qty: number;
+    unit: string;
+    inspectedBy: string | null;
+    truckNumber: string | null;
+    invoiceNumber: string | null;
+    txnDate: Date;
+    item?: { name?: string | null; itemCode?: string | null } | null;
+  }>,
+  srcWarehouseId: string,
+  destWarehouseId: string
+) {
+  try {
+    if (!destWarehouseId || outwardTxns.length === 0) return;
+    const [destWh, srcWh] = await Promise.all([
+      prisma.warehouse.findUnique({ where: { id: destWarehouseId }, include: { site: true } }),
+      prisma.warehouse.findUnique({ where: { id: srcWarehouseId }, include: { site: true } }),
+    ]);
+    if (!destWh) return;
+
+    const srcLabel = srcWh ? `${srcWh.name}${srcWh.site?.name ? ` (${srcWh.site.name})` : ''}` : 'Central Warehouse';
+
+    for (const outTxn of outwardTxns) {
+      if (!outTxn.itemId) continue;
+      const inwardGrnNo = outTxn.grnNo
+        ? `GRN-${outTxn.grnNo.replace(/^MRN-/, '')}`
+        : `GRN-${Date.now().toString().slice(-6)}`;
+
+      const inwardTxn = await prisma.inventoryTransaction.create({
+        data: {
+          direction: 'INWARD',
+          grnNo: inwardGrnNo,
+          mrnType: 'CENTRAL_TRANSFER',
+          partnerName: srcLabel,
+          salesOrder: outTxn.grnNo || null,
+          destWarehouseId,
+          srcWarehouseId,
+          itemId: outTxn.itemId,
+          qty: outTxn.qty,
+          unit: outTxn.unit || 'Pcs',
+          inspectedBy: outTxn.inspectedBy || null,
+          truckNumber: outTxn.truckNumber || null,
+          invoiceNumber: outTxn.invoiceNumber || null,
+          status: 'PENDING',
+          txnDate: outTxn.txnDate || new Date(),
+        },
+      });
+
+      const itemDesc = outTxn.item?.itemCode
+        ? `${outTxn.item.itemCode} (${outTxn.item?.name || 'Item'})`
+        : outTxn.item?.name || 'Material';
+
+      await emitNotification(prisma, {
+        siteId: destWh.siteId,
+        type: 'SITE_INWARD_TRANSFER',
+        severity: 'INFO',
+        title: `Incoming Material from ${srcWh?.name || 'Central Store'}`,
+        message: `${srcLabel} issued ${outTxn.qty} ${outTxn.unit || 'Pcs'} of ${itemDesc} (${outTxn.grnNo || inwardGrnNo}) to ${destWh.name}. Open Inward Receipts (GRN) to approve into site stock.`,
+        docType: 'INVENTORY_TRANSACTION',
+        docId: inwardTxn.id,
+      });
+    }
+  } catch (err) {
+    console.error('Error creating site inward transfer / notification:', err);
+  }
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -334,6 +406,11 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // If Outward to a destination site warehouse, create site Inward GRN & notify that site
+      if (direction === 'OUTWARD' && dest_warehouse_id && src_warehouse_id) {
+        await createSiteInwardAndNotify(createdTxns, src_warehouse_id, dest_warehouse_id);
+      }
+
       return NextResponse.json({ data: createdTxns, count: createdTxns.length, success: true });
     }
 
@@ -411,6 +488,11 @@ export async function POST(request: NextRequest) {
         [{ itemId: item_id, qty: Number(qty) }],
         inspected_by
       );
+    }
+
+    // If Outward to a destination site warehouse, create site Inward GRN & notify that site
+    if (direction === 'OUTWARD' && dest_warehouse_id && src_warehouse_id) {
+      await createSiteInwardAndNotify([txn], src_warehouse_id, dest_warehouse_id);
     }
 
     return NextResponse.json({ data: txn, success: true });

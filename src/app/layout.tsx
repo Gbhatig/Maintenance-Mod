@@ -28,6 +28,9 @@ import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
 import SiteSelector from '@/components/SiteSelector';
 import UserProfile from '@/components/UserProfile';
+import NotificationBell from '@/components/NotificationBell';
+import GlobalModalResizer from '@/components/GlobalModalResizer';
+import GlobalSearchableSelects from '@/components/GlobalSearchableSelects';
 import PlantCalendarModal from '@/components/PlantCalendarModal';
 
 export default function RootLayout({
@@ -113,6 +116,9 @@ export default function RootLayout({
                   {/* Plant Calendar & Scheduling */}
                   <PlantCalendarModal />
 
+                  {/* Site Notifications */}
+                  <NotificationBell />
+
                   {/* Site Selector */}
                   <SiteSelector />
 
@@ -187,14 +193,6 @@ export default function RootLayout({
                         >
                           <Clock className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Plant Shifts</span>
-                        </Link>
-                        <Link
-                          href="/masters/machines"
-                          onClick={closeAllDropdowns}
-                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
-                        >
-                          <Cpu className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
-                          <span>Machines &amp; Parameters</span>
                         </Link>
                         <Link
                           href="/masters/items"
@@ -380,6 +378,8 @@ export default function RootLayout({
             <footer className="bg-white border-t border-[#E0E3E8] py-3 text-center text-xs text-slate-400">
               Manufacturing Module Masters Foundation v2.0 • Full Editability &amp; Formatting Enabled
             </footer>
+            <GlobalModalResizer />
+            <GlobalSearchableSelects />
           </SiteProvider>
         </UserProvider>
       </body>

@@ -183,6 +183,18 @@ export async function POST(
       return { txn: found, updatedTxn: updated };
     }, { timeout: 15000, maxWait: 10000 });
 
+    // Mark any site inward transfer notification for this transaction as read
+    if (txn.direction === 'INWARD' && (prisma as any).notificationLog?.updateMany) {
+      try {
+        await (prisma as any).notificationLog.updateMany({
+          where: { docType: 'INVENTORY_TRANSACTION', docId: txn.id, isRead: false },
+          data: { isRead: true },
+        });
+      } catch {
+        // Soft fail so approval never fails on notification cleanup
+      }
+    }
+
     // If the transaction was received against a Purchase Order, refresh the PO status.
     // Done after the stock transaction commits and never fails the approval (as before).
     if (txn.direction === 'INWARD' && txn.poId) {
