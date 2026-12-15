@@ -74,31 +74,62 @@ export async function GET(request: NextRequest) {
       orderBy: { txnDate: 'desc' },
     });
 
-    const data = txns.map((t) => ({
-      id: t.id,
-      direction: t.direction,
-      grn_no: t.grnNo,
-      mrn_type: t.mrnType,
-      partner_name: t.partnerName,
-      po_id: t.poId,
-      po_number: t.purchaseOrder?.poNumber || null,
-      sales_order: t.salesOrder,
-      dest_warehouse_id: t.destWarehouseId,
-      dest_warehouse_name: t.destWarehouse?.name || null,
-      src_warehouse_id: t.srcWarehouseId,
-      src_warehouse_name: t.srcWarehouse?.name || null,
-      item_id: t.itemId,
-      item_code: t.item?.itemCode || null,
-      item_name: t.item?.name || null,
-      qty: t.qty,
-      unit: t.unit,
-      inspected_by: t.inspectedBy,
-      truck_number: t.truckNumber,
-      invoice_number: t.invoiceNumber,
-      status: t.status,
-      txn_date: t.txnDate,
-      created_at: t.createdAt,
-    }));
+    const iqcMap = new Map<string, { delivered_qty: number; accepted_qty: number; rejected_qty: number }>();
+    if (txns.length > 0 && typeof (prisma as any).$queryRaw === 'function') {
+      try {
+        const iqcRows: Array<{
+          transaction_id: string;
+          delivered_qty: number | bigint;
+          accepted_qty: number | bigint;
+          rejected_qty: number | bigint;
+        }> = await (prisma as any).$queryRaw`
+          SELECT transaction_id, delivered_qty, accepted_qty, rejected_qty
+          FROM iqc_inspections
+          ORDER BY created_at ASC
+        `;
+        for (const r of iqcRows) {
+          iqcMap.set(r.transaction_id, {
+            delivered_qty: Number(r.delivered_qty ?? 0),
+            accepted_qty: Number(r.accepted_qty ?? 0),
+            rejected_qty: Number(r.rejected_qty ?? 0),
+          });
+        }
+      } catch {
+        // Ignore if table not present in test mocks
+      }
+    }
+
+    const data = txns.map((t) => {
+      const iqc = iqcMap.get(t.id);
+      return {
+        id: t.id,
+        direction: t.direction,
+        grn_no: t.grnNo,
+        mrn_type: t.mrnType,
+        partner_name: t.partnerName,
+        po_id: t.poId,
+        po_number: t.purchaseOrder?.poNumber || null,
+        sales_order: t.salesOrder,
+        dest_warehouse_id: t.destWarehouseId,
+        dest_warehouse_name: t.destWarehouse?.name || null,
+        src_warehouse_id: t.srcWarehouseId,
+        src_warehouse_name: t.srcWarehouse?.name || null,
+        item_id: t.itemId,
+        item_code: t.item?.itemCode || null,
+        item_name: t.item?.name || null,
+        qty: t.qty,
+        delivered_qty: iqc ? iqc.delivered_qty : t.qty,
+        approved_qty: iqc ? iqc.accepted_qty : t.status === 'IQC_PENDING' ? null : t.qty,
+        rejected_qty: iqc ? iqc.rejected_qty : t.status === 'IQC_PENDING' ? null : 0,
+        unit: t.unit,
+        inspected_by: t.inspectedBy,
+        truck_number: t.truckNumber,
+        invoice_number: t.invoiceNumber,
+        status: t.status,
+        txn_date: t.txnDate,
+        created_at: t.createdAt,
+      };
+    });
 
     return NextResponse.json({ data, count: data.length });
   } catch (error: any) {
@@ -189,10 +220,45 @@ export async function POST(request: NextRequest) {
       unit = 'Pcs',
       truck_number,
       invoice_number,
-      status = 'PENDING',
+      status: rawStatus,
       txn_date = new Date().toISOString(),
     } = body;
+    const status = rawStatus ?? (direction === 'INWARD' ? 'IQC_PENDING' : 'PENDING');
     const inspected_by = actorName(request, body.inspected_by);
+
+    if (direction === 'INWARD' && dest_warehouse_id) {
+      const whRows: Array<{ id: string; org_role: string; is_stock_holding: boolean | number; site_type: string | null }> =
+        await prisma.$queryRaw`
+          SELECT w.id, w.org_role, w.is_stock_holding, s.site_type
+          FROM warehouses w
+          LEFT JOIN sites s ON s.id = w.site_id
+          WHERE w.id = ${dest_warehouse_id}
+          LIMIT 1
+        `;
+      const targetWh = whRows[0];
+      if (targetWh && (targetWh.org_role === 'HQ' || !targetWh.is_stock_holding || targetWh.site_type === 'HQ')) {
+        return NextResponse.json(
+          { error: { code: 'FORBIDDEN_WAREHOUSE', message: 'HQ has no physical warehouse and cannot receive stock.' } },
+          { status: 403 }
+        );
+      }
+      if (po_id && targetWh) {
+        const centralCountRows: Array<{ cnt: bigint | number }> = await prisma.$queryRaw`
+          SELECT COUNT(*) as cnt
+          FROM warehouses w
+          LEFT JOIN sites s ON s.id = w.site_id
+          WHERE w.is_deleted = false AND (w.org_role = 'CENTRAL' OR s.site_type = 'CENTRAL')
+        `;
+        const centralCount = Number(centralCountRows[0]?.cnt ?? 0);
+        const isCentralWh = targetWh.org_role === 'CENTRAL' || targetWh.site_type === 'CENTRAL';
+        if (centralCount > 0 && !isCentralWh) {
+          return NextResponse.json(
+            { error: { code: 'CENTRAL_RECEIPT_ONLY', message: 'All vendor inward receipts must be received at the Central Warehouse.' } },
+            { status: 403 }
+          );
+        }
+      }
+    }
 
     // If items array provided (e.g. multi-line Outward Dispatch Request)
     if (Array.isArray(body.items) && body.items.length > 0) {

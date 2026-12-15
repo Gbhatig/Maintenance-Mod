@@ -97,7 +97,7 @@ export async function PUT(
         const taxAmount = taxableAmount * (gst / 100);
         const lineTotal = taxableAmount + taxAmount;
 
-        computedItemValue += baseAmount;
+        computedItemValue += taxableAmount;
         computedTaxValue += taxAmount;
 
         return {

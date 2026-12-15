@@ -7,6 +7,7 @@ import {
   Search,
   Filter,
   Download,
+  Upload,
   Plus,
   RefreshCw,
   AlertTriangle,
@@ -17,9 +18,13 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 import { useCurrentUser } from '@/context/UserContext';
+import { parseCsvText } from '@/lib/csv-parser';
 
 interface LiveInventoryItem {
   id: string;
@@ -45,11 +50,13 @@ interface LiveInventoryItem {
 
 export default function LiveInventoryPage() {
   const { activeSiteId, sites, activeWarehouseId, setActiveWarehouseId } = useSiteContext();
+  const activeSiteObj = sites.find((s: any) => s.id === activeSiteId);
+  const isHqView = (activeSiteObj as any)?.site_type === 'HQ' || (activeSiteObj as any)?.siteType === 'HQ';
   const { hasPermission } = useCurrentUser();
   const canPostStock = hasPermission('INVENTORY_LIVE', 'canPostStockMovement');
   const canReorder = hasPermission('INVENTORY_LIVE', 'canWrite');
 
-  const [stageTab, setStageTab] = useState<'RM' | 'WIP' | 'FG' | 'REJECTED'>('RM');
+  const [stageTab, setStageTab] = useState<'RM' | 'REJECTED'>('RM');
   const [inventory, setInventory] = useState<LiveInventoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,14 +82,35 @@ export default function LiveInventoryPage() {
     max_level: '' as any,
   });
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
+  const [itemModalSearch, setItemModalSearch] = useState('');
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
+  const [adjustTab, setAdjustTab] = useState<'single' | 'csv'>('single');
+  const [csvWarehouseId, setCsvWarehouseId] = useState('');
+  const [csvStage, setCsvStage] = useState('RM');
+  const [csvRows, setCsvRows] = useState<Array<{ item_code: string; item_details: string; item_group: string; current_stock: number | string; valid: boolean; note?: string }>>([]);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [submittingCsv, setSubmittingCsv] = useState(false);
 
   // Phase 2 Reorder Preview & Indent Generator Modal
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
   const [reorderLoading, setReorderLoading] = useState(false);
   const [reorderGenerating, setReorderGenerating] = useState(false);
   const [reorderSuggestions, setReorderSuggestions] = useState<any[]>([]);
+  const [showReorderOnly, setShowReorderOnly] = useState(false);
+  type QuantitySortKey = 'current_stock' | 'booked' | 'on_hand' | 'reorder_level' | 'max_level';
+  const [qtySort, setQtySort] = useState<{ key: QuantitySortKey | null; dir: 'asc' | 'desc' }>({
+    key: null,
+    dir: 'asc',
+  });
+  const toggleQtySort = (key: QuantitySortKey) => {
+    setQtySort((prev) => {
+      if (prev.key !== key) return { key, dir: 'asc' };
+      if (prev.dir === 'asc') return { key, dir: 'desc' };
+      return { key: null, dir: 'asc' };
+    });
+  };
+  const tableContainerRef = React.useRef<HTMLDivElement>(null);
 
   // Notification
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -121,7 +149,7 @@ export default function LiveInventoryPage() {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
       const [itRes, whRes] = await Promise.all([
-        fetch(`/api/v1/items?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
+        fetch(`/api/v1/items?page_size=5000${isHqView ? '&all_sites=true&compact=true' : siteQuery ? `&${siteQuery}` : ''}`),
         fetch(`/api/v1/warehouses${siteQuery ? `?${siteQuery}` : ''}`),
       ]);
       if (itRes.ok) setItemsCatalog((await itRes.json()).data || []);
@@ -131,8 +159,22 @@ export default function LiveInventoryPage() {
     }
   };
 
+  const fetchReorderSuggestions = async () => {
+    try {
+      const q = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
+      const res = await fetch(`/api/v1/stock/reorder${q}`);
+      if (res.ok) {
+        const json = await res.json();
+        setReorderSuggestions(json.data || []);
+      }
+    } catch (err) {
+      console.error('Error fetching reorder suggestions:', err);
+    }
+  };
+
   useEffect(() => {
     fetchPrerequisites();
+    fetchReorderSuggestions();
   }, [activeSiteId]);
 
   useEffect(() => {
@@ -154,7 +196,6 @@ export default function LiveInventoryPage() {
       'Current Stock',
       'Booked',
       'On Hand',
-      'Subcon Qty',
       'Reorder Level',
       'Max Level',
       'Unit',
@@ -170,7 +211,6 @@ export default function LiveInventoryPage() {
       r.current_stock,
       r.booked,
       r.on_hand,
-      r.subcon_qty,
       r.reorder_level,
       r.max_level,
       `"${r.unit}"`,
@@ -317,6 +357,17 @@ export default function LiveInventoryPage() {
   };
 
   const lowStockCount = inventory.filter((i) => i.is_reorder).length;
+  const reorderCount = reorderSuggestions.length;
+  const baseDisplayed = showReorderOnly ? inventory.filter((i) => i.is_reorder) : inventory;
+  const displayedInventory =
+    !qtySort.key
+      ? baseDisplayed
+      : [...baseDisplayed].sort((a, b) => {
+          const k = qtySort.key!;
+          const av = Number((a as any)[k] || 0);
+          const bv = Number((b as any)[k] || 0);
+          return qtySort.dir === 'asc' ? av - bv : bv - av;
+        });
 
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
@@ -344,6 +395,11 @@ export default function LiveInventoryPage() {
           <span className="text-sm font-semibold text-slate-500">Inventory</span>
           <span className="text-sm font-bold text-slate-300">|</span>
           <span className="text-base font-bold text-slate-900">Live Inventory</span>
+          {isHqView && (
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+              Central Warehouse (HQ View)
+            </span>
+          )}
           <button
             onClick={fetchInventory}
             disabled={loading}
@@ -427,9 +483,9 @@ export default function LiveInventoryPage() {
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
             <span>Reorder Check</span>
-            {lowStockCount > 0 && (
+            {reorderCount > 0 && (
               <span className="px-1.5 py-0.2 bg-amber-600 text-white rounded-full text-[10px]">
-                {lowStockCount}
+                {reorderCount}
               </span>
             )}
           </button>
@@ -462,13 +518,11 @@ export default function LiveInventoryPage() {
         </div>
       </div>
 
-      {/* Stage Tabs (RM | WIP | FG | Rejected) */}
+      {/* Stage Tabs (RM | Rejected) */}
       <div className="bg-white border-b border-slate-200 px-6 flex items-center justify-between">
         <div className="flex items-center space-x-1">
           {[
             { id: 'RM', label: 'Raw Material (RM)', countBadge: 'RM' },
-            { id: 'WIP', label: 'Work In Progress (WIP)', countBadge: 'WIP' },
-            { id: 'FG', label: 'Finished Goods (FG)', countBadge: 'FG' },
             { id: 'REJECTED', label: 'Rejected / Quarantine', countBadge: 'REJ' },
           ].map((tab) => (
             <button
@@ -485,17 +539,37 @@ export default function LiveInventoryPage() {
           ))}
         </div>
 
-        {/* Low Stock Beacon indicator */}
+        {/* Low Stock Beacon indicator (clickable filter to low-stock items) */}
         {lowStockCount > 0 && (
-          <div className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200 font-medium">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-            <span>{lowStockCount} items at or below reorder level</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setShowReorderOnly((prev) => !prev);
+              tableContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            title={
+              showReorderOnly
+                ? 'Click to show all inventory items'
+                : 'Click to filter to items at or below reorder level'
+            }
+            className={`flex items-center gap-1.5 text-xs px-3 py-1 rounded-full border font-medium transition-colors cursor-pointer ${
+              showReorderOnly
+                ? 'bg-amber-600 text-white border-amber-700 hover:bg-amber-700'
+                : 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <AlertTriangle className={`w-3.5 h-3.5 ${showReorderOnly ? 'text-white' : 'text-amber-500'}`} />
+            <span>
+              {showReorderOnly
+                ? `Showing ${lowStockCount} reorder items · Clear ×`
+                : `${lowStockCount} items at or below reorder level`}
+            </span>
+          </button>
         )}
       </div>
 
       {/* Data Table */}
-      <div className="p-6">
+      <div className="p-6" ref={tableContainerRef}>
         <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -505,25 +579,48 @@ export default function LiveInventoryPage() {
                   <th className="py-3 px-4">Item Details</th>
                   <th className="py-3 px-4">Item Group</th>
                   <th className="py-3 px-4">Warehouse</th>
-                  <th className="py-3 px-4 text-right">Current Stock</th>
-                  <th className="py-3 px-4 text-right">Booked</th>
-                  <th className="py-3 px-4 text-right">On Hand</th>
-                  <th className="py-3 px-4 text-right">Subcon Qty</th>
-                  <th className="py-3 px-4 text-right">Reorder Level</th>
-                  <th className="py-3 px-4 text-right">Max Level</th>
+                  {(
+                    [
+                      { key: 'current_stock', label: 'Current Stock' },
+                      { key: 'booked', label: 'Booked' },
+                      { key: 'on_hand', label: 'On Hand' },
+                      { key: 'reorder_level', label: 'Reorder Level' },
+                      { key: 'max_level', label: 'Max Level' },
+                    ] as const
+                  ).map(({ key, label }) => (
+                    <th key={key} className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleQtySort(key)}
+                        title={`Sort by ${label} quantity (Ascending / Descending)`}
+                        className="inline-flex items-center justify-end gap-1 hover:text-blue-700 cursor-pointer ml-auto"
+                      >
+                        <span>{label}</span>
+                        {qtySort.key === key ? (
+                          qtySort.dir === 'asc' ? (
+                            <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                      </button>
+                    </th>
+                  ))}
                   <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={11} className="py-12 text-center text-slate-400">
+                    <td colSpan={10} className="py-12 text-center text-slate-400">
                       Loading inventory records...
                     </td>
                   </tr>
-                ) : inventory.length === 0 ? (
+                ) : displayedInventory.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="py-16 text-center">
+                    <td colSpan={10} className="py-16 text-center">
                       <Package className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <div className="text-slate-500 font-semibold">No inventory records found</div>
                       <p className="text-slate-400 text-[11px] mt-0.5">
@@ -552,7 +649,7 @@ export default function LiveInventoryPage() {
                     </td>
                   </tr>
                 ) : (
-                  inventory.map((row) => (
+                  displayedInventory.map((row) => (
                     <tr
                       key={row.id}
                       className={`hover:bg-slate-50/80 transition-colors ${
@@ -575,7 +672,6 @@ export default function LiveInventoryPage() {
                       </td>
                       <td className="py-3 px-4 text-right font-mono text-slate-600">{row.booked}</td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{row.on_hand}</td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-600">{row.subcon_qty}</td>
                       <td className="py-3 px-4 text-right font-mono text-slate-500">{row.reorder_level}</td>
                       <td className="py-3 px-4 text-right font-mono text-slate-500">{row.max_level}</td>
                       <td className="py-3 px-4 text-center">
@@ -615,15 +711,246 @@ export default function LiveInventoryPage() {
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
-              <h3 className="text-base font-bold text-slate-900">Add / Adjust Inventory Stock</h3>
+              <div className="flex items-center gap-3">
+                <h3 className="text-base font-bold text-slate-900">Add / Adjust Inventory Stock</h3>
+                <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustTab('single')}
+                    className={`px-2.5 py-1 rounded transition-colors ${
+                      adjustTab === 'single' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Single Item
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdjustTab('csv');
+                      if (!csvWarehouseId) {
+                        setCsvWarehouseId(
+                          selectedWarehouse && selectedWarehouse !== 'ALL'
+                            ? selectedWarehouse
+                            : warehousesList[0]?.id || ''
+                        );
+                      }
+                      setCsvStage(stageTab || 'RM');
+                    }}
+                    className={`px-2.5 py-1 rounded transition-colors flex items-center gap-1 ${
+                      adjustTab === 'csv' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>Upload CSV</span>
+                  </button>
+                </div>
+              </div>
               <button onClick={() => setIsAdjustModalOpen(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {adjustTab === 'csv' ? (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Target Warehouse *</label>
+                    <select
+                      value={csvWarehouseId}
+                      onChange={(e) => setCsvWarehouseId(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                    >
+                      <option value="">Select Warehouse</option>
+                      {warehousesList.map((wh) => (
+                        <option key={wh.id} value={wh.id}>
+                          {wh.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Stage *</label>
+                    <select
+                      value={csvStage}
+                      onChange={(e) => setCsvStage(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-semibold"
+                    >
+                      <option value="RM">Raw Material (RM)</option>
+                      <option value="REJECTED">Rejected / Quarantine</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="border-2 border-dashed border-slate-300 rounded-lg p-4 bg-slate-50 text-center space-y-2">
+                  <Upload className="w-6 h-6 text-blue-600 mx-auto" />
+                  <div className="font-semibold text-slate-700">
+                    {csvFileName ? `Loaded: ${csvFileName}` : 'Upload Stock Adjustment CSV'}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Required columns: <span className="font-mono font-semibold">Item Code, Item Details, Item Group, Current Stock</span>
+                  </p>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <label className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold cursor-pointer">
+                      <span>Choose CSV File</span>
+                      <input
+                        type="file"
+                        accept=".csv"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setCsvFileName(file.name);
+                          const text = await file.text();
+                          const { rows } = parseCsvText(text);
+                          const catalogCodes = new Set(
+                            itemsCatalog.map((i) => String(i.item_code || '').trim().toLowerCase())
+                          );
+                          const parsed = rows.map((r) => {
+                            const code = String(r['Item Code'] || r['item_code'] || '').trim();
+                            const details = String(r['Item Details'] || r['item_details'] || r['Item Name'] || '').trim();
+                            const grp = String(r['Item Group'] || r['item_group'] || '').trim();
+                            const rawQty = String(r['Current Stock'] ?? r['current_stock'] ?? '').trim();
+                            const qty = Number(rawQty);
+                            const matched = code !== '' && catalogCodes.has(code.toLowerCase());
+                            const validQty = rawQty !== '' && Number.isFinite(qty) && qty >= 0;
+                            return {
+                              item_code: code,
+                              item_details: details,
+                              item_group: grp,
+                              current_stock: validQty ? qty : rawQty,
+                              valid: matched && validQty,
+                              note: !matched ? 'Item code not found' : !validQty ? 'Invalid quantity' : 'Ready',
+                            };
+                          });
+                          setCsvRows(parsed);
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sample = 'Item Code,Item Details,Item Group,Current Stock\nITM-0001,Sample Item,Raw Material,100\n';
+                        const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'live_inventory_adjust_sample.csv';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      }}
+                      className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 rounded font-semibold inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Sample CSV</span>
+                    </button>
+                  </div>
+                </div>
+
+                {csvRows.length > 0 && (
+                  <div className="border border-slate-200 rounded max-h-48 overflow-y-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-100 text-slate-700 font-semibold sticky top-0">
+                        <tr>
+                          <th className="p-2">Item Code</th>
+                          <th className="p-2">Item Details</th>
+                          <th className="p-2">Item Group</th>
+                          <th className="p-2 text-right">Current Stock</th>
+                          <th className="p-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {csvRows.map((r, i) => (
+                          <tr key={i} className={r.valid ? 'bg-white' : 'bg-rose-50/60'}>
+                            <td className="p-2 font-mono font-semibold">{r.item_code || '-'}</td>
+                            <td className="p-2">{r.item_details || '-'}</td>
+                            <td className="p-2">{r.item_group || '-'}</td>
+                            <td className="p-2 text-right font-mono">{r.current_stock}</td>
+                            <td className={`p-2 font-semibold ${r.valid ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              {r.note}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setIsAdjustModalOpen(false)}
+                    className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingCsv || !csvWarehouseId || csvRows.filter((r) => r.valid).length === 0}
+                    onClick={async () => {
+                      setSubmittingCsv(true);
+                      try {
+                        const validRows = csvRows
+                          .filter((r) => r.valid)
+                          .map((r) => ({ item_code: r.item_code, current_stock: Number(r.current_stock) }));
+                        const res = await fetch('/api/v1/live-inventory/bulk-adjust', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            warehouse_id: csvWarehouseId,
+                            stage: csvStage,
+                            rows: validRows,
+                          }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error?.message || 'Bulk CSV adjustment failed');
+                        showNotification(data.message || 'Bulk stock adjustment applied!');
+                        setIsAdjustModalOpen(false);
+                        setCsvRows([]);
+                        setCsvFileName('');
+                        fetchInventory();
+                      } catch (err: any) {
+                        showNotification(err.message, 'error');
+                      } finally {
+                        setSubmittingCsv(false);
+                      }
+                    }}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold rounded shadow-2xs"
+                  >
+                    {submittingCsv ? 'Applying...' : `Apply CSV (${csvRows.filter((r) => r.valid).length})`}
+                  </button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleSaveStock} className="space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Select Item *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-slate-700">Select Item *</label>
+                  <span className="text-[11px] text-slate-400">
+                    {
+                      itemsCatalog.filter((i) => {
+                        const q = itemModalSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          (i.item_code || '').toLowerCase().includes(q) ||
+                          (i.name || '').toLowerCase().includes(q)
+                        );
+                      }).length
+                    }{' '}
+                    of {itemsCatalog.length} items
+                  </span>
+                </div>
+                <div className="relative mb-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Filter items by code or name..."
+                    value={itemModalSearch}
+                    onChange={(e) => setItemModalSearch(e.target.value)}
+                    className="w-full h-8 pl-8 pr-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
+                  />
+                </div>
                 <select
                   required
                   value={adjustFormData.item_id}
@@ -631,11 +958,21 @@ export default function LiveInventoryPage() {
                   className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="">Select Item...</option>
-                  {itemsCatalog.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.item_code} - {i.name}
-                    </option>
-                  ))}
+                  {itemsCatalog
+                    .filter((i) => {
+                      if (i.id === adjustFormData.item_id) return true;
+                      const q = itemModalSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (i.item_code || '').toLowerCase().includes(q) ||
+                        (i.name || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.item_code} - {i.name}
+                      </option>
+                    ))}
                 </select>
               </div>
 
@@ -750,6 +1087,7 @@ export default function LiveInventoryPage() {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

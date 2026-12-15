@@ -37,6 +37,8 @@ export async function PUT(
       name,
       code,
       type,
+      org_role,
+      is_stock_holding,
       linked_partners,
       mrn_to_issue,
       rack_tracking,
@@ -54,6 +56,20 @@ export async function PUT(
     if (name !== undefined) dataToUpdate.name = name.trim();
     if (code !== undefined) dataToUpdate.code = code ? code.trim() : null;
     if (type !== undefined) dataToUpdate.type = type.trim();
+    if (org_role !== undefined) {
+      const normalizedOrgRole = ['HQ', 'CENTRAL', 'SUB_WAREHOUSE'].includes(org_role)
+        ? org_role
+        : 'SUB_WAREHOUSE';
+      dataToUpdate.orgRole = normalizedOrgRole;
+      dataToUpdate.isStockHolding =
+        normalizedOrgRole === 'HQ'
+          ? false
+          : is_stock_holding !== undefined
+            ? Boolean(is_stock_holding)
+            : true;
+    } else if (is_stock_holding !== undefined) {
+      dataToUpdate.isStockHolding = Boolean(is_stock_holding);
+    }
     if (linked_partners !== undefined) {
       dataToUpdate.linkedPartners = typeof linked_partners === 'object' ? JSON.stringify(linked_partners) : linked_partners || null;
     }

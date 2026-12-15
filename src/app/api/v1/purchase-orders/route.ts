@@ -30,17 +30,20 @@ export async function GET(request: NextRequest) {
       andClauses.push({ status });
     }
 
-    // Check if the requested siteId is a Global Site
+    // Check if the requested siteId is HQ, Central, or Global Site
     let isGlobalSite = false;
     if (siteId && siteId !== 'ALL') {
-      const siteRec = await prisma.site.findUnique({
-        where: { id: siteId },
-        select: { id: true, isGlobal: true },
-      });
-      isGlobalSite = Boolean(siteRec?.isGlobal);
+      const siteRows: Array<{ id: string; is_global: boolean | number; site_type: string }> =
+        await prisma.$queryRaw`
+          SELECT id, is_global, site_type FROM sites WHERE id = ${siteId} LIMIT 1
+        `;
+      const siteRec = siteRows[0];
+      isGlobalSite = Boolean(
+        siteRec && (siteRec.is_global || siteRec.site_type === 'HQ' || siteRec.site_type === 'CENTRAL')
+      );
 
-      // If it is NOT global site, filter strictly by this sub site.
-      // If it IS global site, show all purchase orders across all plants for central control.
+      // If it is NOT HQ/Central/Global site, filter strictly by this sub site.
+      // Otherwise show all purchase orders across all plants for central control.
       if (!isGlobalSite) {
         andClauses.push({ siteId });
       }
@@ -254,6 +257,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const hqRows: Array<{ id: string }> = await prisma.$queryRaw`
+      SELECT id FROM sites WHERE site_type = 'HQ' AND is_deleted = false LIMIT 1
+    `;
+    const hqSite = hqRows[0] || null;
+    const callerSiteId = body.caller_site_id || body.active_site_id;
+    if (hqSite && callerSiteId && callerSiteId !== 'ALL' && callerSiteId !== hqSite.id) {
+      return NextResponse.json(
+        { error: { code: 'HQ_ONLY', message: 'Only Headquarters (HQ) can create Purchase Orders.' } },
+        { status: 403 }
+      );
+    }
+
     if (!vendor_id) {
       return NextResponse.json(
         { error: { code: 'VALIDATION_ERROR', message: 'Vendor selection is required' } },
@@ -347,7 +362,7 @@ export async function POST(request: NextRequest) {
       const taxAmount = taxableAmount * (gst / 100);
       const lineTotal = taxableAmount + taxAmount;
 
-      computedItemValue += isNaN(baseAmount) ? 0 : baseAmount;
+      computedItemValue += isNaN(taxableAmount) ? 0 : taxableAmount;
       computedTaxValue += isNaN(taxAmount) ? 0 : taxAmount;
 
       return {

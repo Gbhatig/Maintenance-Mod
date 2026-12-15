@@ -93,6 +93,17 @@ export default function EmployeeIamDrawer({
   const toggleFlag = (moduleKey: ErpModuleKey, cap: PermissionCapability) => {
     setMatrix((prev) => {
       const current = prev[moduleKey] || emptyPermissionFlags();
+      if (cap === 'canAccess') {
+        const nextVal = !current.canAccess;
+        const allToggled = { ...current };
+        for (const c of PERMISSION_CAPABILITIES) {
+          allToggled[c.key] = nextVal;
+        }
+        return {
+          ...prev,
+          [moduleKey]: allToggled,
+        };
+      }
       return {
         ...prev,
         [moduleKey]: {

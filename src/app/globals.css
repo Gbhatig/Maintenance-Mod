@@ -90,29 +90,47 @@ input[type='number'] {
 
 /* Print Styles */
 @media print {
-  body {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  html, body {
     background: white !important;
     color: black !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
-  body * {
-    visibility: hidden;
+  body > *:not(#po-print-portal) {
+    display: none !important;
   }
-  #po-print-area, #po-print-area * {
-    visibility: visible;
+  #po-print-portal {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: white !important;
   }
   #po-print-area {
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: static !important;
     width: 100% !important;
     max-width: 100% !important;
     height: auto !important;
+    overflow: visible !important;
     margin: 0 !important;
-    padding: 24px !important;
+    padding: 0 !important;
     background: white !important;
     color: black !important;
     box-shadow: none !important;
     border: none !important;
+    display: block !important;
+  }
+  .po-print-body {
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
   }
   .no-print {
     display: none !important;

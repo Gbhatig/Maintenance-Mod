@@ -8,6 +8,7 @@ export interface Column<T> {
   header: string;
   render?: (row: T) => React.ReactNode;
   searchable?: boolean;
+  getSearchValue?: (row: T) => string;
 }
 
 interface DataGridProps<T> {
@@ -21,6 +22,7 @@ interface DataGridProps<T> {
   onDelete?: (row: T) => void;
   onEdit?: (row: T) => void;
   loading?: boolean;
+  showSortIcons?: boolean;
 }
 
 export default function DataGrid<T extends { id: string }>({
@@ -34,6 +36,7 @@ export default function DataGrid<T extends { id: string }>({
   onDelete,
   onEdit,
   loading = false,
+  showSortIcons = true,
 }: DataGridProps<T>) {
   const [columnSearches, setColumnSearches] = useState<Record<string, string>>({});
 
@@ -41,10 +44,35 @@ export default function DataGrid<T extends { id: string }>({
     setColumnSearches((prev) => ({ ...prev, [key]: val }));
     if (onSearchChange) {
       onSearchChange(key, val);
+    } else if (page !== 1) {
+      onPageChange(1);
     }
   };
 
-  const totalPages = Math.ceil(totalRecords / pageSize) || 1;
+  const activeLocalEntries = !onSearchChange
+    ? Object.entries(columnSearches).filter(([, v]) => v.trim() !== '')
+    : [];
+
+  const displayData =
+    activeLocalEntries.length > 0
+      ? data.filter((row) =>
+          activeLocalEntries.every(([key, rawQ]) => {
+            const q = rawQ.trim().toLowerCase();
+            const col = columns.find((c) => c.key === key);
+            const rawVal = col?.getSearchValue ? col.getSearchValue(row) : (row as any)[key];
+            const strVal =
+              rawVal === null || rawVal === undefined
+                ? ''
+                : typeof rawVal === 'object'
+                  ? JSON.stringify(rawVal)
+                  : String(rawVal);
+            return strVal.toLowerCase().includes(q);
+          })
+        )
+      : data;
+
+  const displayTotal = activeLocalEntries.length > 0 ? displayData.length : totalRecords;
+  const totalPages = Math.ceil(displayTotal / pageSize) || 1;
 
   return (
     <div className="bg-white border border-[#E0E3E8] rounded-[6px] shadow-sm flex flex-col overflow-hidden text-slate-800">
@@ -57,7 +85,7 @@ export default function DataGrid<T extends { id: string }>({
                 <th key={col.key} className="px-4 py-3 border-r border-[#3b49a2] whitespace-nowrap">
                   <div className="flex items-center justify-between">
                     <span>{col.header}</span>
-                    <ArrowUpDown className="w-3.5 h-3.5 opacity-60 ml-1" />
+                    {showSortIcons && <ArrowUpDown className="w-3.5 h-3.5 opacity-60 ml-1" />}
                   </div>
                 </th>
               ))}
@@ -93,14 +121,14 @@ export default function DataGrid<T extends { id: string }>({
                   Loading data...
                 </td>
               </tr>
-            ) : data.length === 0 ? (
+            ) : displayData.length === 0 ? (
               <tr>
                 <td colSpan={columns.length + (onEdit || onDelete ? 1 : 0)} className="py-8 text-center text-slate-400 italic">
                   No records found.
                 </td>
               </tr>
             ) : (
-              data.map((row, idx) => (
+              displayData.map((row, idx) => (
                 <tr
                   key={row.id}
                   className={`hover:bg-blue-50/50 transition-colors ${
@@ -144,9 +172,9 @@ export default function DataGrid<T extends { id: string }>({
       {/* Pagination Footer */}
       <div className="flex items-center justify-between px-4 py-3 bg-[#F5F7FB] border-t border-[#E0E3E8] text-xs text-slate-600">
         <div>
-          Showing <span className="font-semibold">{data.length > 0 ? (page - 1) * pageSize + 1 : 0}</span> to{' '}
-          <span className="font-semibold">{Math.min(page * pageSize, totalRecords)}</span> of{' '}
-          <span className="font-semibold">{totalRecords}</span> entries
+          Showing <span className="font-semibold">{displayData.length > 0 ? (page - 1) * pageSize + 1 : 0}</span> to{' '}
+          <span className="font-semibold">{Math.min(page * pageSize, displayTotal)}</span> of{' '}
+          <span className="font-semibold">{displayTotal}</span> entries
         </div>
 
         <div className="flex items-center space-x-2">

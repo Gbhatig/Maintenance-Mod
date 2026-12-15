@@ -8,7 +8,22 @@ export async function GET(request: NextRequest) {
     const siteId = searchParams.get('site_id');
 
     const where: any = { isDeleted: false };
-    if (siteId && siteId !== 'ALL') where.siteId = siteId;
+    if (siteId && siteId !== 'ALL') {
+      const siteRows: Array<{ site_type: string }> = await prisma.$queryRaw`
+        SELECT site_type FROM sites WHERE id = ${siteId} LIMIT 1
+      `;
+      if (siteRows[0]?.site_type === 'HQ') {
+        const centralWhRows: Array<{ id: string }> = await prisma.$queryRaw`
+          SELECT w.id
+          FROM warehouses w
+          LEFT JOIN sites s ON s.id = w.site_id
+          WHERE w.is_deleted = false AND (w.org_role = 'CENTRAL' OR s.site_type = 'CENTRAL')
+        `;
+        where.id = { in: centralWhRows.length > 0 ? centralWhRows.map((r) => r.id) : ['__NONE__'] };
+      } else {
+        where.siteId = siteId;
+      }
+    }
 
     const warehouses = await prisma.warehouse.findMany({
       where,
@@ -35,6 +50,8 @@ export async function POST(request: NextRequest) {
       name,
       code,
       type,
+      org_role,
+      is_stock_holding = true,
       linked_partners,
       mrn_to_issue = false,
       rack_tracking = false,
@@ -55,12 +72,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const parentSiteRows: Array<{ id: string; site_type: string }> = await prisma.$queryRaw`
+      SELECT id, site_type FROM sites WHERE id = ${site_id} LIMIT 1
+    `;
+    const parentSite = parentSiteRows[0];
+    if (parentSite?.site_type === 'HQ') {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'HQ_NO_WAREHOUSE',
+            message: 'HQ is a non-stock-holding headquarters and cannot have a physical warehouse.',
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    const defaultOrgRole = parentSite?.site_type === 'CENTRAL' ? 'CENTRAL' : 'SUB_WAREHOUSE';
+    const resolvedOrgRoleInput = org_role || defaultOrgRole;
+    const normalizedOrgRole = ['HQ', 'CENTRAL', 'SUB_WAREHOUSE'].includes(resolvedOrgRoleInput)
+      ? resolvedOrgRoleInput
+      : defaultOrgRole;
+    const effectiveStockHolding = normalizedOrgRole === 'HQ' ? false : Boolean(is_stock_holding);
+
     const warehouse = await prisma.warehouse.create({
       data: {
         siteId: site_id,
         name: name.trim(),
         code: code ? code.trim() : null,
         type,
+        orgRole: normalizedOrgRole,
+        isStockHolding: effectiveStockHolding,
         linkedPartners: typeof linked_partners === 'object' ? JSON.stringify(linked_partners) : linked_partners || null,
         mrnToIssue: Boolean(mrn_to_issue),
         rackTracking: Boolean(rack_tracking),

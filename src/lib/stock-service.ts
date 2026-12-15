@@ -29,7 +29,9 @@ export type MovementType =
   | 'CONVERSION_OUT'
   | 'CONVERSION_IN'
   | 'CUTTING_CONSUME'
-  | 'CUTTING_OFFCUT';
+  | 'CUTTING_OFFCUT'
+  | 'INSPECTION_RELEASE'
+  | 'REVERSAL';
 
 export type RefType =
   | 'INVENTORY_TRANSACTION'
@@ -38,7 +40,9 @@ export type RefType =
   | 'LIVE_INVENTORY'
   | 'VENDOR_RETURN'
   | 'MATERIAL_CONVERSION'
-  | 'CUTTING_PLAN';
+  | 'CUTTING_PLAN'
+  | 'QUALITY_INSPECTION'
+  | 'STOCK_REVERSAL';
 
 /**
  * When STOCK_HONOR_RESERVATIONS=true, stock that is reserved (live_inventory.booked)
@@ -157,6 +161,22 @@ export async function postMovement(tx: Tx, m: MovementInput) {
   const qty = round4(m.qtyChange);
   if (!Number.isFinite(qty) || qty === 0) {
     throw new StockError('INVALID_QUANTITY', 'Quantity change must be a non-zero number');
+  }
+
+  // HQ / non-stock-holding warehouse guard
+  const whClient = (tx as any).warehouse;
+  if (whClient?.findUnique) {
+    const wh = await whClient.findUnique({
+      where: { id: m.warehouseId },
+      select: { id: true, orgRole: true, isStockHolding: true },
+    });
+    if (wh && (wh.isStockHolding === false || wh.orgRole === 'HQ')) {
+      throw new StockError(
+        'FORBIDDEN_WAREHOUSE',
+        'HQ / non-stock-holding warehouses cannot hold or modify physical stock',
+        403
+      );
+    }
   }
 
   const where = {
@@ -316,4 +336,130 @@ export async function claimPosting(tx: Tx, refType: string, refId: string) {
     }
     throw err;
   }
+}
+
+/**
+ * Reverse a previously posted StockLedger entry by writing an equal-and-opposite
+ * REVERSAL movement. The original ledger row remains immutable, and idempotency
+ * prevents reversing the same ledger entry twice.
+ */
+export async function reverseMovement(
+  tx: Tx,
+  input: { ledgerId: string; actor?: string; reason?: string }
+) {
+  const orig = await tx.stockLedger.findUnique({ where: { id: input.ledgerId } });
+  if (!orig) {
+    throw new StockError('LEDGER_NOT_FOUND', 'Original stock ledger entry not found', 404);
+  }
+
+  await claimPosting(tx, 'STOCK_REVERSAL', input.ledgerId);
+
+  return postMovement(tx, {
+    itemId: orig.itemId,
+    warehouseId: orig.warehouseId,
+    stage: orig.stage,
+    qtyChange: round4(-Number(orig.qtyChange)),
+    movementType: 'REVERSAL',
+    refType: 'STOCK_REVERSAL',
+    refId: orig.id,
+    refNo: orig.refNo ?? undefined,
+    actor: input.actor || 'System',
+    reason: input.reason || `Reversal of ledger ${orig.id}`,
+  });
+}
+
+export interface StockDiscrepancy {
+  itemId: string;
+  warehouseId: string;
+  stage: string;
+  ledgerBalance: number;
+  inventoryBalance: number;
+  variance: number;
+}
+
+/**
+ * Compare summed StockLedger movements against stored LiveInventory.currentStock
+ * to detect any out-of-sync balances.
+ */
+export async function reconcileStock(
+  client: any,
+  opts: { warehouseId?: string } = {}
+): Promise<{
+  checkedCount: number;
+  mismatchCount: number;
+  discrepancies: StockDiscrepancy[];
+}> {
+  const where: any = {};
+  if (opts.warehouseId && opts.warehouseId !== 'ALL') {
+    where.warehouseId = opts.warehouseId;
+  }
+
+  const [ledgerRows, invRows] = await Promise.all([
+    client.stockLedger.findMany({
+      where,
+      select: { itemId: true, warehouseId: true, stage: true, qtyChange: true },
+    }),
+    client.liveInventory.findMany({
+      where,
+      select: { itemId: true, warehouseId: true, stage: true, currentStock: true },
+    }),
+  ]);
+
+  const keyOf = (itemId: string, warehouseId: string, stage: string) =>
+    `${itemId}|${warehouseId}|${stage}`;
+
+  const ledgerMap = new Map<string, { itemId: string; warehouseId: string; stage: string; sum: number }>();
+  for (const row of ledgerRows) {
+    const k = keyOf(row.itemId, row.warehouseId, row.stage);
+    const existing = ledgerMap.get(k);
+    if (existing) {
+      existing.sum = round4(existing.sum + Number(row.qtyChange || 0));
+    } else {
+      ledgerMap.set(k, {
+        itemId: row.itemId,
+        warehouseId: row.warehouseId,
+        stage: row.stage,
+        sum: round4(Number(row.qtyChange || 0)),
+      });
+    }
+  }
+
+  const invMap = new Map<string, { itemId: string; warehouseId: string; stage: string; qty: number }>();
+  for (const row of invRows) {
+    const k = keyOf(row.itemId, row.warehouseId, row.stage);
+    invMap.set(k, {
+      itemId: row.itemId,
+      warehouseId: row.warehouseId,
+      stage: row.stage,
+      qty: round4(Number(row.currentStock || 0)),
+    });
+  }
+
+  const allKeys = Array.from(new Set<string>(Array.from(ledgerMap.keys()).concat(Array.from(invMap.keys()))));
+  const discrepancies: StockDiscrepancy[] = [];
+
+  for (const k of allKeys) {
+    const l = ledgerMap.get(k);
+    const inv = invMap.get(k);
+    const ledgerBalance = l?.sum ?? 0;
+    const inventoryBalance = inv?.qty ?? 0;
+    const variance = round4(inventoryBalance - ledgerBalance);
+    if (Math.abs(variance) > 0.0001) {
+      const ref = l || inv!;
+      discrepancies.push({
+        itemId: ref.itemId,
+        warehouseId: ref.warehouseId,
+        stage: ref.stage,
+        ledgerBalance,
+        inventoryBalance,
+        variance,
+      });
+    }
+  }
+
+  return {
+    checkedCount: allKeys.length,
+    mismatchCount: discrepancies.length,
+    discrepancies,
+  };
 }

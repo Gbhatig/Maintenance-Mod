@@ -61,12 +61,25 @@ export async function POST(request: NextRequest) {
       warehouse_ids,
     } = body || {};
 
-    if (!name?.trim() || !site_id || !department?.trim() || !role_template_code) {
+    const trimmedMobile = mobile ? String(mobile).trim() : '';
+    if (!name?.trim() || !trimmedMobile || !site_id || !department?.trim() || !role_template_code) {
       return NextResponse.json(
         {
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'name, site_id, department, and role_template_code are required.',
+            message: 'name, mobile, site_id, department, and role_template_code are required.',
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!/^\d{10}$/.test(trimmedMobile)) {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Mobile Number must be exactly 10 digits.',
           },
         },
         { status: 400 }
@@ -76,7 +89,7 @@ export async function POST(request: NextRequest) {
     const result = await createAndProvisionEmployee(prisma, {
       name: name.trim(),
       email: email || null,
-      mobile: mobile || null,
+      mobile: trimmedMobile,
       siteId: site_id,
       department: department.trim(),
       departmentId: department_id || null,

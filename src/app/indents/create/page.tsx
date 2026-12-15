@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { COMMON_UNITS } from '@/lib/units';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -43,30 +44,6 @@ interface IndentRow {
   unit_primary: string;
   remarks: string;
 }
-
-const COMMON_UNITS = [
-  'Kg',
-  'Pcs',
-  'Nos',
-  'Ton',
-  'Meter',
-  'Ltr',
-  'Box',
-  'Bundle',
-  'Pack',
-  'Set',
-  'Roll',
-  'Pair',
-  'Dozen',
-  'Gram',
-  'Sq.Ft',
-  'Sq.M',
-  'Cu.M',
-  'Drum',
-  'Bag',
-  'Sheet',
-  'Length',
-];
 
 const getUnitOptions = (currentVal?: string) => {
   if (currentVal && !COMMON_UNITS.includes(currentVal)) {

@@ -25,9 +25,11 @@ export async function PUT(
     if (!department_id) fieldsErr.department_id = 'Department is required';
     if (!role_id) fieldsErr.role_id = 'Role is required';
 
-    if (!mobile && !email) {
-      fieldsErr.mobile = 'Either mobile or email is required';
-      fieldsErr.email = 'Either mobile or email is required';
+    const trimmedMobile = mobile ? String(mobile).trim() : '';
+    if (!trimmedMobile) {
+      fieldsErr.mobile = 'Mobile Number is required';
+    } else if (!/^\d{10}$/.test(trimmedMobile)) {
+      fieldsErr.mobile = 'Mobile Number must be exactly 10 digits';
     }
 
     if (!Array.isArray(site_ids) || site_ids.length === 0) {
@@ -55,7 +57,7 @@ export async function PUT(
       where: { id },
       data: {
         name: name.trim(),
-        mobile: mobile || null,
+        mobile: trimmedMobile,
         email: email || null,
         departmentId: department_id,
         roleId: role_id,

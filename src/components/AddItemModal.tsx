@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { COMMON_UNITS } from '@/lib/units';
 import { X, Upload, Link as LinkIcon, Trash2, Plus, RefreshCw, ChevronLeft } from 'lucide-react';
 
 interface AddItemModalProps {
@@ -9,30 +10,6 @@ interface AddItemModalProps {
   onSuccess: (createdItems: any[]) => void;
   siteId?: string | null;
 }
-
-const COMMON_UNITS = [
-  'Pcs',
-  'Nos',
-  'Kg',
-  'Ton',
-  'Meter',
-  'Ltr',
-  'Box',
-  'Bundle',
-  'Pack',
-  'Set',
-  'Roll',
-  'Pair',
-  'Dozen',
-  'Gram',
-  'Sq.Ft',
-  'Sq.M',
-  'Cu.M',
-  'Drum',
-  'Bag',
-  'Sheet',
-  'Length',
-];
 
 export default function AddItemModal({ isOpen, onClose, onSuccess, siteId }: AddItemModalProps) {
   const [mode, setMode] = useState<'single' | 'bulk'>('single');
@@ -263,9 +240,9 @@ export default function AddItemModal({ isOpen, onClose, onSuccess, siteId }: Add
   };
 
   return (
-    <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
       <div
-        className={`bg-white rounded-xl shadow-2xl w-full border border-slate-200 overflow-hidden transition-all duration-200 ${
+        className={`bg-white rounded-xl shadow-2xl w-full max-h-[90vh] overflow-y-auto border border-slate-200 transition-all duration-200 ${
           mode === 'bulk' ? 'max-w-5xl' : 'max-w-3xl'
         }`}
       >

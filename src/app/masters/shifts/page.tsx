@@ -188,10 +188,16 @@ export default function ShiftsMasterPage() {
 
   const columns: Column<Shift>[] = [
     { key: 'name', header: 'Shift Name', render: (r) => <span className="font-bold text-[#2E3A87]">{r.name}</span> },
-    { key: 'site', header: 'Site', render: (r) => r.site?.name || 'N/A' },
+    {
+      key: 'site',
+      header: 'Site',
+      getSearchValue: (r) => r.site?.name || 'N/A',
+      render: (r) => r.site?.name || 'N/A',
+    },
     {
       key: 'timing',
       header: 'Shift Timing',
+      getSearchValue: (r) => `${r.start_time} ${r.end_time}`,
       render: (r) => (
         <div className="font-mono text-xs font-semibold text-slate-800">
           {r.start_time} — {r.end_time}
@@ -201,6 +207,7 @@ export default function ShiftsMasterPage() {
     {
       key: 'type',
       header: 'Shift Type',
+      getSearchValue: (r) => (r.is_overnight ? 'Overnight' : 'Day'),
       render: (r) => (
         <span
           className={`px-2.5 py-0.5 rounded-[4px] text-[10px] font-bold flex items-center space-x-1 w-max ${
@@ -215,6 +222,8 @@ export default function ShiftsMasterPage() {
     {
       key: 'duration',
       header: 'Gross / Net Duration',
+      getSearchValue: (r) =>
+        `${(r.gross_minutes / 60).toFixed(1)}h ${(r.net_minutes / 60).toFixed(1)}h ${r.break_minutes}m`,
       render: (r) => (
         <div className="text-[11px] text-slate-600">
           <span>Gross: <strong>{(r.gross_minutes / 60).toFixed(1)}h</strong></span> |{' '}
@@ -225,6 +234,7 @@ export default function ShiftsMasterPage() {
     {
       key: 'working_days',
       header: 'Working Days',
+      getSearchValue: (r) => r.working_days.map((d) => dayNames[d] || '').join(' '),
       render: (r) => (
         <div className="flex items-center space-x-1">
           {dayNames.map((d, i) => (
@@ -316,6 +326,7 @@ export default function ShiftsMasterPage() {
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   >
                     <option value="">Select Plant Site...</option>
+                    {!editingShiftId && <option value="ALL">All Sites</option>}
                     {sites.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.code})

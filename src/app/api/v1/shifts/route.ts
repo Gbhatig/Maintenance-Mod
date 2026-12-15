@@ -116,6 +116,45 @@ export async function POST(request: NextRequest) {
 
     const netMinutes = grossMinutes - bMins;
 
+    if (site_id === 'ALL') {
+      const activeSites = await prisma.site.findMany({
+        where: { isDeleted: false },
+        select: { id: true },
+      });
+      if (activeSites.length === 0) {
+        return NextResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: 'No active sites found.' } },
+          { status: 400 }
+        );
+      }
+
+      const createdShifts = await prisma.$transaction(
+        activeSites.map((s) =>
+          prisma.shift.create({
+            data: {
+              siteId: s.id,
+              name: name.trim(),
+              startTime: start_time,
+              endTime: end_time,
+              isOvernight,
+              breakMinutes: bMins,
+              grossMinutes,
+              netMinutes,
+              workingDays: {
+                create: working_days.map((day: number) => ({ dayOfWeek: day })),
+              },
+            },
+            include: {
+              site: true,
+              workingDays: true,
+            },
+          })
+        )
+      );
+
+      return NextResponse.json({ data: createdShifts, count: createdShifts.length }, { status: 201 });
+    }
+
     const shift = await prisma.shift.create({
       data: {
         siteId: site_id,

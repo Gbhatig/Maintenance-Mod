@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   Gauge,
   Truck,
+  ShieldCheck,
 } from 'lucide-react';
 import { SiteProvider } from '@/context/SiteContext';
 import { UserProvider } from '@/context/UserContext';
@@ -219,6 +220,14 @@ export default function RootLayout({
                         >
                           <Gauge className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
                           <span>Vehicle Item Life &amp; Failures</span>
+                        </Link>
+                        <Link
+                          href="/masters/quality"
+                          onClick={closeAllDropdowns}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <ShieldCheck className="w-4 h-4 text-emerald-300 group-hover:text-emerald-200 flex-shrink-0" />
+                          <span>Quality</span>
                         </Link>
                       </div>
                     )}

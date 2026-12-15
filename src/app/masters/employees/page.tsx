@@ -64,6 +64,8 @@ export default function EmployeesMasterPage() {
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [loading, setLoading] = useState(false);
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  const hasActiveColumnFilter = Object.values(columnFilters).some((v) => v.trim() !== '');
 
   // Lookup Masters
   const [departments, setDepartments] = useState<any[]>([]);
@@ -134,9 +136,11 @@ export default function EmployeesMasterPage() {
   const fetchEmployees = async () => {
     setLoading(true);
     try {
+      const reqPage = hasActiveColumnFilter ? 1 : page;
+      const reqSize = hasActiveColumnFilter ? 500 : pageSize;
       const url = activeSiteId && activeSiteId !== 'ALL'
-        ? `/api/v1/employees?page=${page}&page_size=${pageSize}&site_id=${activeSiteId}`
-        : `/api/v1/employees?page=${page}&page_size=${pageSize}`;
+        ? `/api/v1/employees?page=${reqPage}&page_size=${reqSize}&site_id=${activeSiteId}`
+        : `/api/v1/employees?page=${reqPage}&page_size=${reqSize}`;
       const res = await fetch(url);
       const result = await res.json();
       if (res.ok) {
@@ -195,7 +199,7 @@ export default function EmployeesMasterPage() {
     fetchEmployees();
     fetchIamUsers();
     fetchLookups();
-  }, [page, activeSiteId]);
+  }, [page, activeSiteId, hasActiveColumnFilter]);
 
   const handleOpenCreate = () => {
     setEditingEmpId(null);
@@ -237,8 +241,11 @@ export default function EmployeesMasterPage() {
     if (!formData.name?.trim()) errs.name = 'Employee Name is required';
     if (!formData.department_id) errs.department_id = 'Department is required';
     if (!formData.role_id) errs.role_id = 'Role is required';
-    if (!formData.mobile && !formData.email) {
-      errs.mobile = 'Either Mobile or Email is required';
+    const trimmedMobile = formData.mobile?.trim() || '';
+    if (!trimmedMobile) {
+      errs.mobile = 'Mobile Number is required';
+    } else if (!/^\d{10}$/.test(trimmedMobile)) {
+      errs.mobile = 'Mobile Number must be exactly 10 digits';
     }
     if (!formData.site_ids || formData.site_ids.length === 0) {
       errs.site_ids = 'At least one Site must be assigned';
@@ -536,6 +543,7 @@ export default function EmployeesMasterPage() {
     {
       key: 'leaves',
       header: 'Employee Leaves',
+      searchable: false,
       render: (r) => (
         <button
           onClick={() => handleOpenManageLeaves(r)}
@@ -632,17 +640,48 @@ export default function EmployeesMasterPage() {
       </div>
 
       {/* DataGrid */}
-      <DataGrid
-        columns={columns}
-        data={employees}
-        totalRecords={totalRecords}
-        page={page}
-        pageSize={pageSize}
-        onPageChange={(p) => setPage(p)}
-        onEdit={handleOpenEdit}
-        onDelete={handleDelete}
-        loading={loading}
-      />
+      {(() => {
+        const filteredEmployees = hasActiveColumnFilter
+          ? employees.filter((r) => {
+              const iam = iamUsersByEmpId[r.id] || iamUsersByEmpId[r.emp_code];
+              const match = (key: string, value: string) => {
+                const q = (columnFilters[key] || '').trim().toLowerCase();
+                return !q || value.toLowerCase().includes(q);
+              };
+              return (
+                match('emp_code', r.emp_code || '') &&
+                match('name', r.name || '') &&
+                match('contact', `${r.mobile || ''} ${r.email || ''}`) &&
+                match('dept', r.department?.name || '') &&
+                match('role', r.role?.name || '') &&
+                match('iam', iam ? `${iam.roleTemplate?.code || ''} ${iam.roleTemplate?.name || ''}` : 'No IAM') &&
+                match('status', r.status || '')
+              );
+            })
+          : employees;
+        const displayedEmployees = hasActiveColumnFilter
+          ? filteredEmployees.slice((page - 1) * pageSize, page * pageSize)
+          : employees;
+        const displayedTotal = hasActiveColumnFilter ? filteredEmployees.length : totalRecords;
+        return (
+          <DataGrid
+            columns={columns}
+            data={displayedEmployees}
+            totalRecords={displayedTotal}
+            page={page}
+            pageSize={pageSize}
+            showSortIcons={false}
+            onPageChange={(p) => setPage(p)}
+            onSearchChange={(colKey, value) => {
+              setColumnFilters((prev) => ({ ...prev, [colKey]: value }));
+              setPage(1);
+            }}
+            onEdit={handleOpenEdit}
+            onDelete={handleDelete}
+            loading={loading}
+          />
+        );
+      })()}
 
       {/* COMPANY-WIDE LEAVES & DATE PICKER ASSIGNMENT / REMOVAL MODAL */}
       {isAllLeavesOpen && (
@@ -1047,13 +1086,20 @@ export default function EmployeesMasterPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Mobile Number <span className="text-slate-400 text-[10px]">(Mobile or Email req)</span>
+                    Mobile Number <span className="text-[#D93025]">*</span>
                   </label>
                   <input
-                    type="text"
-                    placeholder="+919812345678"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="9812345678"
                     value={formData.mobile}
-                    onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        mobile: e.target.value.replace(/\D/g, '').slice(0, 10),
+                      })
+                    }
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   />
                   {formErrors.mobile && <p className="text-[#D93025] text-[11px] mt-0.5">{formErrors.mobile}</p>}
@@ -1061,7 +1107,7 @@ export default function EmployeesMasterPage() {
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Email Address <span className="text-slate-400 text-[10px]">(Mobile or Email req)</span>
+                    Email Address
                   </label>
                   <input
                     type="email"

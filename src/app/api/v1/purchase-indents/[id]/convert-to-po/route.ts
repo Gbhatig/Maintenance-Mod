@@ -20,6 +20,18 @@ export async function POST(
     const created_by = actorName(request, body.created_by);
     const updated_by = actorName(request, body.updated_by);
 
+    const hqRows: Array<{ id: string }> = await prisma.$queryRaw`
+      SELECT id FROM sites WHERE site_type = 'HQ' AND is_deleted = false LIMIT 1
+    `;
+    const hqSite = hqRows[0] || null;
+    const callerSiteId = body.caller_site_id || body.active_site_id || site_id;
+    if (hqSite && callerSiteId && callerSiteId !== 'ALL' && callerSiteId !== hqSite.id) {
+      return NextResponse.json(
+        { error: { code: 'HQ_ONLY', message: 'Only Headquarters (HQ) can create Purchase Orders.' } },
+        { status: 403 }
+      );
+    }
+
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
       include: { items: true, purchaseOrders: true },
@@ -27,6 +39,13 @@ export async function POST(
 
     if (!indent) {
       return NextResponse.json({ error: { message: 'Indent not found' } }, { status: 404 });
+    }
+
+    if (indent.status === 'FOR_APPROVAL' || indent.status === 'REJECTED_WITHDRAWN') {
+      return NextResponse.json(
+        { error: { code: 'INDENT_NOT_APPROVED', message: 'Indent must be approved by Central Warehouse before HQ can create a Purchase Order.' } },
+        { status: 400 }
+      );
     }
 
     if (indent.purchaseOrders && indent.purchaseOrders.length > 0) {

@@ -25,6 +25,7 @@ export async function PUT(
       email,
       status = 'ACTIVE',
       is_global,
+      site_type,
       parent_site_id,
     } = body;
 
@@ -80,6 +81,15 @@ export async function PUT(
       status,
     };
 
+    if (site_type !== undefined) {
+      const normalizedSiteType = ['HQ', 'CENTRAL', 'SUB_SITE'].includes(site_type) ? site_type : 'SUB_SITE';
+      updateData.siteType = normalizedSiteType;
+      if (normalizedSiteType === 'HQ') {
+        updateData.isGlobal = true;
+        updateData.parentSiteId = null;
+      }
+    }
+
     if (is_global !== undefined) {
       updateData.isGlobal = Boolean(is_global);
       if (is_global) {
@@ -91,10 +101,23 @@ export async function PUT(
       updateData.parentSiteId = parent_site_id || null;
     }
 
-    const updated = await prisma.site.update({
-      where: { id },
-      data: updateData,
-    });
+    let updated;
+    try {
+      updated = await prisma.site.update({
+        where: { id },
+        data: updateData,
+      });
+    } catch (updateErr: any) {
+      if (String(updateErr?.message || '').includes('Unknown argument `siteType`') && updateData.siteType) {
+        const nextType = updateData.siteType;
+        const { siteType: _ignored, ...restData } = updateData;
+        updated = await prisma.site.update({ where: { id }, data: restData });
+        await prisma.$executeRaw`UPDATE sites SET site_type = ${nextType} WHERE id = ${id}`;
+        (updated as any).siteType = nextType;
+      } else {
+        throw updateErr;
+      }
+    }
 
     return NextResponse.json(updated);
   } catch (error: any) {

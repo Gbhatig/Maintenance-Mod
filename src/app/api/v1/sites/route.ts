@@ -36,7 +36,15 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    const data = sites.map((s) => ({
+    const siteTypeRows: Array<{ id: string; site_type: string }> =
+      sites.length > 0 && (sites[0] as any).siteType === undefined
+        ? await prisma.$queryRaw`SELECT id, site_type FROM sites WHERE is_deleted = false`
+        : [];
+    const siteTypeMap = new Map(siteTypeRows.map((r) => [r.id, r.site_type]));
+
+    const data = sites.map((s) => {
+      const resolvedSiteType = (s as any).siteType || siteTypeMap.get(s.id) || 'SUB_SITE';
+      return {
       id: s.id,
       code: s.code,
       name: s.name,
@@ -53,6 +61,8 @@ export async function GET(request: NextRequest) {
       status: s.status,
       is_global: s.isGlobal,
       isGlobal: s.isGlobal,
+      site_type: resolvedSiteType,
+      siteType: resolvedSiteType,
       parent_site_id: s.parentSiteId,
       parent_site: s.parentSite,
       sub_sites: s.subSites || [],
@@ -63,7 +73,8 @@ export async function GET(request: NextRequest) {
       employees_count: s._count.employees,
       machines_count: s._count.machines,
       sub_sites_count: s._count.subSites,
-    }));
+    };
+    });
 
     return NextResponse.json({
       data,
@@ -97,6 +108,7 @@ export async function POST(request: NextRequest) {
       email_id,
       email,
       is_global = false,
+      site_type = 'SUB_SITE',
       parent_site_id,
     } = body;
 
@@ -105,7 +117,8 @@ export async function POST(request: NextRequest) {
     if (!name || !name.trim()) fieldsErr.name = 'Name is required';
     if (!city || !city.trim()) fieldsErr.city = 'City is required';
     if (!state || !state.trim()) fieldsErr.state = 'State is required';
-    if (!country || country.length !== 2) fieldsErr.country = 'Must be a valid ISO-3166 alpha-2 code';
+    const resolvedCountry = (country || 'IN').trim().toUpperCase();
+    if (resolvedCountry.length !== 2) fieldsErr.country = 'Must be a valid ISO-3166 alpha-2 code';
 
     const resolvedEmail = (email_id || email || '').trim();
     if (resolvedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
@@ -145,8 +158,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedSiteType = ['HQ', 'CENTRAL', 'SUB_SITE'].includes(site_type) ? site_type : 'SUB_SITE';
+    const effectiveGlobal = Boolean(is_global) || normalizedSiteType === 'HQ';
+
     // If making this site global, reset any other site's isGlobal flag
-    if (is_global) {
+    if (effectiveGlobal && normalizedSiteType !== 'HQ') {
       await prisma.site.updateMany({
         where: { isGlobal: true },
         data: { isGlobal: false },
@@ -159,31 +175,57 @@ export async function POST(request: NextRequest) {
 
     const resolvedAddress = address || delivery_address || invoice_address || null;
 
-    // If not global, link parentSiteId to the current global site if available
+    // 3-level hierarchy: HQ -> CENTRAL -> SUB_SITE
     let resolvedParentSiteId = parent_site_id || null;
-    if (!is_global && !resolvedParentSiteId) {
-      const currentGlobal = await prisma.site.findFirst({ where: { isGlobal: true, isDeleted: false } });
-      if (currentGlobal) {
-        resolvedParentSiteId = currentGlobal.id;
-      }
+    if (normalizedSiteType === 'HQ') {
+      resolvedParentSiteId = null;
+    } else if (normalizedSiteType === 'CENTRAL' && !resolvedParentSiteId) {
+      const hqRows: Array<{ id: string }> = await prisma.$queryRaw`
+        SELECT id FROM sites WHERE site_type = 'HQ' AND is_deleted = false LIMIT 1
+      `;
+      if (hqRows[0]) resolvedParentSiteId = hqRows[0].id;
+    } else if (normalizedSiteType === 'SUB_SITE' && !resolvedParentSiteId) {
+      const centralRows: Array<{ id: string }> = await prisma.$queryRaw`
+        SELECT id FROM sites WHERE site_type = 'CENTRAL' AND is_deleted = false LIMIT 1
+      `;
+      const centralOrGlobal =
+        centralRows[0] ||
+        (await prisma.site.findFirst({ where: { isGlobal: true, isDeleted: false }, select: { id: true } }));
+      if (centralOrGlobal) resolvedParentSiteId = centralOrGlobal.id;
     }
 
-    const site = await prisma.site.create({
-      data: {
-        code,
-        name: name.trim(),
-        address: resolvedAddress,
-        invoiceAddress: invoice_address ? invoice_address.trim() : null,
-        deliveryAddress: delivery_address ? delivery_address.trim() : null,
-        city: city.trim(),
-        state: state.trim(),
-        country: country.toUpperCase(),
-        gstNo: gst_no ? gst_no.trim() : null,
-        emailId: resolvedEmail || null,
-        isGlobal: Boolean(is_global),
-        parentSiteId: is_global ? null : resolvedParentSiteId,
-      },
-    });
+    const baseData: any = {
+      code,
+      name: name.trim(),
+      address: resolvedAddress,
+      invoiceAddress: invoice_address ? invoice_address.trim() : null,
+      deliveryAddress: delivery_address ? delivery_address.trim() : null,
+      city: city.trim(),
+      state: state.trim(),
+      country: resolvedCountry,
+      gstNo: gst_no ? gst_no.trim() : null,
+      emailId: resolvedEmail || null,
+      isGlobal: effectiveGlobal,
+      ...(resolvedParentSiteId ? { parentSite: { connect: { id: resolvedParentSiteId } } } : {}),
+    };
+
+    let site;
+    try {
+      site = await prisma.site.create({
+        data: {
+          ...baseData,
+          siteType: normalizedSiteType,
+        },
+      });
+    } catch (createErr: any) {
+      if (String(createErr?.message || '').includes('Unknown argument `siteType`')) {
+        site = await prisma.site.create({ data: baseData });
+        await prisma.$executeRaw`UPDATE sites SET site_type = ${normalizedSiteType} WHERE id = ${site.id}`;
+        (site as any).siteType = normalizedSiteType;
+      } else {
+        throw createErr;
+      }
+    }
 
     return NextResponse.json(site, { status: 201 });
   } catch (error: any) {

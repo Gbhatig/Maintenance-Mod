@@ -58,6 +58,8 @@ interface WarehouseDetail {
   name: string;
   code?: string;
   type: string;
+  org_role?: string;
+  is_stock_holding?: boolean;
   linked_partners?: string[];
   mrn_to_issue?: boolean;
   rack_tracking?: boolean;
@@ -88,6 +90,8 @@ interface Site {
   status: string;
   is_global?: boolean;
   isGlobal?: boolean;
+  site_type?: string;
+  siteType?: string;
   parent_site_id?: string | null;
   parent_site?: { id: string; name: string; code: string } | null;
   sub_sites?: Array<{ id: string; name: string; code: string }>;
@@ -154,6 +158,7 @@ export default function SitesMasterPage() {
     gst_no: '',
     status: '',
     is_global: false,
+    site_type: 'SUB_SITE',
   });
   const [sameAsInvoice, setSameAsInvoice] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -172,6 +177,8 @@ export default function SitesMasterPage() {
     name: '',
     code: '',
     type: '',
+    org_role: 'SUB_WAREHOUSE',
+    is_stock_holding: true,
     linked_partners: [] as string[],
     mrn_to_issue: false,
     rack_tracking: false,
@@ -317,10 +324,11 @@ export default function SitesMasterPage() {
       delivery_address: '',
       city: '',
       state: '',
-      country: '',
+      country: 'IN',
       gst_no: '',
-      status: '',
+      status: 'ACTIVE',
       is_global: false,
+      site_type: 'SUB_SITE',
     });
     setSameAsInvoice(false);
     setFormErrors({});
@@ -344,6 +352,7 @@ export default function SitesMasterPage() {
       gst_no: site.gst_no || '',
       status: site.status || 'ACTIVE',
       is_global: Boolean(site.is_global || site.isGlobal),
+      site_type: site.site_type || site.siteType || 'SUB_SITE',
     });
     setSameAsInvoice(inv !== '' && inv === del);
     setFormErrors({});
@@ -470,6 +479,8 @@ export default function SitesMasterPage() {
       name: '',
       code: '',
       type: '',
+      org_role: 'SUB_WAREHOUSE',
+      is_stock_holding: true,
       linked_partners: [],
       mrn_to_issue: false,
       rack_tracking: false,
@@ -522,6 +533,8 @@ export default function SitesMasterPage() {
       name: wh.name || '',
       code: wh.code || '',
       type: wh.type || 'FG_YARD',
+      org_role: wh.org_role || 'SUB_WAREHOUSE',
+      is_stock_holding: wh.is_stock_holding ?? true,
       linked_partners: Array.isArray(wh.linked_partners) ? wh.linked_partners : [],
       mrn_to_issue: wh.mrn_to_issue ?? true,
       rack_tracking: wh.rack_tracking ?? true,
@@ -564,6 +577,8 @@ export default function SitesMasterPage() {
         name: whFormData.name.trim(),
         code: whFormData.code.trim(),
         type: whFormData.type,
+        org_role: whFormData.org_role,
+        is_stock_holding: whFormData.org_role === 'HQ' ? false : whFormData.is_stock_holding,
         linked_partners: whFormData.linked_partners,
         mrn_to_issue: whFormData.mrn_to_issue,
         rack_tracking: whFormData.rack_tracking,
@@ -908,6 +923,7 @@ export default function SitesMasterPage() {
     {
       key: 'name',
       header: 'Site Name',
+      getSearchValue: (r) => `${r.name} ${r.city || ''} ${r.state || ''} ${r.country || ''} ${r.email_id || ''}`,
       render: (r) => {
         const isGlobalActive = selectedSiteId === r.id;
         return (
@@ -942,6 +958,7 @@ export default function SitesMasterPage() {
     {
       key: 'addresses',
       header: 'Addresses',
+      getSearchValue: (r) => `${r.invoice_address || ''} ${r.delivery_address || ''} ${r.address || ''}`,
       render: (r) => (
         <div className="space-y-1 max-w-xs text-[11px]">
           {r.invoice_address ? (
@@ -981,14 +998,27 @@ export default function SitesMasterPage() {
     {
       key: 'hierarchy',
       header: 'Hierarchy / Role',
+      getSearchValue: (r) =>
+        `${r.is_global || r.isGlobal ? 'Global Site (HQ)' : 'Sub Site'} ${r.parent_site?.name || ''}`,
       render: (r) => {
         const isGlobal = Boolean(r.is_global || r.isGlobal);
+        const sType = r.site_type || r.siteType || 'SUB_SITE';
         return (
           <div className="space-y-1">
-            {isGlobal ? (
+            {sType === 'HQ' ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-900 border border-purple-300 shadow-2xs">
+                <span>🏢</span>
+                <span>HQ (Headquarters)</span>
+              </span>
+            ) : sType === 'CENTRAL' ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-900 border border-indigo-300 shadow-2xs">
+                <span>🏭</span>
+                <span>Central Store</span>
+              </span>
+            ) : isGlobal ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
                 <span>👑</span>
-                <span>Global Site (HQ)</span>
+                <span>Global Site</span>
               </span>
             ) : (
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1018,6 +1048,8 @@ export default function SitesMasterPage() {
     {
       key: 'warehouses',
       header: 'Warehouses',
+      getSearchValue: (r) =>
+        `${(r.warehouses || []).map((w) => `${w.name} ${w.code}`).join(' ')} ${r.warehouses_count ?? r.warehouses?.length ?? 0} Warehouses`,
       render: (r) => {
         const count = r.warehouses_count ?? r.warehouses?.length ?? 0;
         const siteWhs = r.warehouses || [];
@@ -1052,6 +1084,7 @@ export default function SitesMasterPage() {
     {
       key: 'actions_site',
       header: 'Site Switcher',
+      searchable: false,
       render: (r) => {
         const isGlobalActive = selectedSiteId === r.id;
         return (
@@ -1408,6 +1441,29 @@ export default function SitesMasterPage() {
                 />
               </div>
 
+              {/* Unit / Site Role Designation */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-2">
+                <label className="block text-xs font-bold text-slate-800">
+                  Unit / Site Role
+                </label>
+                <select
+                  value={formData.site_type}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setFormData({
+                      ...formData,
+                      site_type: nextType,
+                      is_global: nextType === 'HQ' ? true : formData.is_global,
+                    });
+                  }}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  <option value="SUB_SITE">Level 3: Site Warehouse (Requests Material via PI from Central &amp; Local Stock)</option>
+                  <option value="CENTRAL">Level 2: Central Store (Main Receiving Warehouse, Vendor Inward &amp; PI Approval)</option>
+                  <option value="HQ">Level 1: HQ — Headquarters (PO Approvals, Billing &amp; Dashboards — No Physical Warehouse)</option>
+                </select>
+              </div>
+
               {/* Global Site Designation */}
               <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-md">
                 <div className="flex items-start gap-2.5">
@@ -1479,13 +1535,19 @@ export default function SitesMasterPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={handleStartCreateWarehouse}
-                      className="px-4 py-2 bg-[#1E63C4] hover:bg-[#1853a8] text-white rounded text-xs font-bold shadow flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add New Warehouse</span>
-                    </button>
+                    {(activeWhSite.site_type || activeWhSite.siteType) === 'HQ' ? (
+                      <span className="px-3 py-1.5 bg-purple-100 text-purple-900 border border-purple-300 rounded text-xs font-bold">
+                        HQ Unit — No Physical Warehouse
+                      </span>
+                    ) : (
+                      <button
+                        onClick={handleStartCreateWarehouse}
+                        className="px-4 py-2 bg-[#1E63C4] hover:bg-[#1853a8] text-white rounded text-xs font-bold shadow flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Add New Warehouse</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setIsWhModalOpen(false)}
                       className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
@@ -1612,6 +1674,16 @@ export default function SitesMasterPage() {
                                     <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800">
                                       {wh.type}
                                     </span>
+                                    {wh.org_role === 'HQ' && (
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                                        HQ · Non-Stock
+                                      </span>
+                                    )}
+                                    {wh.org_role === 'CENTRAL' && (
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                        CENTRAL WAREHOUSE
+                                      </span>
+                                    )}
                                     {isSelectedWh && (
                                       <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -1963,6 +2035,33 @@ export default function SitesMasterPage() {
                               <option value="SCRAP_YARD">Scrap Yard</option>
                               <option value="OTHER">Other Yard</option>
                             </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Organizational Role
+                            </label>
+                            <select
+                              value={whFormData.org_role}
+                              onChange={(e) => {
+                                const role = e.target.value;
+                                setWhFormData({
+                                  ...whFormData,
+                                  org_role: role,
+                                  is_stock_holding: role !== 'HQ',
+                                });
+                              }}
+                              className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            >
+                              <option value="SUB_WAREHOUSE">Sub-Warehouse (Site Stock Holding)</option>
+                              <option value="CENTRAL">Central Warehouse (Receiving &amp; Dispatch)</option>
+                              <option value="HQ">HQ (Procurement &amp; Finance — Non-Stock-Holding)</option>
+                            </select>
+                            {whFormData.org_role === 'HQ' && (
+                              <p className="text-[11px] text-amber-700 mt-0.5">
+                                HQ is non-stock-holding and cannot hold or modify physical stock.
+                              </p>
+                            )}
                           </div>
                         </div>
 

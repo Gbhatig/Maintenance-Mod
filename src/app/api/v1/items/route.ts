@@ -106,6 +106,41 @@ export async function GET(request: NextRequest) {
       orderBy = { updatedAt: sortDir };
     }
 
+    if (searchParams.get('compact') === 'true') {
+      const compactItems = await prisma.item.findMany({
+        where,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        orderBy,
+        select: {
+          id: true,
+          itemCode: true,
+          name: true,
+          itemType: true,
+          unit: true,
+          gstRate: true,
+          hsnSacCode: true,
+        },
+      });
+      return NextResponse.json({
+        data: compactItems.map((i) => ({
+          id: i.id,
+          item_code: i.itemCode,
+          name: i.name,
+          item_type: i.itemType,
+          unit: i.unit,
+          gst_rate: i.gstRate,
+          hsn_sac: i.hsnSacCode,
+        })),
+        meta: {
+          page,
+          page_size: pageSize,
+          total: compactItems.length,
+          total_pages: 1,
+        },
+      });
+    }
+
     const total = await prisma.item.count({ where });
     const items = await prisma.item.findMany({
       where,

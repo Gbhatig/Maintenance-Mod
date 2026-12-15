@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSiteContext } from '@/context/SiteContext';
 import { useCurrentUser } from '@/context/UserContext';
 import { parseCsvText } from '@/lib/csv-parser';
+import { COMMON_UNITS } from '@/lib/units';
 import {
   RefreshCw,
   Plus,
@@ -31,6 +32,7 @@ import {
   Info,
   ArrowLeft,
   PlusCircle,
+  GitBranch,
 } from 'lucide-react';
 
 interface ItemGroup {
@@ -106,21 +108,55 @@ interface ColumnConfig {
 
 const DEFAULT_COLUMNS: ColumnConfig[] = [
   { key: 'item_details', label: 'Item Details', visible: true, canHide: false },
-  { key: 'short_name', label: 'Short Name', visible: true, canHide: true },
   { key: 'item_group', label: 'Item Group', visible: true, canHide: true },
+  { key: 'units', label: 'Unit', visible: true, canHide: true },
+  { key: 'item_type', label: 'Item Type', visible: true, canHide: true },
+  { key: 'bom_status', label: 'BOM Status', visible: true, canHide: true },
+  { key: 'purchase_category', label: 'Purchase Category', visible: false, canHide: true },
+  { key: 'sale_category', label: 'Sale Category', visible: false, canHide: true },
+  { key: 'inward_tolerance', label: 'Inward Tolerance', visible: false, canHide: true },
+  { key: 'ref_id', label: 'Reference Id', visible: true, canHide: true },
+  { key: 'created', label: 'Created', visible: true, canHide: true },
+  { key: 'updated', label: 'Last Updated', visible: true, canHide: true },
+  { key: 'short_name', label: 'Short Name', visible: false, canHide: true },
   { key: 'attributes', label: 'Attributes', visible: true, canHide: true },
-  { key: 'units', label: 'Units', visible: true, canHide: true },
-  { key: 'expected_life_hours', label: 'Life (Hours)', visible: true, canHide: true },
+  { key: 'expected_life_hours', label: 'Life (Hours)', visible: false, canHide: true },
   { key: 'alt_uom', label: 'Alt UOM (Purchase)', visible: false, canHide: true },
-  { key: 'uom_relation', label: 'UOM Relation', visible: true, canHide: true },
+  { key: 'uom_relation', label: 'UOM Relation', visible: false, canHide: true },
   { key: 'hsn_sac_code', label: 'HSN/SAC Code', visible: false, canHide: true },
   { key: 'gst_rate', label: 'GST Rate', visible: false, canHide: true },
   { key: 'linked_partners', label: 'Linked Partners', visible: false, canHide: true },
   { key: 'subcontracted', label: 'Subcontracted', visible: false, canHide: true },
-  { key: 'inward_tolerance', label: 'Inward Tolerance', visible: true, canHide: true },
-  { key: 'created', label: 'Created', visible: true, canHide: true },
-  { key: 'updated', label: 'Last Updated', visible: true, canHide: true },
 ];
+
+const SITE_TAB_COLUMN_KEYS = [
+  'item_details',
+  'item_type',
+  'units',
+  'attributes',
+  'item_group',
+  'bom_status',
+  'created',
+  'updated',
+];
+
+const ALL_TAB_COLUMN_KEYS = [
+  'item_details',
+  'item_type',
+  'units',
+  'attributes',
+  'item_group',
+  'bom_status',
+  'created',
+  'updated',
+];
+
+const ITEM_TYPE_SHORT_LABELS: Record<string, string> = {
+  MANUFACTURED: 'FG',
+  RAW_MATERIAL: 'RM',
+  WIP: 'SFG',
+  TRADING: 'TRD',
+};
 
 export default function ItemsMasterPage() {
   const { activeSiteId, setActiveSiteId } = useSiteContext();
@@ -142,11 +178,13 @@ export default function ItemsMasterPage() {
     }
   }, [activeSiteId]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'items' | 'item_groups'>('item_groups');
+  const [activeTab, setActiveTab] = useState<'items' | 'item_groups'>('items');
   const [activeSubTab, setActiveSubTab] = useState<'site' | 'all'>('site');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState('');
+  const [bomFilterOnly, setBomFilterOnly] = useState(false);
+  const [processFilterOnly, setProcessFilterOnly] = useState(false);
   const [showFilterBar, setShowFilterBar] = useState(false);
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -159,6 +197,7 @@ export default function ItemsMasterPage() {
 
   // Customize Table View Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [hasCustomColumns, setHasCustomColumns] = useState(false);
   const [columns, setColumns] = useState<ColumnConfig[]>(DEFAULT_COLUMNS);
   const [tempColumns, setTempColumns] = useState<ColumnConfig[]>(DEFAULT_COLUMNS);
   const [resizeMode, setResizeMode] = useState(false);
@@ -288,12 +327,13 @@ export default function ItemsMasterPage() {
   // Load saved column preferences from localStorage
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('mm_items_table_columns_v2');
+      const saved = localStorage.getItem('mm_items_table_columns_v4');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setColumns(parsed);
           setTempColumns(parsed);
+          setHasCustomColumns(true);
         }
       }
     } catch {
@@ -354,7 +394,10 @@ export default function ItemsMasterPage() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (selectedSiteId && selectedSiteId !== 'ALL') {
+      params.append('page_size', '5000');
+      if (activeSubTab === 'all') {
+        params.append('all_sites', 'true');
+      } else if (selectedSiteId && selectedSiteId !== 'ALL') {
         params.append('site_id', selectedSiteId);
       }
       if (selectedGroupFilter) {
@@ -392,7 +435,7 @@ export default function ItemsMasterPage() {
   useEffect(() => {
     fetchItems();
     fetchItemGroups();
-  }, [selectedSiteId, selectedGroupFilter, selectedTypeFilter, sortColumn, sortDirection]);
+  }, [selectedSiteId, activeSubTab, selectedGroupFilter, selectedTypeFilter, sortColumn, sortDirection]);
 
   // Debounced search query
   useEffect(() => {
@@ -419,7 +462,11 @@ export default function ItemsMasterPage() {
 
   // Open Drawer and copy current columns to temporary edit state
   const handleOpenDrawer = () => {
-    setTempColumns(JSON.parse(JSON.stringify(columns)));
+    const activeKeys = activeSubTab === 'all' ? ALL_TAB_COLUMN_KEYS : SITE_TAB_COLUMN_KEYS;
+    const baseCols = hasCustomColumns
+      ? columns
+      : columns.map((c) => ({ ...c, visible: activeKeys.includes(c.key) }));
+    setTempColumns(JSON.parse(JSON.stringify(baseCols)));
     setEditingColKey(null);
     setIsDrawerOpen(true);
   };
@@ -427,7 +474,8 @@ export default function ItemsMasterPage() {
   // Apply Changes from Drawer
   const handleApplyDrawerChanges = () => {
     setColumns(tempColumns);
-    localStorage.setItem('mm_items_table_columns_v2', JSON.stringify(tempColumns));
+    setHasCustomColumns(true);
+    localStorage.setItem('mm_items_table_columns_v4', JSON.stringify(tempColumns));
     setIsDrawerOpen(false);
     showNotification('Table view updated successfully');
   };
@@ -436,7 +484,8 @@ export default function ItemsMasterPage() {
   const handleResetDrawerChanges = () => {
     setTempColumns(DEFAULT_COLUMNS);
     setColumns(DEFAULT_COLUMNS);
-    localStorage.removeItem('mm_items_table_columns_v2');
+    setHasCustomColumns(false);
+    localStorage.removeItem('mm_items_table_columns_v4');
     setIsDrawerOpen(false);
     showNotification('Table view reset to default');
   };
@@ -588,13 +637,29 @@ export default function ItemsMasterPage() {
     setShowGroupForm(true);
   };
 
+  const downloadCsvFile = (filename: string, csvContent: string) => {
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   // 1. CSV EXPORT (Real dynamic browser download)
-  const handleExportCSV = () => {
+  const handleExportCSV = (targetGroup?: ItemGroup) => {
     const timestamp = new Date().toISOString().split('T')[0];
     const siteSuffix = selectedSiteId && selectedSiteId !== 'ALL' ? `_${selectedSiteId}` : '';
 
-    if (activeTab === 'item_groups') {
-      const groupsToExport = filteredItemGroups;
+    if (activeTab === 'item_groups' || targetGroup) {
+      const groupsToExport = targetGroup
+        ? [targetGroup]
+        : selectedGroupIds.length > 0
+          ? filteredItemGroups.filter((g) => selectedGroupIds.includes(g.id))
+          : filteredItemGroups;
       if (groupsToExport.length === 0) {
         showNotification('No item groups available to export for selected site', 'error');
         return;
@@ -612,15 +677,11 @@ export default function ItemsMasterPage() {
         `"${(g.description || '').replace(/"/g, '""')}"`,
       ].join(','));
 
-      const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `item_groups_export${siteSuffix}_${timestamp}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showNotification(`Exported ${groupsToExport.length} item groups to CSV`);
+      const filename = targetGroup
+        ? `item_group_${(targetGroup.code || targetGroup.name || 'export').replace(/[^a-zA-Z0-9_-]/g, '_')}_${timestamp}.csv`
+        : `item_groups_export${siteSuffix}_${timestamp}.csv`;
+      downloadCsvFile(filename, [headers, ...rows].join('\n'));
+      showNotification(`Exported ${groupsToExport.length} item group${groupsToExport.length === 1 ? '' : 's'} to CSV`);
       return;
     }
 
@@ -630,8 +691,8 @@ export default function ItemsMasterPage() {
         ? items.filter((i) => selectedRowIds.includes(i.id))
         : items;
 
-    // Enforce site-specific export: only export items matching selected site
-    if (selectedSiteId && selectedSiteId !== 'ALL') {
+    // Enforce site-specific export when viewing a specific site tab
+    if (activeSubTab !== 'all' && selectedSiteId && selectedSiteId !== 'ALL') {
       exportItems = exportItems.filter((i) => i.site_id === selectedSiteId);
     }
 
@@ -699,14 +760,7 @@ export default function ItemsMasterPage() {
         .join(',');
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `items_export${siteSuffix}_${timestamp}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvFile(`items_export${siteSuffix}_${timestamp}.csv`, [headers, ...rows].join('\n'));
     showNotification(`Exported ${exportItems.length} items to CSV`);
   };
 
@@ -1364,7 +1418,15 @@ export default function ItemsMasterPage() {
     }
   };
 
-  const visibleColumns = columns.filter((c) => c.visible);
+  const visibleColumns = React.useMemo(() => {
+    if (hasCustomColumns) {
+      return columns.filter((c) => c.visible);
+    }
+    const orderedKeys = activeSubTab === 'all' ? ALL_TAB_COLUMN_KEYS : SITE_TAB_COLUMN_KEYS;
+    return orderedKeys
+      .map((key) => columns.find((c) => c.key === key))
+      .filter((c): c is ColumnConfig => Boolean(c));
+  }, [columns, hasCustomColumns, activeSubTab]);
 
   const activeSiteObj = sites.find((s) => s.id === selectedSiteId) || (sites.length > 0 ? sites[0] : null);
   const activeSiteDisplayName = activeSiteObj?.name || 'Transmission Tower';
@@ -1455,6 +1517,113 @@ export default function ItemsMasterPage() {
     }));
   };
 
+  const hasBomStatus = (it: Item) =>
+    Boolean(it.subcontracted || it.uom_relation || it.item_type === 'MANUFACTURED');
+
+  const hasProcessConfig = (it: Item) =>
+    Boolean(it.expected_life_hours || it.subcontracted || it.alt_uom);
+
+  const filteredItems = React.useMemo(() => {
+    let result = items;
+    if (bomFilterOnly) {
+      result = result.filter(hasBomStatus);
+    }
+    if (processFilterOnly) {
+      result = result.filter(hasProcessConfig);
+    }
+    const qVal = (key: string) => (columnFilters[key] || '').trim().toLowerCase();
+    if (qVal('item_details')) {
+      const q = qVal('item_details');
+      result = result.filter(
+        (it) =>
+          (it.item_code || '').toLowerCase().includes(q) ||
+          (it.name || '').toLowerCase().includes(q) ||
+          (it.item_type || '').toLowerCase().includes(q)
+      );
+    }
+    if (qVal('bom_status')) {
+      const q = qVal('bom_status');
+      result = result.filter((it) => (hasBomStatus(it) ? 'available' : 'not available').includes(q));
+    }
+    if (qVal('units')) {
+      const q = qVal('units');
+      result = result.filter((it) => (it.unit || '').toLowerCase().includes(q));
+    }
+    if (qVal('item_type')) {
+      const q = qVal('item_type');
+      result = result.filter((it) => {
+        const shortLabel = ITEM_TYPE_SHORT_LABELS[it.item_type] || it.item_type || '';
+        return `${shortLabel} ${it.item_type || ''}`.toLowerCase().includes(q);
+      });
+    }
+    if (qVal('ref_id')) {
+      const q = qVal('ref_id');
+      result = result.filter((it) => (it.short_name || '').toLowerCase().includes(q));
+    }
+    if (qVal('purchase_category')) {
+      const q = qVal('purchase_category');
+      result = result.filter((it) =>
+        (it.purchase_category || it.item_group?.purchase_category || '').toLowerCase().includes(q)
+      );
+    }
+    if (qVal('sale_category')) {
+      const q = qVal('sale_category');
+      result = result.filter((it) =>
+        (it.sale_category || it.item_group?.sale_category || '').toLowerCase().includes(q)
+      );
+    }
+    if (qVal('inward_tolerance')) {
+      const q = qVal('inward_tolerance');
+      result = result.filter((it) => String(it.inward_tolerance ?? 0).toLowerCase().includes(q));
+    }
+    if (qVal('item_group')) {
+      const q = qVal('item_group');
+      result = result.filter((it) =>
+        `${it.item_group?.code || ''} ${it.item_group?.name || ''}`.toLowerCase().includes(q)
+      );
+    }
+    if (qVal('created')) {
+      const q = qVal('created');
+      result = result.filter((it) =>
+        `${it.created_by || ''} ${formatDateTimeDisplay(it.created_at)}`.toLowerCase().includes(q)
+      );
+    }
+    if (qVal('updated')) {
+      const q = qVal('updated');
+      result = result.filter((it) =>
+        `${it.updated_by || ''} ${formatDateTimeDisplay(it.updated_at)}`.toLowerCase().includes(q)
+      );
+    }
+    return result;
+  }, [items, bomFilterOnly, processFilterOnly, columnFilters]);
+
+  const bomAvailableCount = React.useMemo(() => items.filter(hasBomStatus).length, [items]);
+  const processReadyCount = React.useMemo(() => items.filter(hasProcessConfig).length, [items]);
+  const rawMaterialCount = React.useMemo(() => items.filter((i) => i.item_type === 'RAW_MATERIAL').length, [items]);
+  const semiFinishCount = React.useMemo(() => items.filter((i) => i.item_type === 'WIP' || i.item_type === 'TRADING').length, [items]);
+  const finishedGoodsCount = React.useMemo(() => items.filter((i) => i.item_type === 'MANUFACTURED').length, [items]);
+  const groupItemCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const it of items) {
+      if (it.item_group_id) counts[it.item_group_id] = (counts[it.item_group_id] || 0) + 1;
+    }
+    return counts;
+  }, [items]);
+
+  const [itemsPage, setItemsPage] = useState(1);
+  const ITEMS_PAGE_SIZE = 15;
+
+  useEffect(() => {
+    setItemsPage(1);
+  }, [selectedSiteId, activeSubTab, selectedGroupFilter, selectedTypeFilter, searchQuery, bomFilterOnly, processFilterOnly, columnFilters]);
+
+  const totalItemsPages = Math.max(1, Math.ceil(filteredItems.length / ITEMS_PAGE_SIZE));
+  const safeItemsPage = Math.min(itemsPage, totalItemsPages);
+  const paginatedItems = React.useMemo(
+    () => filteredItems.slice((safeItemsPage - 1) * ITEMS_PAGE_SIZE, safeItemsPage * ITEMS_PAGE_SIZE),
+    [filteredItems, safeItemsPage]
+  );
+
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
       {/* Toast Notification */}
@@ -1521,11 +1690,31 @@ export default function ItemsMasterPage() {
           </button>
         </div>
 
-        {/* Toolbar & Action Buttons (Image 1 top right) */}
+        {/* Toolbar & Action Buttons */}
         <div className="flex items-center gap-2">
-          {/* Download CSV Icon */}
+          {/* Quick Upload CSV Icon (↑) */}
           <button
-            onClick={handleExportCSV}
+            type="button"
+            disabled={activeTab === 'items' && !canBulkCsvItems}
+            onClick={() => {
+              if (activeTab === 'item_groups') setIsGroupImportModalOpen(true);
+              else setIsImportModalOpen(true);
+            }}
+            title={
+              activeTab === 'item_groups'
+                ? 'Quick Upload Item Groups (CSV)'
+                : canBulkCsvItems
+                  ? 'Quick Upload Items (CSV)'
+                  : 'Requires [canBulkCsvImportExport] responsibility'
+            }
+            className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded transition-colors cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+          </button>
+
+          {/* Download CSV Icon (↓) */}
+          <button
+            onClick={() => handleExportCSV()}
             title={activeTab === 'item_groups' ? 'Export Item Groups to CSV' : 'Export Items to CSV'}
             className="p-1.5 text-[#0b3b95] hover:text-blue-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
           >
@@ -1544,6 +1733,16 @@ export default function ItemsMasterPage() {
 
             {isMoreMenuOpen && (
               <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 z-50 text-xs text-slate-700">
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    handleExportCSV();
+                  }}
+                  className="w-full px-4 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                >
+                  <Download className="w-4 h-4 text-slate-500" />
+                  <span>{activeTab === 'item_groups' ? 'Export Item Groups (CSV)' : 'Export Items (CSV)'}</span>
+                </button>
                 <button
                   onClick={handleOpenBulkDelete}
                   disabled={activeTab === 'item_groups' ? selectedGroupIds.length === 0 : selectedRowIds.length === 0}
@@ -1678,31 +1877,221 @@ export default function ItemsMasterPage() {
         </div>
       </div>
 
-      {/* Sub-tabs Row (Image 1) */}
-      <div className="bg-white border-b border-slate-200 px-6 pt-2 flex items-center gap-6">
-        <button
-          onClick={() => setActiveSubTab('site')}
-          className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'site'
-              ? 'border-blue-600 text-blue-600 font-semibold'
-              : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
-          }`}
-        >
-          {activeTab === 'item_groups'
-            ? `${activeSiteDisplayName} Item Groups(${siteItemGroups.length})`
-            : `${activeSiteDisplayName} Items(${siteItems.length})`}
-        </button>
-        <button
-          onClick={() => setActiveSubTab('all')}
-          className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
-            activeSubTab === 'all'
-              ? 'border-blue-600 text-blue-600 font-semibold'
-              : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
-          }`}
-        >
-          {activeTab === 'item_groups' ? 'All Item Groups' : 'All Items'}
-        </button>
+      {/* Sub-tabs Row + Template Action Pills */}
+      <div className="bg-white border-b border-slate-200 px-6 pt-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-6">
+          <button
+            onClick={() => setActiveSubTab('site')}
+            className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
+              activeSubTab === 'site'
+                ? 'border-blue-600 text-blue-600 font-semibold'
+                : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
+            }`}
+          >
+            {activeTab === 'item_groups'
+              ? `${activeSiteDisplayName} Item Groups(${siteItemGroups.length})`
+              : `${activeSiteDisplayName} Items(${siteItems.length})`}
+          </button>
+          <button
+            onClick={() => setActiveSubTab('all')}
+            className={`text-xs pb-2 border-b-2 transition-all cursor-pointer ${
+              activeSubTab === 'all'
+                ? 'border-blue-600 text-blue-600 font-semibold'
+                : 'border-transparent text-slate-700 hover:text-slate-900 font-medium'
+            }`}
+          >
+            {activeTab === 'item_groups' ? 'All Item Groups' : `All Items(${items.length})`}
+          </button>
+        </div>
+
+        {activeTab === 'items' && activeSubTab === 'site' && (
+          <div className="flex items-center flex-wrap gap-2 pb-2">
+            {/* Inline Search item group... dropdown */}
+            <div className="relative">
+              <select
+                value={selectedGroupFilter}
+                onChange={(e) => setSelectedGroupFilter(e.target.value)}
+                className="h-7 pl-2.5 pr-7 text-[11px] bg-white border border-slate-300 rounded text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500 appearance-none cursor-pointer"
+              >
+                <option value="">Search item group...</option>
+                {itemGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.code})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-2 pointer-events-none" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBomFilterOnly((prev) => !prev)}
+              className={`h-7 px-3 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                bomFilterOnly
+                  ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                  : 'bg-white text-[#0b3b95] border-slate-300 hover:bg-blue-50'
+              }`}
+            >
+              Finalize BOM ({bomAvailableCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setProcessFilterOnly((prev) => !prev)}
+              className={`h-7 px-3 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                processFilterOnly
+                  ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                  : 'bg-white text-[#0b3b95] border-slate-300 hover:bg-blue-50'
+              }`}
+            >
+              Set Process ({processReadyCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedRowIds.length === 1) {
+                  const target = items.find((i) => i.id === selectedRowIds[0]);
+                  if (target) handleOpenEditItem(target);
+                  return;
+                }
+                setColumns((prev) =>
+                  prev.map((c) => (c.key === 'linked_partners' ? { ...c, visible: true } : c))
+                );
+                showNotification('Partner Codes column enabled — select an item to edit partner codes.');
+              }}
+              className="h-7 px-3 rounded-full text-[11px] font-semibold bg-white text-[#0b3b95] border border-slate-300 hover:bg-blue-50 transition-colors cursor-pointer"
+            >
+              Add Partner Codes ({items.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedRowIds.length === 1) {
+                  const target = items.find((i) => i.id === selectedRowIds[0]);
+                  if (target) handleOpenEditItem(target);
+                  return;
+                }
+                setColumns((prev) =>
+                  prev.map((c) => (c.key === 'expected_life_hours' ? { ...c, visible: true } : c))
+                );
+                showNotification('Life / Work Instruction column enabled — select an item to edit instructions.');
+              }}
+              className="h-7 px-3 rounded-full text-[11px] font-semibold bg-white text-[#0b3b95] border border-slate-300 hover:bg-blue-50 transition-colors cursor-pointer"
+            >
+              Add Work Instruction ({items.length})
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Category / Group Filter Pills Row (Items Tab) */}
+      {activeTab === 'items' && (
+        <div className="bg-white border-b border-slate-200 px-6 py-2 flex items-center flex-wrap gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTypeFilter('');
+              setSelectedGroupFilter('');
+              setBomFilterOnly(false);
+              setProcessFilterOnly(false);
+            }}
+            className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              !selectedTypeFilter && !selectedGroupFilter && !bomFilterOnly && !processFilterOnly
+                ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <span>All</span>
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+              !selectedTypeFilter && !selectedGroupFilter && !bomFilterOnly && !processFilterOnly
+                ? 'bg-white/20 text-white'
+                : 'bg-slate-200 text-slate-700'
+            }`}>
+              {items.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedTypeFilter((prev) => (prev === 'RAW_MATERIAL' ? '' : 'RAW_MATERIAL'))}
+            className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              selectedTypeFilter === 'RAW_MATERIAL'
+                ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <span>Raw Material Group</span>
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+              selectedTypeFilter === 'RAW_MATERIAL'
+                ? 'bg-white/20 text-white'
+                : 'bg-slate-200 text-slate-700'
+            }`}>
+              {rawMaterialCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedTypeFilter((prev) => (prev === 'TRADING' ? '' : 'TRADING'))}
+            className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              selectedTypeFilter === 'TRADING'
+                ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <span>Semi Finish Goods</span>
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+              selectedTypeFilter === 'TRADING'
+                ? 'bg-white/20 text-white'
+                : 'bg-slate-200 text-slate-700'
+            }`}>
+              {semiFinishCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedTypeFilter((prev) => (prev === 'MANUFACTURED' ? '' : 'MANUFACTURED'))}
+            className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              selectedTypeFilter === 'MANUFACTURED'
+                ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <span>Finished goods</span>
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+              selectedTypeFilter === 'MANUFACTURED'
+                ? 'bg-white/20 text-white'
+                : 'bg-slate-200 text-slate-700'
+            }`}>
+              {finishedGoodsCount}
+            </span>
+          </button>
+
+          {siteItemGroups
+            .filter((g) => (groupItemCounts[g.id] || 0) > 0 || selectedGroupFilter === g.id)
+            .slice(0, 6)
+            .map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setSelectedGroupFilter((prev) => (prev === g.id ? '' : g.id))}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  selectedGroupFilter === g.id
+                    ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <span>{g.name}</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200 text-slate-700">
+                  {groupItemCounts[g.id] ?? g.items_count ?? 0}
+                </span>
+              </button>
+            ))}
+        </div>
+      )}
 
       {/* Collapsible Filter Bar */}
       {showFilterBar && (
@@ -1822,7 +2211,7 @@ export default function ItemsMasterPage() {
           )}
 
           <div className="ml-auto text-slate-500 text-xs">
-            Showing <span className="font-semibold text-slate-700">{activeTab === 'item_groups' ? filteredItemGroups.length : items.length}</span> {activeTab === 'item_groups' ? 'item groups' : 'items'}
+            Showing <span className="font-semibold text-slate-700">{activeTab === 'item_groups' ? filteredItemGroups.length : filteredItems.length}</span> {activeTab === 'item_groups' ? 'item groups' : 'items'}
           </div>
         </div>
       )}
@@ -2191,7 +2580,7 @@ export default function ItemsMasterPage() {
 
                             {/* 2. Download/Export */}
                             <button
-                              onClick={handleExportCSV}
+                              onClick={() => handleExportCSV(g)}
                               title="Export Group"
                               className="hover:text-blue-800 transition-colors p-0.5 cursor-pointer"
                             >
@@ -2255,13 +2644,13 @@ export default function ItemsMasterPage() {
             )}
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[900px]">
+          <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden w-full">
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
               <span className="text-sm font-medium">Loading items...</span>
             </div>
-          ) : items.length === 0 ? (
+          ) : filteredItems.length === 0 ? (
             /* Reference Pixel-Perfect Empty State */
             <div className="py-24 flex flex-col items-center justify-center text-center px-4">
               <div className="w-24 h-24 mb-4 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
@@ -2303,49 +2692,91 @@ export default function ItemsMasterPage() {
             </div>
           ) : (
             /* Items Data Table */
-            <table className={`w-full text-left border-collapse text-xs ${resizeMode ? 'table-fixed' : ''}`}>
+            <div className="overflow-x-auto w-full">
+            <table className={`w-full text-left border-collapse text-[11px] ${resizeMode ? 'table-fixed' : ''}`}>
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                <tr className="bg-white border-b border-slate-200 text-slate-700 font-semibold select-none">
                   {/* Checkbox column */}
-                  <th className="w-10 px-3 py-3 text-center border-r border-slate-200">
+                  <th className="w-9 px-2 py-2.5 text-center border-r border-slate-100">
                     <input
                       type="checkbox"
-                      checked={isAllSelected}
-                      onChange={handleSelectAll}
+                      checked={filteredItems.length > 0 && selectedRowIds.length === filteredItems.length}
+                      onChange={() =>
+                        setSelectedRowIds(
+                          filteredItems.length > 0 && selectedRowIds.length === filteredItems.length
+                            ? []
+                            : filteredItems.map((i) => i.id)
+                        )
+                      }
                       className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                     />
                   </th>
 
-                  {/* Dynamic Columns configured by Drawer */}
-                  {visibleColumns.map((col) => (
-                    <th
-                      key={col.key}
-                      onClick={() => handleSort(col.key)}
-                      className="px-3.5 py-3 border-r border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors group"
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate">{col.label}</span>
-                        <span className="text-slate-400 group-hover:text-slate-600">
-                          {sortColumn === col.key ? (
-                            sortDirection === 'asc' ? (
-                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
-                            ) : (
-                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
-                            )
-                          ) : (
-                            <ArrowUpDown className="w-3.5 h-3.5 opacity-30 group-hover:opacity-100" />
+                  {/* Dynamic Columns configured by Drawer with Sort & Inline Search */}
+                  {visibleColumns.map((col) => {
+                    const showSort = col.key !== 'bom_status' && col.key !== 'purchase_category' && col.key !== 'sale_category';
+                    const showSearch = col.key !== 'bom_status' && col.key !== 'inward_tolerance';
+                    return (
+                      <th
+                        key={col.key}
+                        className="px-2.5 py-2.5 border-r border-slate-100 align-top"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            onClick={showSort ? () => handleSort(col.key) : undefined}
+                            className={`leading-tight ${showSort ? 'cursor-pointer hover:text-slate-900' : ''}`}
+                          >
+                            {col.label}
+                          </span>
+                          {(showSort || showSearch) && (
+                            <div className="flex items-center gap-0.5 text-slate-400 shrink-0">
+                              {showSort && (
+                                <span
+                                  onClick={() => handleSort(col.key)}
+                                  className="cursor-pointer hover:text-slate-600"
+                                  title={`Sort by ${col.label}`}
+                                >
+                                  {sortColumn === col.key ? (
+                                    sortDirection === 'asc' ? (
+                                      <ArrowUp className="w-3 h-3 text-blue-600" />
+                                    ) : (
+                                      <ArrowDown className="w-3 h-3 text-blue-600" />
+                                    )
+                                  ) : (
+                                    <ArrowUpDown className="w-3 h-3 hover:text-slate-600" />
+                                  )}
+                                </span>
+                              )}
+                              {showSearch && (
+                                <Search
+                                  className={`w-3 h-3 cursor-pointer ${
+                                    columnFilters[col.key] ? 'text-blue-600 font-bold' : 'hover:text-slate-600'
+                                  }`}
+                                  onClick={() => toggleColumnSearch(col.key)}
+                                />
+                              )}
+                            </div>
                           )}
-                        </span>
-                      </div>
-                    </th>
-                  ))}
+                        </div>
+                        {showSearch && columnSearchOpen[col.key] && (
+                          <input
+                            type="text"
+                            placeholder={`Filter ${col.label.toLowerCase()}...`}
+                            value={columnFilters[col.key] || ''}
+                            onChange={(e) => setColumnFilters({ ...columnFilters, [col.key]: e.target.value })}
+                            className="mt-1 w-full h-6 px-1.5 text-[11px] font-normal border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                        )}
+                      </th>
+                    );
+                  })}
 
                   {/* Actions Column */}
-                  <th className="w-24 px-3 py-3 text-center text-slate-600">Actions</th>
+                  <th className="w-20 px-2 py-2.5 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-700">
-                {items.map((item) => {
+                {paginatedItems.map((item) => {
                   const isSelected = selectedRowIds.includes(item.id);
                   return (
                     <tr
@@ -2355,7 +2786,7 @@ export default function ItemsMasterPage() {
                       }`}
                     >
                       {/* Checkbox */}
-                      <td className="px-3 py-2.5 text-center border-r border-slate-100">
+                      <td className="px-2 py-2 text-center border-r border-slate-100">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -2367,29 +2798,54 @@ export default function ItemsMasterPage() {
                       {/* Visible Columns */}
                       {visibleColumns.map((col) => {
                         return (
-                          <td key={col.key} className="px-3.5 py-2.5 border-r border-slate-100 align-top">
+                          <td key={col.key} className="px-2.5 py-2 border-r border-slate-100 align-top">
                             {col.key === 'item_details' && (
                               <div>
-                                <div className="font-semibold text-blue-600 hover:underline cursor-pointer">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditItem(item)}
+                                    className="font-semibold text-[#1E63C4] hover:underline cursor-pointer text-left"
+                                  >
+                                    {item.item_code}
+                                  </button>
+                                  {hasBomStatus(item) && (
+                                    <span
+                                      title="BOM / Process Configured"
+                                      className="inline-flex items-center justify-center text-emerald-600"
+                                    >
+                                      <GitBranch className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-600 uppercase mt-0.5 leading-snug">
                                   {item.name}
                                 </div>
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                                  <span className="font-mono bg-slate-100 px-1 py-0.5 rounded text-slate-600">
-                                    {item.item_code}
-                                  </span>
-                                  <span
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
-                                      item.item_type === 'RAW_MATERIAL'
-                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                        : item.item_type === 'MANUFACTURED'
-                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                        : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                    }`}
-                                  >
-                                    {item.item_type.replace('_', ' ')}
-                                  </span>
-                                </div>
                               </div>
+                            )}
+
+                            {col.key === 'bom_status' && (
+                              hasBomStatus(item) ? (
+                                <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium whitespace-nowrap">
+                                  Available
+                                </span>
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-medium whitespace-nowrap">
+                                  Not available
+                                </span>
+                              )
+                            )}
+
+                            {col.key === 'purchase_category' && (
+                              <span className="text-slate-600">
+                                {item.purchase_category || item.item_group?.purchase_category || '-'}
+                              </span>
+                            )}
+
+                            {col.key === 'sale_category' && (
+                              <span className="text-slate-600">
+                                {item.sale_category || item.item_group?.sale_category || '-'}
+                              </span>
                             )}
 
                             {col.key === 'short_name' && (
@@ -2399,16 +2855,21 @@ export default function ItemsMasterPage() {
                             )}
 
                             {col.key === 'item_group' && (
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                {item.item_group?.code && (
-                                  <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 text-[10px]">
-                                    {item.item_group.code}
-                                  </span>
-                                )}
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium text-[11px]">
-                                  {item.item_group?.name || '-'}
-                                </span>
-                              </div>
+                              <span className="text-slate-700 font-medium">
+                                {item.item_group?.name || '-'}
+                              </span>
+                            )}
+
+                            {col.key === 'item_type' && (
+                              <span className="text-slate-700 font-medium">
+                                {ITEM_TYPE_SHORT_LABELS[item.item_type] || item.item_type || '-'}
+                              </span>
+                            )}
+
+                            {col.key === 'ref_id' && (
+                              <span className="font-mono text-slate-600">
+                                {item.short_name || '-'}
+                              </span>
                             )}
 
                             {col.key === 'attributes' && (
@@ -2493,29 +2954,25 @@ export default function ItemsMasterPage() {
                             )}
 
                             {col.key === 'inward_tolerance' && (
-                              <span className="font-mono text-slate-700 font-medium">
-                                {item.inward_tolerance ? `±${item.inward_tolerance}%` : '0%'}
+                              <span className="font-mono text-slate-600">
+                                {item.inward_tolerance ? `±${item.inward_tolerance}%` : '-'}
                               </span>
                             )}
 
                             {col.key === 'created' && (
-                              <div>
-                                <div className="text-[11px] text-slate-700 font-medium">
-                                  {formatDate(item.created_at)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  by {item.created_by || 'Admin'}
+                              <div className="whitespace-nowrap">
+                                <div className="text-slate-700">{item.created_by || '-'}</div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {formatDateTimeDisplay(item.created_at)}
                                 </div>
                               </div>
                             )}
 
                             {col.key === 'updated' && (
-                              <div>
-                                <div className="text-[11px] text-slate-700 font-medium">
-                                  {formatDate(item.updated_at)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  by {item.updated_by || 'Admin'}
+                              <div className="whitespace-nowrap">
+                                <div className="text-slate-700">{item.updated_by || '-'}</div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {formatDateTimeDisplay(item.updated_at)}
                                 </div>
                               </div>
                             )}
@@ -2524,8 +2981,8 @@ export default function ItemsMasterPage() {
                       })}
 
                       {/* Row Action Buttons */}
-                      <td className="px-2 py-2.5 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                      <td className="px-1.5 py-2 text-center">
+                        <div className="flex items-center justify-center gap-0.5">
                           <button
                             onClick={() => handleOpenEditItem(item)}
                             title="Edit Item"
@@ -2543,7 +3000,7 @@ export default function ItemsMasterPage() {
                           <button
                             onClick={() => handleOpenSingleDelete(item)}
                             title="Delete Item"
-                            className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                            className="p-1 rounded text-rose-500 hover:text-rose-600 hover:bg-rose-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2554,6 +3011,94 @@ export default function ItemsMasterPage() {
                 })}
               </tbody>
             </table>
+            </div>
+          )}
+
+          {/* 15-items-per-page Pagination Footer */}
+          {!loading && filteredItems.length > 0 && (
+            <div className="bg-slate-50 border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <div>
+                Showing{' '}
+                <span className="font-semibold text-slate-800">
+                  {(safeItemsPage - 1) * ITEMS_PAGE_SIZE + 1}
+                </span>{' '}
+                to{' '}
+                <span className="font-semibold text-slate-800">
+                  {Math.min(safeItemsPage * ITEMS_PAGE_SIZE, filteredItems.length)}
+                </span>{' '}
+                of <span className="font-semibold text-slate-800">{filteredItems.length}</span> items
+                <span className="ml-2 text-[11px] text-slate-400">(15 per page)</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setItemsPage(1)}
+                  disabled={safeItemsPage <= 1}
+                  className="px-2 py-1 border border-slate-300 bg-white hover:bg-slate-100 rounded disabled:opacity-40 disabled:cursor-not-allowed font-medium cursor-pointer"
+                >
+                  First
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setItemsPage((p) => Math.max(1, p - 1))}
+                  disabled={safeItemsPage <= 1}
+                  className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-100 rounded disabled:opacity-40 disabled:cursor-not-allowed font-medium cursor-pointer"
+                >
+                  Prev
+                </button>
+
+                {Array.from({ length: totalItemsPages }, (_, idx) => idx + 1)
+                  .filter(
+                    (p) =>
+                      p === 1 ||
+                      p === totalItemsPages ||
+                      Math.abs(p - safeItemsPage) <= 2
+                  )
+                  .reduce<(number | 'ellipsis')[]>((acc, p, i, arr) => {
+                    if (i > 0 && p - arr[i - 1] > 1) acc.push('ellipsis');
+                    acc.push(p);
+                    return acc;
+                  }, [])
+                  .map((entry, idx) =>
+                    entry === 'ellipsis' ? (
+                      <span key={`el-${idx}`} className="px-1.5 text-slate-400">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={entry}
+                        type="button"
+                        onClick={() => setItemsPage(entry)}
+                        className={`min-w-[28px] px-2 py-1 border rounded font-semibold cursor-pointer transition-colors ${
+                          entry === safeItemsPage
+                            ? 'bg-[#0b3b95] text-white border-[#0b3b95]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {entry}
+                      </button>
+                    )
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => setItemsPage((p) => Math.min(totalItemsPages, p + 1))}
+                  disabled={safeItemsPage >= totalItemsPages}
+                  className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-100 rounded disabled:opacity-40 disabled:cursor-not-allowed font-medium cursor-pointer"
+                >
+                  Next
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setItemsPage(totalItemsPages)}
+                  disabled={safeItemsPage >= totalItemsPages}
+                  className="px-2 py-1 border border-slate-300 bg-white hover:bg-slate-100 rounded disabled:opacity-40 disabled:cursor-not-allowed font-medium cursor-pointer"
+                >
+                  Last
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -2997,9 +3542,9 @@ export default function ItemsMasterPage() {
       {/* CREATE / EDIT / DUPLICATE ITEM MODAL                                      */}
       {/* ========================================================================= */}
       {isItemModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full p-6 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {editingItemId ? 'Edit Item' : 'New Item'}
@@ -3016,13 +3561,13 @@ export default function ItemsMasterPage() {
               </button>
             </div>
 
-            {itemFormErrors.form && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">
-                {itemFormErrors.form}
-              </div>
-            )}
-
-            <form onSubmit={handleSaveItem} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveItem} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="px-6 py-4 overflow-y-auto flex-1 space-y-4">
+              {itemFormErrors.form && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">
+                  {itemFormErrors.form}
+                </div>
+              )}
               {/* Row 1: Code & Name */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
@@ -3211,14 +3756,9 @@ export default function ItemsMasterPage() {
                     className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="">Select Unit</option>
-                    <option value="Pcs">Pcs</option>
-                    <option value="Nos">Nos</option>
-                    <option value="Kg">Kg</option>
-                    <option value="Ton">Ton</option>
-                    <option value="Meter">Meter</option>
-                    <option value="Ltr">Ltr</option>
-                    <option value="Set">Set</option>
-                    <option value="Box">Box</option>
+                    {COMMON_UNITS.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -3575,8 +4115,10 @@ export default function ItemsMasterPage() {
                 </div>
               </div>
 
+              </div>
+
               {/* Modal Actions */}
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-3.5 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsItemModalOpen(false)}
@@ -3709,16 +4251,9 @@ export default function ItemsMasterPage() {
                     className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white appearance-none"
                   >
                     <option value="">Select unit</option>
-                    <option value="Pcs">Pcs</option>
-                    <option value="Kg">Kg</option>
-                    <option value="Ton">Ton</option>
-                    <option value="Meter">Meter</option>
-                    <option value="Set">Set</option>
-                    <option value="Liter">Liter</option>
-                    <option value="Box">Box</option>
-                    <option value="Bundle">Bundle</option>
-                    <option value="Roll">Roll</option>
-                    <option value="Nos">Nos</option>
+                    {COMMON_UNITS.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
                   </select>
                 </div>
                 <div>

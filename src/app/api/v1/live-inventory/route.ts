@@ -11,14 +11,42 @@ export async function GET(request: NextRequest) {
     const stage = searchParams.get('stage'); // RM | WIP | FG | REJECTED
     const q = searchParams.get('q');
 
-    const where: any = {};
+    let effectiveSiteFilter: any = siteId && siteId !== 'ALL' ? { siteId } : {};
+    let hqCentralWhIds: string[] | null = null;
+    if (siteId && siteId !== 'ALL') {
+      const siteRows: Array<{ site_type: string }> = await prisma.$queryRaw`
+        SELECT site_type FROM sites WHERE id = ${siteId} LIMIT 1
+      `;
+      if (siteRows[0]?.site_type === 'HQ') {
+        // HQ has no physical warehouse; link HQ to view Central Warehouse live inventory
+        const centralWhRows: Array<{ id: string }> = await prisma.$queryRaw`
+          SELECT w.id
+          FROM warehouses w
+          LEFT JOIN sites s ON s.id = w.site_id
+          WHERE w.is_deleted = false AND (w.org_role = 'CENTRAL' OR s.site_type = 'CENTRAL')
+        `;
+        hqCentralWhIds = centralWhRows.map((r) => r.id);
+        effectiveSiteFilter = {};
+      }
+    }
+
+    const where: any = {
+      warehouse: {
+        isDeleted: false,
+        site: { isDeleted: false },
+        ...effectiveSiteFilter,
+      },
+      item: {
+        isDeleted: false,
+      },
+    };
+
+    if (hqCentralWhIds !== null) {
+      where.warehouseId = { in: hqCentralWhIds.length > 0 ? hqCentralWhIds : ['__NONE__'] };
+    }
 
     if (stage && stage !== 'ALL') {
       where.stage = stage;
-    }
-
-    if (siteId && siteId !== 'ALL') {
-      where.warehouse = { siteId };
     }
 
     if (warehouseId && warehouseId !== 'ALL') {
@@ -31,13 +59,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (q && q.trim()) {
-      where.item = {
-        OR: [
-          { itemCode: { contains: q.trim() } },
-          { name: { contains: q.trim() } },
-          { itemGroup: { name: { contains: q.trim() } } },
-        ],
-      };
+      where.item.OR = [
+        { itemCode: { contains: q.trim() } },
+        { name: { contains: q.trim() } },
+        { itemGroup: { name: { contains: q.trim() } } },
+      ];
     }
 
     const records = await prisma.liveInventory.findMany({

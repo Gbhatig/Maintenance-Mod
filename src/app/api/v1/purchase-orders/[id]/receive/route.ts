@@ -34,6 +34,34 @@ export async function POST(
       capability: 'canWrite',
     });
 
+    if (body.warehouse_id) {
+      const targetWh = await prisma.warehouse.findUnique({
+        where: { id: body.warehouse_id },
+        select: { id: true, orgRole: true, isStockHolding: true },
+      });
+      if (!targetWh) {
+        return NextResponse.json(
+          { error: { code: 'NOT_FOUND', message: 'Target warehouse not found' } },
+          { status: 404 }
+        );
+      }
+      if (targetWh.orgRole === 'HQ' || targetWh.isStockHolding === false) {
+        return NextResponse.json(
+          { error: { code: 'FORBIDDEN_WAREHOUSE', message: 'HQ is a non-stock-holding unit and cannot receive vendor material.' } },
+          { status: 403 }
+        );
+      }
+      const centralCount = await prisma.warehouse.count({
+        where: { orgRole: 'CENTRAL', isDeleted: false },
+      });
+      if (centralCount > 0 && targetWh.orgRole !== 'CENTRAL') {
+        return NextResponse.json(
+          { error: { code: 'CENTRAL_RECEIPT_ONLY', message: 'All vendor material must be received at the Central Warehouse.' } },
+          { status: 403 }
+        );
+      }
+    }
+
     // Process receipts: receipts is array of { item_id: string, quantity_received: number }
     for (const receipt of receipts) {
       const line = po.items.find((i) => i.id === receipt.item_id);

@@ -51,3 +51,11 @@ Phase 1 Execution Order:
 - **Hydrogen Actions & Receipts:**
   - Updated the Add/Edit Employee modal in `src/app/masters/employees/page.tsx` to `max-w-2xl max-h-[90vh] flex flex-col overflow-hidden` with pinned header (`shrink-0`), scrollable form body (`overflow-y-auto flex-1`), and pinned footer (`shrink-0`).
   - Verified `npx tsc --noEmit` (`exit 0`) and live browser at `1280×720` (`http://localhost:3000/masters/employees`): header (`Add New Employee`, `✕`), footer (`Cancel`, `Save & Provision`), and internal form body scroll all fit cleanly within the viewport.
+
+## Turn @ 2026-12-09T18:55:00+05:30
+- **Epistemic Status:** `[DEFINITIVE_VERIFIED]`
+- **Linked Modules:** [[Masters-Items]] · [[Purchase-Orders]] · [[UI_UX_Graph]]
+- **User Prompt:** add Kit and pkt in unit section list of the the section having unit in it.
+- **Hydrogen Actions & Receipts:**
+  - Created canonical `COMMON_UNITS` in `src/lib/units.ts` (including `Kit` and `Pkt`) and wired it uniformly into `src/components/AddItemModal.tsx`, `src/app/indents/create/page.tsx`, and both the Item and Item Group Unit `<select>` dropdowns in `src/app/masters/items/page.tsx`.
+  - Verified `npx tsc --noEmit` (`exit 0`) and live browser at `http://localhost:3000/masters/items`: both `Kit` and `Pkt` appear in both the New Item modal and Add New Item Groups form Unit dropdowns.

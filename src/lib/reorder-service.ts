@@ -64,6 +64,7 @@ export async function computeReorderSuggestions(
 
   const grouped = new Map<string, ReorderSuggestion>();
   for (const r of rows) {
+    if ((r.warehouse as any)?.isDeleted || (r.warehouse as any)?.site?.isDeleted) continue;
     const activeReserved = reservedByWhItem.get(`${r.warehouseId}|${r.itemId}`) ?? 0;
     const available = Math.max(0, round4(r.currentStock - r.booked - activeReserved));
     if (available > r.reorderLevel) continue;

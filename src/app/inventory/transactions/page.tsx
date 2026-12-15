@@ -43,6 +43,9 @@ interface Transaction {
   item_code?: string | null;
   item_name?: string | null;
   qty: number;
+  delivered_qty?: number | null;
+  approved_qty?: number | null;
+  rejected_qty?: number | null;
   unit: string;
   inspected_by?: string | null;
   truck_number?: string | null;
@@ -67,6 +70,15 @@ export default function TransactionsPage() {
   const [isOutwardModalOpen, setIsOutwardModalOpen] = useState(false);
   const [isSelectItemsModalOpen, setIsSelectItemsModalOpen] = useState(false);
   const [activeSelectRowIdx, setActiveSelectRowIdx] = useState<number | null>(null);
+  const [qualityIssuesList, setQualityIssuesList] = useState<Array<{ id: string; label: string; department?: string; severity?: string }>>([]);
+  const [iqcModalTxn, setIqcModalTxn] = useState<Transaction | null>(null);
+  const [iqcActiveTab, setIqcActiveTab] = useState<'DELIVERED' | 'REJECTION'>('REJECTION');
+  const [iqcRows, setIqcRows] = useState<Array<{ reason_id: string; reason_label: string; qty: string }>>([
+    { reason_id: '', reason_label: '', qty: '' },
+  ]);
+  const [iqcRemarks, setIqcRemarks] = useState('');
+  const [iqcShowRemarks, setIqcShowRemarks] = useState(false);
+  const [submittingIqc, setSubmittingIqc] = useState(false);
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemGroupsList, setItemGroupsList] = useState<any[]>([]);
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
@@ -709,6 +721,75 @@ export default function TransactionsPage() {
     fetchTransactions();
   }, [directionTab, statusFilter, activeSiteId, searchQuery]);
 
+  const openIqcModal = async (txn: Transaction) => {
+    setIqcModalTxn(txn);
+    setIqcActiveTab('REJECTION');
+    setIqcRows([{ reason_id: '', reason_label: '', qty: '' }]);
+    setIqcRemarks('');
+    setIqcShowRemarks(false);
+    try {
+      const res = await fetch('/api/v1/quality-issues?all_sites=true');
+      if (res.ok) {
+        const json = await res.json();
+        setQualityIssuesList(Array.isArray(json.data) ? json.data : []);
+      }
+    } catch (err) {
+      console.error('Failed to load quality issues:', err);
+    }
+  };
+
+  const handleSubmitIqc = async (allOkOverride = false) => {
+    if (!iqcModalTxn) return;
+    const deliveredQty = Number(iqcModalTxn.qty || 0);
+    const activeRows = allOkOverride
+      ? []
+      : iqcRows
+          .map((r) => ({
+            reason_id: r.reason_id,
+            reason_label: r.reason_label,
+            qty: parseFloat(r.qty || '0'),
+            unit: iqcModalTxn.unit || 'Pcs',
+          }))
+          .filter((r) => !Number.isNaN(r.qty) && r.qty > 0);
+
+    for (const r of activeRows) {
+      if (!r.reason_label) {
+        showNotification('Please select a Rejection Reason from Quality Master for each rejected quantity.', 'error');
+        return;
+      }
+    }
+
+    const totalRejected = activeRows.reduce((sum, r) => sum + r.qty, 0);
+    if (totalRejected > deliveredQty + 1e-6) {
+      showNotification(`Rejected quantity (${totalRejected}) cannot exceed delivered quantity (${deliveredQty}).`, 'error');
+      return;
+    }
+
+    setSubmittingIqc(true);
+    try {
+      const res = await fetch(`/api/v1/transactions/${iqcModalTxn.id}/iqc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          all_ok: allOkOverride || totalRejected === 0,
+          rejections: activeRows,
+          remarks: iqcRemarks,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to submit IQC');
+      }
+      showNotification(data.message || 'IQC submitted successfully!');
+      setIqcModalTxn(null);
+      fetchTransactions();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmittingIqc(false);
+    }
+  };
+
   // Handle Approve Transaction
   const handleApproveTransaction = async (id: string) => {
     setApprovingId(id);
@@ -766,7 +847,7 @@ export default function TransactionsPage() {
           truck_number: inwardForm.truck_number || null,
           invoice_number: inwardForm.invoice_number || null,
           mrn_type: inwardForm.mrn_type || 'STANDARD',
-          status: 'PENDING',
+          status: 'IQC_PENDING',
           item_id: inwardForm.items[0]?.item_id,
           qty: parseFloat(inwardForm.items[0]?.inward_qty as any),
           unit: inwardForm.items[0]?.unit || 'Pcs',
@@ -822,7 +903,7 @@ export default function TransactionsPage() {
           ...inwardForm,
           qty: inQty,
           direction: 'INWARD',
-          status: 'PENDING',
+          status: 'IQC_PENDING',
         }),
       });
 
@@ -1172,6 +1253,12 @@ export default function TransactionsPage() {
                   <th className="py-3 px-4">PO / Sales Order</th>
                   <th className="py-3 px-4">Item Details</th>
                   <th className="py-3 px-4 text-right">Quantity</th>
+                  {directionTab === 'INWARD' && (
+                    <>
+                      <th className="py-3 px-4 text-right">Approved</th>
+                      <th className="py-3 px-4 text-right">Rejected</th>
+                    </>
+                  )}
                   <th className="py-3 px-4">Warehouse</th>
                   <th className="py-3 px-4">Vehicle & Invoice</th>
                   <th className="py-3 px-4">Inspected By</th>
@@ -1182,13 +1269,13 @@ export default function TransactionsPage() {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-400">
+                    <td colSpan={directionTab === 'INWARD' ? 12 : 10} className="py-12 text-center text-slate-400">
                       Loading transactions...
                     </td>
                   </tr>
                 ) : transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-16 text-center">
+                    <td colSpan={directionTab === 'INWARD' ? 12 : 10} className="py-16 text-center">
                       <FileText className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <div className="text-slate-500 font-semibold">No transactions found</div>
                       <p className="text-slate-400 text-[11px] mt-0.5">
@@ -1220,8 +1307,34 @@ export default function TransactionsPage() {
                       </td>
 
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {t.qty} <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+                        {directionTab === 'INWARD' ? (t.delivered_qty ?? t.qty) : t.qty}{' '}
+                        <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
                       </td>
+
+                      {directionTab === 'INWARD' && (
+                        <>
+                          <td className="py-3 px-4 text-right font-mono font-bold">
+                            {t.approved_qty !== null && t.approved_qty !== undefined ? (
+                              <span className="text-emerald-700">
+                                {t.approved_qty}{' '}
+                                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-normal">-</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-bold">
+                            {t.rejected_qty !== null && t.rejected_qty !== undefined ? (
+                              <span className={t.rejected_qty > 0 ? 'text-rose-600' : 'text-slate-500'}>
+                                {t.rejected_qty}{' '}
+                                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-normal">-</span>
+                            )}
+                          </td>
+                        </>
+                      )}
 
                       <td className="py-3 px-4 text-slate-700 font-medium">
                         {t.direction === 'INWARD' ? t.dest_warehouse_name || '-' : t.src_warehouse_name || '-'}
@@ -1245,8 +1358,17 @@ export default function TransactionsPage() {
                             <span>APPROVED</span>
                           </span>
                         ) : t.status === 'IQC_PENDING' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          <button
+                            type="button"
+                            onClick={() => openIqcModal(t)}
+                            title="Click to perform Incoming Quality Control (IQC)"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 hover:ring-2 hover:ring-amber-300 cursor-pointer transition-all"
+                          >
                             <span>IQC PENDING</span>
+                          </button>
+                        ) : t.status === 'WITHDRAWN' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                            <span>WITHDRAWN</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
@@ -1256,7 +1378,15 @@ export default function TransactionsPage() {
                       </td>
 
                       <td className="py-3 px-4 text-center">
-                        {t.status !== 'APPROVED' ? (
+                        {t.status === 'IQC_PENDING' ? (
+                          <span className="text-[11px] text-amber-600 font-semibold">
+                            Awaiting IQC
+                          </span>
+                        ) : t.status === 'WITHDRAWN' ? (
+                          <span className="text-[11px] text-rose-600 font-semibold">
+                            Rejected / Withdrawn
+                          </span>
+                        ) : t.status !== 'APPROVED' ? (
                           <button
                             onClick={() => handleApproveTransaction(t.id)}
                             disabled={approvingId === t.id}
@@ -2450,6 +2580,281 @@ export default function TransactionsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* IQC Inspection Modal */}
+      {iqcModalTxn && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-md shadow-xl w-full max-w-5xl overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            {/* Top Tabs Header matching reference */}
+            <div className="px-6 pt-3 border-b border-slate-200 flex items-center justify-between bg-white">
+              <div className="flex items-center gap-6">
+                <button
+                  type="button"
+                  onClick={() => setIqcActiveTab('DELIVERED')}
+                  className={`pb-2.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
+                    iqcActiveTab === 'DELIVERED'
+                      ? 'border-blue-600 text-blue-600'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Delivered</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 fill-emerald-600/15" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIqcActiveTab('REJECTION')}
+                  className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors ${
+                    iqcActiveTab === 'REJECTION'
+                      ? 'border-blue-600 text-blue-600'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Rejection
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIqcModalTxn(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded mb-1"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {iqcActiveTab === 'DELIVERED' ? (
+                <div className="border border-slate-200 rounded p-4 bg-slate-50/50 text-xs space-y-3">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div>
+                      <div className="text-slate-400 text-[11px] font-medium">GRN / Ref No</div>
+                      <div className="font-mono font-bold text-slate-900 mt-0.5">{iqcModalTxn.grn_no}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400 text-[11px] font-medium">Vendor / Partner</div>
+                      <div className="font-semibold text-slate-800 mt-0.5">{iqcModalTxn.partner_name || '-'}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400 text-[11px] font-medium">Item Code & Name</div>
+                      <div className="font-semibold text-slate-900 mt-0.5">
+                        {iqcModalTxn.item_code || '-'} — {iqcModalTxn.item_name || '-'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400 text-[11px] font-medium">Delivered Quantity</div>
+                      <div className="font-mono font-bold text-emerald-700 mt-0.5">
+                        {iqcModalTxn.qty} {iqcModalTxn.unit}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Main Rejection Table */}
+                  <div className="border border-slate-200 rounded overflow-hidden">
+                    <div className="grid grid-cols-12 items-center gap-3 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold text-slate-800">
+                      <div className="col-span-3">Item Code</div>
+                      <div className="col-span-3">Item Name</div>
+                      <div className="col-span-3">Rejection Reason</div>
+                      <div className="col-span-2">Rejected</div>
+                      <div className="col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIqcRows([{ reason_id: '', reason_label: '0', qty: '0' }].map(() => ({ reason_id: '', reason_label: '', qty: '0' })));
+                            handleSubmitIqc(true);
+                          }}
+                          disabled={submittingIqc}
+                          className="px-2.5 py-1 border border-blue-500 text-blue-600 hover:bg-blue-50 rounded text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-50"
+                        >
+                          All OK
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 bg-white">
+                      {iqcRows.map((row, idx) => (
+                        <div key={idx} className="grid grid-cols-12 items-center gap-3 px-4 py-2.5 text-xs">
+                          {/* Item Code */}
+                          <div className="col-span-3">
+                            <div className="h-8 px-2.5 border border-slate-200 rounded bg-slate-50/60 flex items-center justify-between gap-2 text-slate-600 text-[11px] font-mono truncate">
+                              <span className="truncate font-semibold text-slate-700">
+                                {iqcModalTxn.item_code || '-'}
+                              </span>
+                              <span className="text-slate-400 truncate">({iqcModalTxn.grn_no})</span>
+                              <span className="text-slate-600 shrink-0">
+                                ({iqcModalTxn.qty} {iqcModalTxn.unit})
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Item Name */}
+                          <div className="col-span-3">
+                            <div
+                              title={iqcModalTxn.item_name || ''}
+                              className="h-8 px-2.5 border border-slate-200 rounded bg-slate-50/60 flex items-center text-slate-600 text-[11px] truncate"
+                            >
+                              {iqcModalTxn.item_name || '-'}
+                            </div>
+                          </div>
+
+                          {/* Rejection Reason linked to Quality Master */}
+                          <div className="col-span-3">
+                            <select
+                              value={row.reason_id}
+                              onChange={(e) => {
+                                const selectedId = e.target.value;
+                                const foundIssue = qualityIssuesList.find((q) => q.id === selectedId);
+                                setIqcRows((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? {
+                                          ...r,
+                                          reason_id: selectedId,
+                                          reason_label: foundIssue ? foundIssue.label : '',
+                                        }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="w-full h-8 px-2.5 border border-slate-200 rounded bg-white text-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
+                            >
+                              <option value="">Select Reason...</option>
+                              {qualityIssuesList.map((q) => (
+                                <option key={q.id} value={q.id}>
+                                  {q.label}
+                                  {q.severity ? ` (${q.severity})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {/* Rejected Qty + Unit */}
+                          <div className="col-span-2">
+                            <div className="flex items-center h-8 border border-slate-200 rounded overflow-hidden bg-slate-50/40 focus-within:ring-1 focus-within:ring-blue-600 focus-within:border-blue-600">
+                              <input
+                                type="number"
+                                min="0"
+                                max={iqcModalTxn.qty}
+                                step="any"
+                                placeholder="0"
+                                value={row.qty}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setIqcRows((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, qty: val } : r))
+                                  );
+                                }}
+                                className="w-full h-full px-2.5 bg-transparent text-xs text-slate-800 focus:outline-none font-mono"
+                              />
+                              <span className="px-2.5 h-full flex items-center bg-slate-100 border-l border-slate-200 text-[11px] text-slate-500 font-medium">
+                                {iqcModalTxn.unit || 'pc'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Row Actions: Trash & + */}
+                          <div className="col-span-1 flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (iqcRows.length === 1) {
+                                  setIqcRows([{ reason_id: '', reason_label: '', qty: '' }]);
+                                } else {
+                                  setIqcRows((prev) => prev.filter((_, i) => i !== idx));
+                                }
+                              }}
+                              title="Clear / Remove row"
+                              className="p-1 text-blue-700 hover:text-rose-600 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIqcRows((prev) => [
+                                  ...prev,
+                                  { reason_id: '', reason_label: '', qty: '' },
+                                ])
+                              }
+                              title="Add rejection reason row"
+                              className="p-1 text-blue-700 hover:text-blue-900 transition-colors"
+                            >
+                              <Plus className="w-4 h-4 rounded-full border border-blue-700 p-0.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Total Items Footer inside Table */}
+                    <div className="px-4 py-2 border-t border-slate-200 bg-white text-[11px] font-bold text-slate-800 flex items-center justify-between">
+                      <span>Total Items : {iqcRows.length}</span>
+                      <span className="font-normal text-slate-500">
+                        Accepted:{' '}
+                        <strong className="text-emerald-700">
+                          {Math.max(
+                            0,
+                            Number(iqcModalTxn.qty || 0) -
+                              iqcRows.reduce((s, r) => s + (parseFloat(r.qty || '0') || 0), 0)
+                          )}{' '}
+                          {iqcModalTxn.unit}
+                        </strong>{' '}
+                        | Rejected:{' '}
+                        <strong className="text-rose-600">
+                          {iqcRows.reduce((s, r) => s + (parseFloat(r.qty || '0') || 0), 0)}{' '}
+                          {iqcModalTxn.unit}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Remarks collapsible */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setIqcShowRemarks((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-blue-200 text-blue-700 hover:bg-blue-50 rounded text-xs font-medium transition-colors"
+                    >
+                      <span>Remarks:</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${iqcShowRemarks ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {iqcShowRemarks && (
+                      <textarea
+                        rows={2}
+                        value={iqcRemarks}
+                        onChange={(e) => setIqcRemarks(e.target.value)}
+                        placeholder="Enter inspection remarks or notes..."
+                        className="mt-2 w-full p-2.5 border border-slate-200 rounded text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      />
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Bottom Action Buttons */}
+              <div className="flex items-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIqcModalTxn(null)}
+                  className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded text-xs font-semibold transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingIqc}
+                  onClick={() => handleSubmitIqc(false)}
+                  className="px-5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50"
+                >
+                  {submittingIqc ? 'Submitting...' : 'Submit'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

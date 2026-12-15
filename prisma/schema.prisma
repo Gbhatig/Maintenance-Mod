@@ -30,6 +30,7 @@ model Site {
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 
   isGlobal    Boolean  @default(false) @map("is_global")
+  siteType    String   @default("SUB_SITE") @map("site_type") // HQ | CENTRAL | SUB_SITE
   parentSiteId String?  @map("parent_site_id")
   parentSite  Site?    @relation("SiteHierarchy", fields: [parentSiteId], references: [id], onDelete: SetNull)
   subSites    Site[]   @relation("SiteHierarchy")
@@ -58,6 +59,7 @@ model Site {
 
   @@index([status, isDeleted], map: "sites_status_is_deleted_idx")
   @@index([isGlobal], map: "sites_is_global_idx")
+  @@index([siteType], map: "sites_site_type_idx")
   @@map("sites")
 }
 
@@ -67,6 +69,8 @@ model Warehouse {
   name                      String
   code                      String?  @unique
   type                      String   @default("FABRICATION") // FABRICATION | GALVANIZING | FG_YARD | RAW_MATERIAL | OTHER
+  orgRole                   String   @default("SUB_WAREHOUSE") @map("org_role") // HQ | CENTRAL | SUB_WAREHOUSE
+  isStockHolding            Boolean  @default(true) @map("is_stock_holding")
   linkedPartners            String?  @db.Text @map("linked_partners")
   mrnToIssue                Boolean  @default(false) @map("mrn_to_issue")
   rackTracking              Boolean  @default(false) @map("rack_tracking")
@@ -587,6 +591,8 @@ model LiveInventory {
   currentStock Float    @default(0) @map("current_stock")
   booked       Float    @default(0)
   onHand       Float    @default(0) @map("on_hand")
+  quarantineQty Float   @default(0) @map("quarantine_qty")
+  damagedQty   Float    @default(0) @map("damaged_qty")
   subconQty    Float    @default(0) @map("subcon_qty")
   reorderLevel Float    @default(0) @map("reorder_level")
   maxLevel     Float    @default(0) @map("max_level")
@@ -1245,4 +1251,226 @@ model AccessAuditLog {
   @@index([employeeUserId], map: "access_audit_logs_employee_user_id_idx")
   @@index([createdAt], map: "access_audit_logs_created_at_idx")
   @@map("access_audit_logs")
+}
+
+model QualityInspection {
+  id            String    @id @default(uuid())
+  inspectionNo  String    @unique @map("inspection_no")
+  siteId        String?   @map("site_id")
+  warehouseId   String    @map("warehouse_id")
+  poId          String?   @map("po_id")
+  grnId         String?   @map("grn_id")
+  itemId        String    @map("item_id")
+  receivedQty   Float     @map("received_qty")
+  acceptedQty   Float     @default(0) @map("accepted_qty")
+  quarantineQty Float     @default(0) @map("quarantine_qty")
+  rejectedQty   Float     @default(0) @map("rejected_qty")
+  damagedQty    Float     @default(0) @map("damaged_qty")
+  batchNo       String?   @map("batch_no")
+  serialNo      String?   @map("serial_no")
+  expiryDate    DateTime? @map("expiry_date")
+  status        String    @default("PENDING_INSPECTION") // PENDING_INSPECTION | PARTIALLY_ACCEPTED | ACCEPTED | REJECTED
+  inspectedBy   String?   @map("inspected_by")
+  inspectedAt   DateTime? @map("inspected_at")
+  notes         String?   @db.Text
+  isDeleted     Boolean   @default(false) @map("is_deleted")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([siteId, isDeleted], map: "quality_inspections_site_id_is_deleted_idx")
+  @@index([warehouseId], map: "quality_inspections_warehouse_id_idx")
+  @@index([poId], map: "quality_inspections_po_id_idx")
+  @@index([itemId], map: "quality_inspections_item_id_idx")
+  @@index([status], map: "quality_inspections_status_idx")
+  @@index([createdAt], map: "quality_inspections_created_at_idx")
+  @@map("quality_inspections")
+}
+
+model VendorBill {
+  id              String    @id @default(uuid())
+  billNo          String    @unique @map("bill_no")
+  vendorInvoiceNo String    @map("vendor_invoice_no")
+  siteId          String?   @map("site_id")
+  vendorId        String    @map("vendor_id")
+  poId            String?   @map("po_id")
+  billDate        DateTime  @default(now()) @map("bill_date")
+  dueDate         DateTime? @map("due_date")
+  subtotal        Float     @default(0)
+  taxAmount       Float     @default(0) @map("tax_amount")
+  totalAmount     Float     @default(0) @map("total_amount")
+  paidAmount      Float     @default(0) @map("paid_amount")
+  status          String    @default("SUBMITTED") // DRAFT | SUBMITTED | MISMATCH | APPROVED | PAYMENT_PENDING | PAID | REJECTED
+  matchStatus     String    @default("PENDING") @map("match_status") // PENDING | MATCHED | MISMATCH | OVERRIDDEN
+  mismatchReason  String?   @db.Text @map("mismatch_reason")
+  createdBy       String    @map("created_by")
+  approvedBy      String?   @map("approved_by")
+  approvedAt      DateTime? @map("approved_at")
+  isDeleted       Boolean   @default(false) @map("is_deleted")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  lines    VendorBillLine[]
+  payments VendorPayment[]
+
+  @@index([siteId, isDeleted], map: "vendor_bills_site_id_is_deleted_idx")
+  @@index([vendorId], map: "vendor_bills_vendor_id_idx")
+  @@index([poId], map: "vendor_bills_po_id_idx")
+  @@index([status], map: "vendor_bills_status_idx")
+  @@index([billDate], map: "vendor_bills_bill_date_idx")
+  @@index([createdAt], map: "vendor_bills_created_at_idx")
+  @@map("vendor_bills")
+}
+
+model VendorBillLine {
+  id           String   @id @default(uuid())
+  vendorBillId String   @map("vendor_bill_id")
+  itemId       String   @map("item_id")
+  poItemId     String?  @map("po_item_id")
+  billedQty    Float    @map("billed_qty")
+  unitPrice    Float    @map("unit_price")
+  taxRate      Float    @default(0) @map("tax_rate")
+  lineTotal    Float    @map("line_total")
+  matchNotes   String?  @map("match_notes")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  vendorBill VendorBill @relation(fields: [vendorBillId], references: [id], onDelete: Cascade)
+
+  @@index([vendorBillId], map: "vendor_bill_lines_bill_id_idx")
+  @@index([itemId], map: "vendor_bill_lines_item_id_idx")
+  @@map("vendor_bill_lines")
+}
+
+model VendorPayment {
+  id           String   @id @default(uuid())
+  paymentNo    String   @unique @map("payment_no")
+  vendorBillId String   @map("vendor_bill_id")
+  vendorId     String   @map("vendor_id")
+  amount       Float
+  paymentMode  String   @default("NEFT") @map("payment_mode") // NEFT | RTGS | CHEQUE | UPI
+  referenceNo  String?  @map("reference_no")
+  paidBy       String   @map("paid_by")
+  paidAt       DateTime @default(now()) @map("paid_at")
+  notes        String?
+  isDeleted    Boolean  @default(false) @map("is_deleted")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  vendorBill VendorBill @relation(fields: [vendorBillId], references: [id], onDelete: Cascade)
+
+  @@index([vendorBillId], map: "vendor_payments_bill_id_idx")
+  @@index([vendorId], map: "vendor_payments_vendor_id_idx")
+  @@index([paidAt], map: "vendor_payments_paid_at_idx")
+  @@map("vendor_payments")
+}
+
+model ApprovalRule {
+  id                String   @id @default(uuid())
+  docType           String   @map("doc_type") // MATERIAL_REQUEST | PURCHASE_INTENT | PURCHASE_ORDER | STOCK_ADJUSTMENT | VENDOR_BILL | EMERGENCY_PURCHASE
+  siteId            String?  @map("site_id")
+  minAmount         Float    @default(0) @map("min_amount")
+  maxAmount         Float?   @map("max_amount")
+  firstApproverRole String   @map("first_approver_role")
+  finalApproverRole String   @map("final_approver_role")
+  allowSelfApproval Boolean  @default(false) @map("allow_self_approval")
+  isActive          Boolean  @default(true) @map("is_active")
+  isDeleted         Boolean  @default(false) @map("is_deleted")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([docType, isActive], map: "approval_rules_doc_type_is_active_idx")
+  @@index([siteId, isDeleted], map: "approval_rules_site_id_is_deleted_idx")
+  @@map("approval_rules")
+}
+
+model ApprovalHistory {
+  id        String   @id @default(uuid())
+  docType   String   @map("doc_type")
+  docId     String   @map("doc_id")
+  docNo     String?  @map("doc_no")
+  step      String   @default("FINAL") // FIRST | FINAL
+  action    String   // SUBMITTED | APPROVED | REJECTED | OVERRIDDEN
+  actor     String
+  actorRole String?  @map("actor_role")
+  remarks   String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([docType, docId], map: "approval_history_doc_type_doc_id_idx")
+  @@index([createdAt], map: "approval_history_created_at_idx")
+  @@map("approval_history")
+}
+
+model NotificationLog {
+  id         String   @id @default(uuid())
+  siteId     String?  @map("site_id")
+  type       String   // INDENT_SUBMITTED | GRN_INSPECTION_PENDING | INVOICE_MISMATCH | LOW_STOCK | APPROVAL_OVERDUE | TRANSFER_DISCREPANCY
+  severity   String   @default("INFO") // INFO | WARNING | CRITICAL
+  title      String
+  message    String   @db.Text
+  docType    String?  @map("doc_type")
+  docId      String?  @map("doc_id")
+  targetRole String?  @map("target_role")
+  isRead     Boolean  @default(false) @map("is_read")
+  isDeleted  Boolean  @default(false) @map("is_deleted")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([siteId, isDeleted], map: "notification_logs_site_id_is_deleted_idx")
+  @@index([targetRole, isRead], map: "notification_logs_role_is_read_idx")
+  @@index([createdAt], map: "notification_logs_created_at_idx")
+  @@map("notification_logs")
+}
+
+model DocumentRevision {
+  id           String   @id @default(uuid())
+  docType      String   @map("doc_type")
+  docId        String   @map("doc_id")
+  revisionNo   Int      @map("revision_no")
+  snapshotJson String   @db.Text @map("snapshot_json")
+  changedBy    String   @map("changed_by")
+  reason       String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([docType, docId, revisionNo], map: "document_revisions_doc_rev_key")
+  @@index([docType, docId], map: "document_revisions_doc_type_doc_id_idx")
+  @@index([createdAt], map: "document_revisions_created_at_idx")
+  @@map("document_revisions")
+}
+
+model QualityIssue {
+  id         String   @id @default(uuid())
+  siteId     String?  @map("site_id")
+  label      String
+  department String   @default("Production")
+  severity   String   @default("Low") // Low | Medium | High | Critical
+  planned    Boolean  @default(false)
+  tags       String?  @db.LongText
+  createdBy  String?  @map("created_by")
+  updatedBy  String?  @map("updated_by")
+  isDeleted  Boolean  @default(false) @map("is_deleted")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([siteId, isDeleted], map: "quality_issues_site_id_is_deleted_idx")
+  @@index([department], map: "quality_issues_department_idx")
+  @@index([severity], map: "quality_issues_severity_idx")
+  @@index([createdAt], map: "quality_issues_created_at_idx")
+  @@map("quality_issues")
+}
+
+model IqcInspection {
+  id             String   @id @default(uuid())
+  transactionId  String   @map("transaction_id")
+  grnNo          String?  @map("grn_no")
+  itemId         String?  @map("item_id")
+  deliveredQty   Float    @default(0) @map("delivered_qty")
+  acceptedQty    Float    @default(0) @map("accepted_qty")
+  rejectedQty    Float    @default(0) @map("rejected_qty")
+  rejectionsJson String?  @db.LongText @map("rejections_json")
+  remarks        String?  @db.Text
+  inspectedBy    String?  @map("inspected_by")
+  status         String   @default("ALL_OK") // ALL_OK | PARTIAL_REJECTION | REJECTED
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([transactionId], map: "iqc_inspections_transaction_id_idx")
+  @@index([itemId], map: "iqc_inspections_item_id_idx")
+  @@index([createdAt], map: "iqc_inspections_created_at_idx")
+  @@map("iqc_inspections")
 }

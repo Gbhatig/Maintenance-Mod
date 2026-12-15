@@ -41,6 +41,11 @@ export async function POST(
       if (found.status === 'APPROVED') {
         throw new ApprovalError(400, { error: { message: 'Transaction is already approved' } });
       }
+      if (found.status === 'IQC_PENDING') {
+        throw new ApprovalError(400, {
+          error: { message: 'IQC inspection must be completed before approving this transaction' },
+        });
+      }
       if (found.status === 'WITHDRAWN') {
         throw new ApprovalError(400, {
           error: { message: 'Transaction was withdrawn and cannot be approved' },
@@ -73,25 +78,61 @@ export async function POST(
         const isInward = found.direction === 'INWARD' && found.destWarehouseId;
         const isOutward = found.direction === 'OUTWARD' && found.srcWarehouseId;
 
-        if ((isInward || isOutward) && !(found.qty > 0)) {
+        let iqcRejectedQty = 0;
+        if (isInward && typeof (tx as any).$queryRaw === 'function') {
+          try {
+            const iqcRows: Array<{ rejected_qty: number | bigint }> = await (tx as any).$queryRaw`
+              SELECT rejected_qty FROM iqc_inspections
+              WHERE transaction_id = ${found.id}
+              ORDER BY created_at DESC
+              LIMIT 1
+            `;
+            iqcRejectedQty = Number(iqcRows?.[0]?.rejected_qty ?? 0);
+          } catch {
+            iqcRejectedQty = 0;
+          }
+        }
+
+        if (isInward && !(found.qty > 0) && !(iqcRejectedQty > 0)) {
+          throw new ApprovalError(400, {
+            error: { message: 'Transaction quantity must be greater than 0' },
+          });
+        }
+        if (isOutward && !(found.qty > 0)) {
           throw new ApprovalError(400, {
             error: { message: 'Transaction quantity must be greater than 0' },
           });
         }
 
         if (isInward) {
-          await postMovement(tx, {
-            itemId: found.itemId,
-            warehouseId: found.destWarehouseId as string,
-            stage,
-            qtyChange: found.qty,
-            movementType: 'GRN',
-            refType: 'INVENTORY_TRANSACTION',
-            refId: found.id,
-            refNo: found.grnNo,
-            actor,
-            permissionContext,
-          });
+          if (found.qty > 0) {
+            await postMovement(tx, {
+              itemId: found.itemId,
+              warehouseId: found.destWarehouseId as string,
+              stage,
+              qtyChange: found.qty,
+              movementType: 'GRN',
+              refType: 'INVENTORY_TRANSACTION',
+              refId: found.id,
+              refNo: found.grnNo,
+              actor,
+              permissionContext,
+            });
+          }
+          if (iqcRejectedQty > 0) {
+            await postMovement(tx, {
+              itemId: found.itemId,
+              warehouseId: found.destWarehouseId as string,
+              stage: 'REJECTED',
+              qtyChange: iqcRejectedQty,
+              movementType: 'GRN',
+              refType: 'INVENTORY_TRANSACTION',
+              refId: found.id,
+              refNo: found.grnNo,
+              actor,
+              permissionContext,
+            });
+          }
         } else if (isOutward) {
           // Optional (STOCK_HONOR_RESERVATIONS=true): reserved stock is protected from other
           // dispatches, and a dispatch carrying a sales order uses up that order's reservations.

@@ -13,19 +13,44 @@ export async function GET(request: NextRequest) {
       where.status = status;
     }
 
-    // Check if the requested siteId is a Global Site
-    let isGlobalSite = false;
+    // Check if the requested siteId is Central Store, HQ, or Global Site
+    let isGlobalOrCentral = false;
+    let isHqOnlyView = false;
     if (siteId && siteId !== 'ALL') {
       const siteRec = await prisma.site.findUnique({
         where: { id: siteId },
         select: { id: true, isGlobal: true },
       });
-      isGlobalSite = Boolean(siteRec?.isGlobal);
+      const siteTypeRows: Array<{ site_type: string }> = await prisma.$queryRaw`
+        SELECT site_type FROM sites WHERE id = ${siteId} LIMIT 1
+      `;
+      const siteType = siteTypeRows[0]?.site_type || 'SUB_SITE';
+      const centralCountRows: Array<{ cnt: bigint | number }> = await prisma.$queryRaw`
+        SELECT COUNT(*) as cnt FROM sites WHERE site_type = 'CENTRAL' AND is_deleted = false
+      `;
+      const hasCentralSite = Number(centralCountRows[0]?.cnt ?? 0) > 0;
 
-      // If it is NOT global site, filter strictly by this sub site.
-      // If it IS global site, show all indents (both global & sub sites) so Global Site can approve & create PO.
-      if (!isGlobalSite) {
+      if (siteType === 'CENTRAL') {
+        // Central Warehouse sees indents from all sites for approval
+        isGlobalOrCentral = true;
+      } else if (siteType === 'HQ') {
+        isGlobalOrCentral = true;
+        // Once Central exists, HQ only sees indents approved by Central (ready for PO)
+        isHqOnlyView = hasCentralSite;
+      } else if (siteRec?.isGlobal) {
+        isGlobalOrCentral = true;
+      } else {
+        // Sub-site sees only its own indents
         where.siteId = siteId;
+      }
+    }
+
+    const hqVisibleStatuses = ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED'];
+    if (isHqOnlyView) {
+      if (status && status !== 'ALL') {
+        where.status = hqVisibleStatuses.includes(status) ? status : '__NONE__';
+      } else {
+        where.status = { in: hqVisibleStatuses };
       }
     }
 
@@ -39,9 +64,10 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const baseWhere = {
+    const baseWhere: any = {
       isDeleted: false,
-      ...(siteId && siteId !== 'ALL' && !isGlobalSite ? { siteId } : {}),
+      ...(siteId && siteId !== 'ALL' && !isGlobalOrCentral ? { siteId } : {}),
+      ...(isHqOnlyView ? { status: { in: hqVisibleStatuses } } : {}),
     };
 
     const [allCount, forApprovalCount, approvedCount, issuedCount, partialCount, receivedCount, rejectedCount] =
