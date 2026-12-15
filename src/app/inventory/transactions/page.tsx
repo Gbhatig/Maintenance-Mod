@@ -15,50 +15,35 @@ import {
   Building2,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
+  Folder,
+  FolderOpen,
   X,
   FileText,
   Truck,
+  Gauge,
   ShieldCheck,
   Trash2,
   Layers,
   Sparkles,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { isOtherSiteContext } from '@/lib/site-helpers';
 import SelectItemsModal, { CatalogItem } from '@/components/SelectItemsModal';
+import SearchableItemSelect from '@/components/SearchableItemSelect';
 import { ModalSizeControls, ModalSize, MODAL_SIZE_CLASSES } from '@/components/ModalSizeControls';
+import {
+  formatTransactionDateTime,
+  groupTransactionsIntoFolders,
+  TransactionFolderGroup,
+  TransactionGroupItem,
+} from '@/lib/transaction-groups';
 
-interface Transaction {
-  id: string;
-  direction: 'INWARD' | 'OUTWARD';
-  grn_no: string;
-  mrn_type: string;
-  partner_name?: string | null;
-  po_id?: string | null;
-  po_number?: string | null;
-  sales_order?: string | null;
-  dest_warehouse_id?: string | null;
-  dest_warehouse_name?: string | null;
-  src_warehouse_id?: string | null;
-  src_warehouse_name?: string | null;
-  item_id?: string | null;
-  item_code?: string | null;
-  item_name?: string | null;
-  qty: number;
-  delivered_qty?: number | null;
-  approved_qty?: number | null;
-  rejected_qty?: number | null;
-  unit: string;
-  inspected_by?: string | null;
-  truck_number?: string | null;
-  invoice_number?: string | null;
-  status: string; // PENDING | IQC_PENDING | APPROVED | WITHDRAWN
-  site_id?: string | null;
-  txn_date: string;
-  created_at: string;
-}
+type Transaction = TransactionGroupItem;
 
 export default function TransactionsPage() {
   const { activeSiteId, sites, selectedSite, activeSite } = useSiteContext();
+  const isSubSiteOnly = isOtherSiteContext(activeSiteId, activeSite);
 
   const [directionTab, setDirectionTab] = useState<'INWARD' | 'OUTWARD'>('INWARD');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -90,6 +75,9 @@ export default function TransactionsPage() {
   const [purchaseOrdersList, setPurchaseOrdersList] = useState<any[]>([]);
   const [employeesList, setEmployeesList] = useState<any[]>([]);
   const [liveInventoryList, setLiveInventoryList] = useState<any[]>([]);
+  const [siteVehiclesList, setSiteVehiclesList] = useState<any[]>([]);
+  const [pendingRequisitions, setPendingRequisitions] = useState<any[]>([]);
+  const [pendingRequisitionIdFromUrl, setPendingRequisitionIdFromUrl] = useState<string | null>(null);
 
   // Inward Form Data
   interface InwardItemRow {
@@ -147,15 +135,21 @@ export default function TransactionsPage() {
   });
   const [creatingWorkshop, setCreatingWorkshop] = useState(false);
 
-  // Outward Form Data (Outward to warehouse, Workshop, Truck Number, Invoice Number, Source Warehouse, Supervisor, Matrix items)
+  // Outward Form Data (Central: destination warehouse; Sub-site: vehicle, person issued, meter reading)
   const [outwardForm, setOutwardForm] = useState({
-    outward_to: '', // Destination Warehouse
+    outward_to: '', // Destination Warehouse (Central)
     partner_name: '', // Workshop
     workshop_id: '',
     truck_number: '',
     invoice_number: '',
     src_warehouse_id: '',
-    inspected_by: '', // Supervisor / Issuer (linked to source warehouse)
+    inspected_by: '', // Supervisor / Issuer (Central)
+    vehicle_id: '', // Vehicle (Sub-site)
+    vehicle_meter_reading: '', // Meter Reading (Sub-site)
+    person_issued: '', // Person Issued (Sub-site)
+    requisition_id: '', // Linked Material Requisition (Central fulfilling site request)
+    requisition_no: '',
+    requisition_actor: '',
     remarks: '',
     show_remarks: false,
     is_bulk_request: false,
@@ -166,11 +160,21 @@ export default function TransactionsPage() {
       { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
       { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
       { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-    ],
+    ] as Array<{
+      item_id: string;
+      item_code: string;
+      item_name: string;
+      qty: number | string;
+      unit: string;
+      warehouse_id?: string;
+    }>,
   });
 
   const [submittingForm, setSubmittingForm] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [approvingFolderKey, setApprovingFolderKey] = useState<string | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [outwardRequestNow, setOutwardRequestNow] = useState<Date>(() => new Date());
 
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
@@ -316,8 +320,52 @@ export default function TransactionsPage() {
     return list.filter((w) => w.site_id === activeSiteId || w.siteId === activeSiteId);
   }, [activeSiteId, warehousesList, allWarehousesList]);
 
-  // Live Inventory stock available in the selected outward warehouse
+  // Live Inventory stock available for the outward source (site-wide for sub-sites, warehouse-scoped for Central)
   const outwardAvailableLiveItems = React.useMemo(() => {
+    const siteWhIds = new Set(outwardSiteWarehouses.map((w: any) => w.id));
+
+    if (isSubSiteOnly) {
+      if (!activeSiteId) return [];
+      const siteLiveRecords = liveInventoryList.filter(
+        (inv: any) =>
+          (inv.site_id === activeSiteId || siteWhIds.has(inv.warehouse_id)) &&
+          inv.stage !== 'REJECTED'
+      );
+
+      // Deduplicate by item_id, preferring the warehouse/stage record with the highest stock
+      const bestByItem = new Map<string, any>();
+      for (const inv of siteLiveRecords) {
+        const existing = bestByItem.get(inv.item_id);
+        if (!existing || Number(inv.current_stock || 0) > Number(existing.current_stock || 0)) {
+          bestByItem.set(inv.item_id, inv);
+        }
+      }
+
+      return Array.from(bestByItem.values())
+        .map((inv: any) => {
+          const catalogMatch = itemsCatalog.find((c) => c.id === inv.item_id);
+          return {
+            id: inv.item_id,
+            item_code: inv.item_code || catalogMatch?.item_code || '',
+            name: inv.item_name || catalogMatch?.name || 'Item',
+            short_name: catalogMatch?.short_name || '',
+            item_type: catalogMatch?.item_type || inv.stage || 'RAW_MATERIAL',
+            unit: inv.unit || catalogMatch?.unit || 'Pcs',
+            item_group: catalogMatch?.item_group || (inv.item_group ? { id: inv.item_group, name: inv.item_group } : null),
+            item_group_id: catalogMatch?.item_group_id || null,
+            available_stock: Number(inv.current_stock || 0),
+            warehouse_id: inv.warehouse_id,
+            warehouse_name: inv.warehouse_name,
+          };
+        })
+        .sort((a, b) => {
+          const aHasStock = a.available_stock > 0 ? 0 : 1;
+          const bHasStock = b.available_stock > 0 ? 0 : 1;
+          if (aHasStock !== bHasStock) return aHasStock - bHasStock;
+          return (a.item_code || '').localeCompare(b.item_code || '');
+        });
+    }
+
     if (!outwardForm.src_warehouse_id) {
       return [];
     }
@@ -326,6 +374,7 @@ export default function TransactionsPage() {
     const warehouseLiveRecords = liveInventoryList.filter(
       (inv: any) =>
         inv.warehouse_id === outwardForm.src_warehouse_id &&
+        inv.stage !== 'REJECTED' &&
         Number(inv.current_stock || 0) > 0
     );
 
@@ -342,13 +391,20 @@ export default function TransactionsPage() {
         item_group: catalogMatch?.item_group || (inv.item_group ? { id: inv.item_group, name: inv.item_group } : null),
         item_group_id: catalogMatch?.item_group_id || null,
         available_stock: Number(inv.current_stock || 0),
+        warehouse_id: inv.warehouse_id,
+        warehouse_name: inv.warehouse_name,
       };
     });
-  }, [outwardForm.src_warehouse_id, liveInventoryList, itemsCatalog]);
+  }, [isSubSiteOnly, activeSiteId, outwardSiteWarehouses, outwardForm.src_warehouse_id, liveInventoryList, itemsCatalog]);
 
-  // Supervisors strictly linked to the chosen Source Warehouse
+  // Supervisors strictly linked to the chosen Source Warehouse / Active Site
   const warehouseSupervisors = React.useMemo(() => {
-    if (!outwardForm.src_warehouse_id) {
+    const allWhs = allWarehousesList.length > 0 ? allWarehousesList : warehousesList;
+    const effectiveWhId = outwardForm.src_warehouse_id || (isSubSiteOnly ? outwardSiteWarehouses[0]?.id : '');
+    const selectedWh = allWhs.find((w) => w.id === effectiveWhId);
+    const selectedSiteId = selectedWh?.site_id || selectedWh?.siteId || (isSubSiteOnly ? activeSiteId : null);
+
+    if (!effectiveWhId && !selectedSiteId) {
       return {
         assignedStaff: employeesList,
         siteStaff: [],
@@ -356,14 +412,10 @@ export default function TransactionsPage() {
       };
     }
 
-    const allWhs = allWarehousesList.length > 0 ? allWarehousesList : warehousesList;
-    const selectedWh = allWhs.find((w) => w.id === outwardForm.src_warehouse_id);
-    const selectedSiteId = selectedWh?.site_id || selectedWh?.siteId;
-
     // 1. Employees directly assigned to this warehouse in employee_warehouses
-    const assignedStaff = employeesList.filter((e) =>
-      e.warehouses?.some((w: any) => w.id === outwardForm.src_warehouse_id)
-    );
+    const assignedStaff = effectiveWhId
+      ? employeesList.filter((e) => e.warehouses?.some((w: any) => w.id === effectiveWhId))
+      : [];
 
     // 2. Employees at the same site
     const siteStaff = employeesList.filter((e) => {
@@ -379,7 +431,7 @@ export default function TransactionsPage() {
       siteStaff,
       allStaff: employeesList,
     };
-  }, [outwardForm.src_warehouse_id, employeesList, allWarehousesList, warehousesList]);
+  }, [outwardForm.src_warehouse_id, outwardSiteWarehouses, isSubSiteOnly, activeSiteId, employeesList, allWarehousesList, warehousesList]);
 
   // Handle Create Workshop
   const handleCreateWorkshop = async (e: React.FormEvent) => {
@@ -625,16 +677,17 @@ export default function TransactionsPage() {
   const fetchPrerequisites = async () => {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
-      const [itRes, igRes, whRes, allWhRes, vnRes, poRes, empRes, invRes, wsRes] = await Promise.all([
-        fetch(`/api/v1/items?page_size=200${siteQuery ? `&${siteQuery}` : ''}`),
+      const [itRes, igRes, whRes, allWhRes, vnRes, poRes, empRes, invRes, wsRes, vehRes] = await Promise.all([
+        fetch(`/api/v1/items?page_size=5000${siteQuery ? `&${siteQuery}` : ''}`),
         fetch(`/api/v1/item-groups${siteQuery ? `?${siteQuery}` : ''}`),
         fetch(`/api/v1/warehouses${siteQuery ? `?${siteQuery}` : ''}`),
         fetch('/api/v1/warehouses'),
         fetch(`/api/v1/vendors${siteQuery ? `?${siteQuery}` : ''}`),
         fetch(`/api/v1/purchase-orders?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
         fetch(`/api/v1/employees?page_size=200`),
-        fetch(`/api/v1/live-inventory`),
+        fetch(`/api/v1/live-inventory${siteQuery ? `?${siteQuery}` : ''}`),
         fetch('/api/v1/workshops'),
+        fetch(`/api/v1/vehicles?status=ACTIVE${siteQuery ? `&${siteQuery}` : ''}`),
       ]);
       if (itRes.ok) setItemsCatalog((await itRes.json()).data || []);
       if (igRes.ok) setItemGroupsList((await igRes.json()).data || []);
@@ -645,21 +698,109 @@ export default function TransactionsPage() {
       if (empRes && empRes.ok) setEmployeesList((await empRes.json()).data || []);
       if (invRes && invRes.ok) setLiveInventoryList((await invRes.json()).data || []);
       if (wsRes && wsRes.ok) setWorkshopsList((await wsRes.json()).data || []);
+      if (vehRes && vehRes.ok) setSiteVehiclesList((await vehRes.json()).data || []);
+      if (!isSubSiteOnly) {
+        const reqRes = await fetch('/api/v1/stock/transfers?status=PENDING&page_size=50');
+        if (reqRes.ok) {
+          setPendingRequisitions((await reqRes.json()).data || []);
+        }
+      } else {
+        setPendingRequisitions([]);
+      }
     } catch (err) {
       console.error('Error fetching prerequisites:', err);
     }
   };
 
+  const fetchPendingRequisitions = async () => {
+    if (isSubSiteOnly) {
+      setPendingRequisitions([]);
+      return;
+    }
+    try {
+      const reqRes = await fetch('/api/v1/stock/transfers?status=PENDING&page_size=50');
+      if (reqRes.ok) {
+        setPendingRequisitions((await reqRes.json()).data || []);
+      }
+    } catch (err) {
+      console.error('Error fetching pending requisitions:', err);
+    }
+  };
+
+  const handleOpenOutwardForRequisition = (req: any, customEmployees?: any[]) => {
+    const emps = customEmployees && customEmployees.length > 0 ? customEmployees : employeesList;
+    const whEmp = emps.find((e) =>
+      e.warehouses?.some((w: any) => w.id === req.src_warehouse_id)
+    );
+    const reqLines = Array.isArray(req.lines) && req.lines.length > 0
+      ? req.lines.map((l: any) => ({
+          item_id: l.item_id || '',
+          item_code: l.item_code || '',
+          item_name: l.item_name || '',
+          qty: l.qty ?? '',
+          unit: l.unit || 'Pcs',
+          warehouse_id: req.src_warehouse_id,
+        }))
+      : [{ item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' }];
+
+    setDirectionTab('OUTWARD');
+    setOutwardRequestNow(new Date());
+    setOutwardForm({
+      outward_to: req.dest_warehouse_id || '',
+      partner_name: req.dest_warehouse_name || '',
+      workshop_id: '',
+      truck_number: '',
+      invoice_number: '',
+      src_warehouse_id: req.src_warehouse_id || '',
+      inspected_by: whEmp?.name || emps[0]?.name || '',
+      vehicle_id: '',
+      vehicle_meter_reading: '',
+      person_issued: '',
+      requisition_id: req.id,
+      requisition_no: req.transfer_no || '',
+      requisition_actor: req.actor || '',
+      remarks: req.notes
+        ? `${req.notes} (Requisition: ${req.transfer_no}${req.actor ? ` • Requested by ${req.actor}` : ''})`
+        : `Material Requisition ${req.transfer_no}${req.actor ? ` • Requested by ${req.actor}` : ''}`,
+      show_remarks: true,
+      is_bulk_request: false,
+      add_rows_count: 1,
+      items: reqLines,
+    });
+    setIsOutwardModalOpen(true);
+  };
+
+  const prevActiveSiteIdRef = React.useRef<string | null | undefined>(undefined);
   useEffect(() => {
     fetchPrerequisites();
-  }, [activeSiteId]);
+    if (prevActiveSiteIdRef.current !== undefined && prevActiveSiteIdRef.current !== activeSiteId) {
+      if (prevActiveSiteIdRef.current !== null) {
+        setIsInwardModalOpen(false);
+        setIsOutwardModalOpen(false);
+      }
+    }
+    prevActiveSiteIdRef.current = activeSiteId;
+  }, [activeSiteId, isSubSiteOnly]);
 
   // Handle URL query parameters (e.g. ?action=inward&po_id=XYZ)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const searchParams = new URLSearchParams(window.location.search);
     const action = searchParams.get('action');
+    const dirParam = searchParams.get('direction');
+    const requisitionIdParam = searchParams.get('requisition_id');
     const poId = searchParams.get('po_id') || searchParams.get('inward_po_id');
+
+    if (dirParam === 'OUTWARD') {
+      setDirectionTab('OUTWARD');
+    } else if (dirParam === 'INWARD') {
+      setDirectionTab('INWARD');
+    }
+
+    if (requisitionIdParam && !isSubSiteOnly) {
+      setDirectionTab('OUTWARD');
+      setPendingRequisitionIdFromUrl(requisitionIdParam);
+    }
 
     if (action === 'inward' || poId) {
       setDirectionTab('INWARD');
@@ -732,6 +873,43 @@ export default function TransactionsPage() {
   useEffect(() => {
     fetchTransactions();
   }, [directionTab, statusFilter, activeSiteId, searchQuery]);
+
+  // Auto-open Outward Request pre-filled when arriving from a Material Requisition notification
+  useEffect(() => {
+    if (!pendingRequisitionIdFromUrl || isSubSiteOnly) return;
+    const match = pendingRequisitions.find((r) => r.id === pendingRequisitionIdFromUrl);
+    if (match) {
+      handleOpenOutwardForRequisition(match);
+      setPendingRequisitionIdFromUrl(null);
+    }
+  }, [pendingRequisitionIdFromUrl, pendingRequisitions, isSubSiteOnly]);
+
+  // Live system clock for the Outward Request form Date & Time field
+  useEffect(() => {
+    if (!isOutwardModalOpen) return;
+    setOutwardRequestNow(new Date());
+    const timer = setInterval(() => {
+      setOutwardRequestNow(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOutwardModalOpen]);
+
+  const groupedTransactions = React.useMemo(
+    () => groupTransactionsIntoFolders(transactions),
+    [transactions]
+  );
+
+  const toggleFolder = (folderKey: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderKey)) {
+        next.delete(folderKey);
+      } else {
+        next.add(folderKey);
+      }
+      return next;
+    });
+  };
 
   const openIqcModal = async (txn: Transaction) => {
     setIqcModalTxn(txn);
@@ -819,6 +997,47 @@ export default function TransactionsPage() {
       showNotification(err.message, 'error');
     } finally {
       setApprovingId(null);
+    }
+  };
+
+  // Handle Approve All pending items inside a request folder
+  const handleApproveFolder = async (group: TransactionFolderGroup<Transaction>) => {
+    const pendingItems = group.items.filter((it) => it.status === 'PENDING');
+    if (pendingItems.length === 0) return;
+
+    setApprovingFolderKey(group.key);
+    let approvedCount = 0;
+    let lastError = '';
+    try {
+      for (const item of pendingItems) {
+        const res = await fetch(`/api/v1/transactions/${item.id}/approve`, {
+          method: 'POST',
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          lastError = data.error?.message || `Failed to approve ${item.grn_no}`;
+        } else {
+          approvedCount += 1;
+        }
+      }
+
+      if (approvedCount === pendingItems.length) {
+        showNotification(
+          `Approved all ${approvedCount} item${approvedCount > 1 ? 's' : ''} in ${group.baseRef} and synced stock!`
+        );
+      } else if (approvedCount > 0) {
+        showNotification(
+          `Approved ${approvedCount}/${pendingItems.length} items in ${group.baseRef}. Error: ${lastError}`,
+          'error'
+        );
+      } else {
+        showNotification(lastError || 'Failed to approve folder items', 'error');
+      }
+      fetchTransactions();
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to approve folder items', 'error');
+    } finally {
+      setApprovingFolderKey(null);
     }
   };
 
@@ -938,18 +1157,65 @@ export default function TransactionsPage() {
   // Submit Outward Request
   const handleSaveOutward = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!outwardForm.outward_to?.trim()) {
-      showNotification('Destination Warehouse is required', 'error');
-      return;
-    }
-    if (!outwardForm.src_warehouse_id) {
-      showNotification('Source warehouse is required to dispatch stock', 'error');
-      return;
-    }
 
     const filledItems = outwardForm.items.filter(
       (it) => it.item_id || it.item_code || it.item_name || it.qty
     );
+
+    const resolvedSrcWarehouseId = isSubSiteOnly
+      ? filledItems.find((it) => it.warehouse_id)?.warehouse_id ||
+        outwardForm.src_warehouse_id ||
+        outwardSiteWarehouses[0]?.id ||
+        ''
+      : outwardForm.src_warehouse_id;
+
+    if (!resolvedSrcWarehouseId) {
+      showNotification(
+        isSubSiteOnly
+          ? 'No active warehouse found for this site'
+          : 'Source warehouse is required to dispatch stock',
+        'error'
+      );
+      return;
+    }
+
+    let selectedVehicle: any = null;
+    let parsedMeterReading: number | null = null;
+
+    if (isSubSiteOnly) {
+      if (!outwardForm.vehicle_id) {
+        showNotification('Please select a site vehicle', 'error');
+        return;
+      }
+      selectedVehicle = siteVehiclesList.find((v: any) => v.id === outwardForm.vehicle_id);
+      if (!selectedVehicle) {
+        showNotification('Selected vehicle does not belong to this site', 'error');
+        return;
+      }
+      if (!outwardForm.person_issued?.trim()) {
+        showNotification('Person issued is required', 'error');
+        return;
+      }
+      parsedMeterReading = Number(outwardForm.vehicle_meter_reading);
+      if (
+        outwardForm.vehicle_meter_reading === '' ||
+        Number.isNaN(parsedMeterReading) ||
+        parsedMeterReading < 0
+      ) {
+        showNotification('Please enter a valid vehicle meter reading', 'error');
+        return;
+      }
+      if (parsedMeterReading < Number(selectedVehicle.currentMeterReading || 0)) {
+        showNotification(
+          `Meter reading (${parsedMeterReading}) cannot be lower than vehicle's current reading (${selectedVehicle.currentMeterReading} ${selectedVehicle.meterUnit || 'HOURS'})`,
+          'error'
+        );
+        return;
+      }
+    } else if (!outwardForm.outward_to?.trim()) {
+      showNotification('Destination Warehouse is required', 'error');
+      return;
+    }
 
     if (filledItems.length === 0) {
       showNotification('Please add at least one item with requested quantity', 'error');
@@ -967,9 +1233,10 @@ export default function TransactionsPage() {
         return;
       }
 
-      // Check available live stock in selected warehouse
+      // Check available live stock in the item's warehouse
+      const itemWhId = itm.warehouse_id || resolvedSrcWarehouseId;
       const stockMatch = liveInventoryList.find(
-        (inv: any) => inv.item_id === itm.item_id && inv.warehouse_id === outwardForm.src_warehouse_id
+        (inv: any) => inv.item_id === itm.item_id && inv.warehouse_id === itemWhId && inv.stage !== 'REJECTED'
       );
       const available = stockMatch ? Number(stockMatch.current_stock || 0) : 0;
       if (outQty > available) {
@@ -981,31 +1248,55 @@ export default function TransactionsPage() {
       }
     }
 
-    // Try to match destination warehouse if outward_to was selected
+    // Try to match destination warehouse if outward_to was selected (Central flow)
     const allWhs = allWarehousesList.length > 0 ? allWarehousesList : warehousesList;
-    const matchedDestWh = allWhs.find((w: any) => w.id === outwardForm.outward_to || w.name === outwardForm.outward_to);
+    const matchedDestWh = !isSubSiteOnly
+      ? allWhs.find((w: any) => w.id === outwardForm.outward_to || w.name === outwardForm.outward_to)
+      : null;
 
-    setSubmittingForm(true);
-    try {
-      const res = await fetch('/api/v1/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+    const payload = isSubSiteOnly
+      ? {
           direction: 'OUTWARD',
-          partner_name: matchedDestWh ? matchedDestWh.name : outwardForm.outward_to.trim(),
-          dest_warehouse_id: matchedDestWh?.id || null,
-          truck_number: outwardForm.truck_number || null,
-          invoice_number: outwardForm.invoice_number || null,
-          src_warehouse_id: outwardForm.src_warehouse_id,
-          inspected_by: outwardForm.inspected_by || null,
-          mrn_type: matchedDestWh ? matchedDestWh.name : (outwardForm.outward_to || 'Site Dispatch'),
+          src_warehouse_id: resolvedSrcWarehouseId,
+          vehicle_id: selectedVehicle.id,
+          vehicle_meter_reading: parsedMeterReading,
+          person_issued: outwardForm.person_issued.trim(),
+          inspected_by: outwardForm.person_issued.trim(),
+          partner_name: selectedVehicle.name
+            ? `${selectedVehicle.vehicleNumber} (${selectedVehicle.name})`
+            : selectedVehicle.vehicleNumber,
+          mrn_type: 'VEHICLE_ISSUE',
           status: 'PENDING',
           items: filledItems.map((it) => ({
             item_id: it.item_id,
             qty: parseFloat(it.qty as any),
             unit: it.unit || 'Pcs',
           })),
-        }),
+        }
+      : {
+          direction: 'OUTWARD',
+          partner_name: matchedDestWh ? matchedDestWh.name : outwardForm.outward_to.trim(),
+          dest_warehouse_id: matchedDestWh?.id || null,
+          truck_number: outwardForm.truck_number || null,
+          invoice_number: outwardForm.invoice_number || null,
+          src_warehouse_id: resolvedSrcWarehouseId,
+          inspected_by: outwardForm.inspected_by || null,
+          mrn_type: matchedDestWh ? matchedDestWh.name : outwardForm.outward_to || 'Site Dispatch',
+          requisition_id: outwardForm.requisition_id || undefined,
+          status: 'PENDING',
+          items: filledItems.map((it) => ({
+            item_id: it.item_id,
+            qty: parseFloat(it.qty as any),
+            unit: it.unit || 'Pcs',
+          })),
+        };
+
+    setSubmittingForm(true);
+    try {
+      const res = await fetch('/api/v1/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -1013,9 +1304,21 @@ export default function TransactionsPage() {
         throw new Error(err.error?.message || 'Failed to create outward request');
       }
 
-      showNotification('Outward dispatch request created successfully!');
+      showNotification(
+        isSubSiteOnly
+          ? `Vehicle outward request created for ${selectedVehicle.vehicleNumber}!`
+          : outwardForm.requisition_id
+          ? `Requisition ${outwardForm.requisition_no} approved & Outward Dispatch initiated! Requesting site notified.`
+          : 'Outward dispatch request created successfully!'
+      );
       setIsOutwardModalOpen(false);
-      fetchTransactions();
+      if (directionTab !== 'OUTWARD') {
+        setDirectionTab('OUTWARD');
+      } else {
+        fetchTransactions();
+      }
+      fetchPrerequisites();
+      fetchPendingRequisitions();
     } catch (err: any) {
       showNotification(err.message, 'error');
     } finally {
@@ -1067,7 +1370,7 @@ export default function TransactionsPage() {
       `"${t.truck_number || ''}"`,
       `"${t.invoice_number || ''}"`,
       `"${t.status}"`,
-      `"${new Date(t.txn_date).toLocaleDateString()}"`,
+      `"${formatTransactionDateTime(t.txn_date)}"`,
     ]);
 
     const timestamp = new Date().toISOString().split('T')[0];
@@ -1082,6 +1385,367 @@ export default function TransactionsPage() {
     link.click();
     document.body.removeChild(link);
     showNotification('CSV exported successfully!');
+  };
+
+  const renderTransactionRow = (t: Transaction, isFolderChild = false, lineIndex = 0) => (
+    <tr
+      key={t.id}
+      className={
+        isFolderChild
+          ? 'bg-blue-50/25 hover:bg-blue-50/50 transition-colors border-l-4 border-l-blue-400'
+          : 'hover:bg-slate-50/80 transition-colors'
+      }
+    >
+      <td className={`py-3 px-4 ${isFolderChild ? 'pl-9' : ''}`}>
+        <div className="flex items-center gap-1.5">
+          {isFolderChild && (
+            <span className="text-[10px] font-mono text-slate-400">#{lineIndex + 1}</span>
+          )}
+          <span className="font-mono font-bold text-blue-700">{t.grn_no}</span>
+        </div>
+        <div className="text-[10px] text-slate-400">{formatTransactionDateTime(t.txn_date)}</div>
+      </td>
+
+      <td className="py-3 px-4 font-medium text-slate-900">
+        {t.partner_name || '-'}
+        <div className="text-[10px] text-slate-400 font-normal">{t.mrn_type}</div>
+      </td>
+
+      <td className="py-3 px-4 font-mono text-slate-700">
+        <div>{t.po_number || '-'}</div>
+        {t.sales_order && <div className="text-[10px] text-slate-400">Ref: {t.sales_order}</div>}
+      </td>
+
+      <td className="py-3 px-4">
+        <div className="font-bold text-slate-900">{t.item_code || '-'}</div>
+        <div className="text-[11px] text-slate-500 max-w-[180px] truncate">{t.item_name}</div>
+      </td>
+
+      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+        {directionTab === 'INWARD' ? (t.delivered_qty ?? t.qty) : t.qty}{' '}
+        <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+      </td>
+
+      {directionTab === 'INWARD' && (
+        <>
+          <td className="py-3 px-4 text-right font-mono font-bold">
+            {t.approved_qty !== null && t.approved_qty !== undefined ? (
+              <span className="text-emerald-700">
+                {t.approved_qty}{' '}
+                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+              </span>
+            ) : (
+              <span className="text-slate-400 font-normal">-</span>
+            )}
+          </td>
+          <td className="py-3 px-4 text-right font-mono font-bold">
+            {t.rejected_qty !== null && t.rejected_qty !== undefined ? (
+              <span className={t.rejected_qty > 0 ? 'text-rose-600' : 'text-slate-500'}>
+                {t.rejected_qty}{' '}
+                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
+              </span>
+            ) : (
+              <span className="text-slate-400 font-normal">-</span>
+            )}
+          </td>
+        </>
+      )}
+
+      <td className="py-3 px-4 text-slate-700 font-medium">
+        {t.direction === 'INWARD' ? t.dest_warehouse_name || '-' : t.src_warehouse_name || '-'}
+      </td>
+
+      <td className="py-3 px-4 text-slate-600 text-[11px]">
+        {t.truck_number && (
+          <div className="flex items-center gap-1">
+            <Truck className="w-3 h-3 text-slate-400" />
+            <span>{t.truck_number}</span>
+          </div>
+        )}
+        {t.invoice_number && (
+          t.invoice_number.startsWith('Meter:') ? (
+            <div className="flex items-center gap-1 text-[10px] text-cyan-700 font-medium mt-0.5">
+              <Gauge className="w-3 h-3 text-cyan-600" />
+              <span>{t.invoice_number}</span>
+            </div>
+          ) : (
+            <div className="text-[10px] text-slate-400">Inv: {t.invoice_number}</div>
+          )
+        )}
+      </td>
+
+      <td className="py-3 px-4 text-slate-600">{t.inspected_by || '-'}</td>
+
+      <td className="py-3 px-4 text-center">
+        {t.status === 'APPROVED' ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+            <span>APPROVED</span>
+          </span>
+        ) : t.status === 'IQC_PENDING' ? (
+          <button
+            type="button"
+            onClick={() => openIqcModal(t)}
+            title="Click to perform Incoming Quality Control (IQC)"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 hover:ring-2 hover:ring-amber-300 cursor-pointer transition-all"
+          >
+            <span>IQC PENDING</span>
+          </button>
+        ) : t.status === 'WITHDRAWN' ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+            <span>WITHDRAWN</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+            <span>PENDING</span>
+          </span>
+        )}
+      </td>
+
+      <td className="py-3 px-4 text-center">
+        {t.status === 'IQC_PENDING' ? (
+          <span className="text-[11px] text-amber-600 font-semibold">
+            Awaiting IQC
+          </span>
+        ) : t.status === 'WITHDRAWN' ? (
+          <span className="text-[11px] text-rose-600 font-semibold">
+            Rejected / Withdrawn
+          </span>
+        ) : t.status !== 'APPROVED' ? (
+          <button
+            onClick={() => handleApproveTransaction(t.id)}
+            disabled={approvingId === t.id}
+            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors disabled:opacity-50"
+            title="Approve transaction and increment Live Inventory stock"
+          >
+            <ShieldCheck className="w-3 h-3" />
+            <span>{approvingId === t.id ? 'Syncing...' : 'Approve'}</span>
+          </button>
+        ) : (
+          <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-center gap-1">
+            <CheckCircle2 className="w-3.5 h-3.5" /> Stock Synced
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+
+  const renderFolderRow = (group: TransactionFolderGroup<Transaction>) => {
+    const isExpanded = expandedFolders.has(group.key);
+    const totalCount = group.items.length;
+    const approvedCount = group.items.filter((i) => i.status === 'APPROVED').length;
+    const pendingItems = group.items.filter((i) => i.status === 'PENDING');
+    const iqcCount = group.items.filter((i) => i.status === 'IQC_PENDING').length;
+    const withdrawnCount = group.items.filter((i) => i.status === 'WITHDRAWN').length;
+
+    const units = Array.from(new Set(group.items.map((i) => i.unit || 'Pcs')));
+    const totalQty = group.items.reduce(
+      (sum, i) => sum + Number(directionTab === 'INWARD' ? (i.delivered_qty ?? i.qty) : i.qty || 0),
+      0
+    );
+    const totalApprovedQty = group.items.reduce((sum, i) => sum + Number(i.approved_qty ?? 0), 0);
+    const totalRejectedQty = group.items.reduce((sum, i) => sum + Number(i.rejected_qty ?? 0), 0);
+    const hasIqcTotals = group.items.some((i) => i.approved_qty !== null && i.approved_qty !== undefined);
+
+    const previewNames = group.items
+      .slice(0, 2)
+      .map((i) => i.item_code || i.item_name || 'Item')
+      .join(', ');
+
+    const isAllApproved = approvedCount === totalCount;
+    const isAllWithdrawn = withdrawnCount === totalCount;
+    const isAllIqc = iqcCount === totalCount;
+    const isAllPending = pendingItems.length === totalCount;
+
+    return (
+      <React.Fragment key={group.key}>
+        <tr
+          onClick={() => toggleFolder(group.key)}
+          className={`cursor-pointer transition-colors border-b border-slate-200 ${
+            isExpanded ? 'bg-blue-50/60 hover:bg-blue-50' : 'bg-slate-50/70 hover:bg-blue-50/40'
+          }`}
+        >
+          <td className="py-3 px-4">
+            <div className="flex items-center gap-2">
+              {isExpanded ? (
+                <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+              )}
+              {isExpanded ? (
+                <FolderOpen className="w-4 h-4 text-amber-600 shrink-0" />
+              ) : (
+                <Folder className="w-4 h-4 text-amber-600 shrink-0" />
+              )}
+              <span className="font-mono font-bold text-slate-900">{group.baseRef}</span>
+            </div>
+            <div className="text-[10px] text-slate-500 mt-1 pl-6 flex items-center gap-1">
+              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+              <span>{formatTransactionDateTime(group.txn_date)}</span>
+            </div>
+          </td>
+
+          <td className="py-3 px-4 font-medium text-slate-900">
+            <div>
+              {group.direction === 'OUTWARD' && group.dest_warehouse_name
+                ? `To: ${group.dest_warehouse_name}${group.dest_warehouse_site_name ? ` (${group.dest_warehouse_site_name})` : ''}`
+                : group.partner_name}
+            </div>
+            <div className="text-[10px] text-slate-500 font-normal">
+              {group.mrn_type === 'CENTRAL_TRANSFER'
+                ? 'Central Transfer Folder'
+                : group.direction === 'OUTWARD' && group.dest_warehouse_id
+                ? 'Central → Site Dispatch'
+                : group.mrn_type}
+            </div>
+          </td>
+
+          <td className="py-3 px-4 font-mono text-slate-700">
+            <div>{group.po_number || '-'}</div>
+            {group.sales_order && (
+              <div className="text-[10px] text-slate-400">Ref: {group.sales_order}</div>
+            )}
+          </td>
+
+          <td className="py-3 px-4">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[11px]">
+                {totalCount} {totalCount === 1 ? 'Item' : 'Items'}
+              </span>
+              <span className="text-[10px] text-slate-400 font-medium">
+                {isExpanded ? 'Click to collapse' : 'Click to open'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 max-w-[210px] truncate mt-0.5">
+              {previewNames}
+              {totalCount > 2 ? ` +${totalCount - 2} more` : ''}
+            </div>
+          </td>
+
+          <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+            {totalQty}{' '}
+            <span className="text-[10px] font-normal text-slate-400">
+              {units.length === 1 ? units[0] : 'units'}
+            </span>
+          </td>
+
+          {directionTab === 'INWARD' && (
+            <>
+              <td className="py-3 px-4 text-right font-mono font-bold">
+                {hasIqcTotals ? (
+                  <span className="text-emerald-700">
+                    {totalApprovedQty}{' '}
+                    <span className="text-[10px] font-normal text-slate-400">
+                      {units.length === 1 ? units[0] : ''}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-slate-400 font-normal">-</span>
+                )}
+              </td>
+              <td className="py-3 px-4 text-right font-mono font-bold">
+                {hasIqcTotals ? (
+                  <span className={totalRejectedQty > 0 ? 'text-rose-600' : 'text-slate-500'}>
+                    {totalRejectedQty}{' '}
+                    <span className="text-[10px] font-normal text-slate-400">
+                      {units.length === 1 ? units[0] : ''}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-slate-400 font-normal">-</span>
+                )}
+              </td>
+            </>
+          )}
+
+          <td className="py-3 px-4 text-slate-700 font-medium">
+            {group.src_warehouse_name && group.dest_warehouse_name
+              ? `${group.src_warehouse_name} → ${group.dest_warehouse_name}`
+              : group.direction === 'INWARD'
+              ? group.dest_warehouse_name || '-'
+              : group.src_warehouse_name || '-'}
+          </td>
+
+          <td className="py-3 px-4 text-slate-600 text-[11px]">
+            {group.truck_number && (
+              <div className="flex items-center gap-1">
+                <Truck className="w-3 h-3 text-slate-400" />
+                <span>{group.truck_number}</span>
+              </div>
+            )}
+            {group.invoice_number && (
+              group.invoice_number.startsWith('Meter:') ? (
+                <div className="flex items-center gap-1 text-[10px] text-cyan-700 font-medium mt-0.5">
+                  <Gauge className="w-3 h-3 text-cyan-600" />
+                  <span>{group.invoice_number}</span>
+                </div>
+              ) : (
+                <div className="text-[10px] text-slate-400">Inv: {group.invoice_number}</div>
+              )
+            )}
+          </td>
+
+          <td className="py-3 px-4 text-slate-600">{group.inspected_by || '-'}</td>
+
+          <td className="py-3 px-4 text-center">
+            {isAllApproved ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                APPROVED
+              </span>
+            ) : isAllWithdrawn ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                WITHDRAWN
+              </span>
+            ) : isAllIqc ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                IQC PENDING
+              </span>
+            ) : isAllPending ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                PENDING
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                PARTIAL ({approvedCount}/{totalCount})
+              </span>
+            )}
+          </td>
+
+          <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+            {pendingItems.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => handleApproveFolder(group)}
+                disabled={approvingFolderKey === group.key}
+                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors disabled:opacity-50"
+                title="Approve all pending items in this folder"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>
+                  {approvingFolderKey === group.key
+                    ? 'Syncing...'
+                    : pendingItems.length > 1
+                    ? 'Approve All'
+                    : 'Approve'}
+                </span>
+              </button>
+            ) : isAllApproved ? (
+              <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Stock Synced
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => toggleFolder(group.key)}
+                className="text-[11px] text-blue-700 font-semibold hover:underline"
+              >
+                {isExpanded ? 'Hide Items' : 'Open Folder'}
+              </button>
+            )}
+          </td>
+        </tr>
+        {isExpanded && group.items.map((item, idx) => renderTransactionRow(item, true, idx))}
+      </React.Fragment>
+    );
   };
 
   return (
@@ -1140,34 +1804,57 @@ export default function TransactionsPage() {
           </div>
 
           {/* Action Buttons */}
-          <button
-            onClick={() => {
-              setInwardForm({
-                partner_name: '',
-                po_id: '',
-                sales_order: '',
-                dest_warehouse_id: '',
-                item_id: '',
-                qty: '' as any,
-                unit: '',
-                inspected_by: '',
-                truck_number: '',
-                invoice_number: '',
-                mrn_type: '',
-                items: [],
-              });
-              setIsInwardModalOpen(true);
-            }}
-            className="h-8 px-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
-          >
-            <ArrowDownLeft className="w-3.5 h-3.5" />
-            <span>+ Inward Request</span>
-          </button>
+          {!isSubSiteOnly ? (
+            <button
+              onClick={() => {
+                setInwardForm({
+                  partner_name: '',
+                  po_id: '',
+                  sales_order: '',
+                  dest_warehouse_id: '',
+                  item_id: '',
+                  qty: '' as any,
+                  unit: '',
+                  inspected_by: '',
+                  truck_number: '',
+                  invoice_number: '',
+                  mrn_type: '',
+                  items: [],
+                });
+                setIsInwardModalOpen(true);
+              }}
+              className="h-8 px-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5" />
+              <span>+ Inward Request</span>
+            </button>
+          ) : (
+            <span
+              title="This site receives inward stock from Central Warehouse dispatches only"
+              className="h-8 px-3 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold rounded flex items-center gap-1.5"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Inward: Central Only</span>
+            </span>
+          )}
 
           <button
             onClick={() => {
               const allWhs = allWarehousesList.length > 0 ? allWarehousesList : warehousesList;
-              const defaultWh = allWhs[0]?.id || '';
+              const centralWh = allWhs.find((w: any) => w.org_role === 'CENTRAL' || w.orgRole === 'CENTRAL');
+              const defaultWh = isSubSiteOnly
+                ? outwardSiteWarehouses[0]?.id || warehousesList[0]?.id || ''
+                : (activeSiteId && activeSiteId !== 'ALL' ? warehousesList[0]?.id : centralWh?.id) ||
+                  warehousesList[0]?.id ||
+                  allWhs[0]?.id ||
+                  '';
+              const whEmp = employeesList.find((e) =>
+                e.warehouses?.some((w: any) => w.id === defaultWh)
+              );
+              const siteEmp = employeesList.find((e) =>
+                e.sites?.some((s: any) => s.id === activeSiteId)
+              );
+              setOutwardRequestNow(new Date());
               setOutwardForm({
                 outward_to: '',
                 partner_name: '',
@@ -1175,7 +1862,13 @@ export default function TransactionsPage() {
                 truck_number: '',
                 invoice_number: '',
                 src_warehouse_id: defaultWh,
-                inspected_by: employeesList[0]?.name || '',
+                inspected_by: whEmp?.name || employeesList[0]?.name || '',
+                vehicle_id: '',
+                vehicle_meter_reading: '',
+                person_issued: whEmp?.name || siteEmp?.name || '',
+                requisition_id: '',
+                requisition_no: '',
+                requisition_actor: '',
                 remarks: '',
                 show_remarks: false,
                 is_bulk_request: false,
@@ -1232,6 +1925,14 @@ export default function TransactionsPage() {
           >
             <ArrowUpRight className="w-4 h-4" />
             <span>Outward Dispatches (MRN)</span>
+            {!isSubSiteOnly && pendingRequisitions.length > 0 && (
+              <span
+                title={`${pendingRequisitions.length} pending site material requisition(s)`}
+                className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold animate-pulse"
+              >
+                {pendingRequisitions.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -1254,14 +1955,110 @@ export default function TransactionsPage() {
       </div>
 
       {/* Data Table */}
-      <div className="p-6">
+      <div className="p-6 space-y-4">
+        {/* Pending Site Requisition Notification Banner for Central */}
+        {!isSubSiteOnly && pendingRequisitions.length > 0 && directionTab === 'INWARD' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-amber-900">
+              <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>{pendingRequisitions.length} Pending Material Requisition{pendingRequisitions.length > 1 ? 's' : ''}</strong>{' '}
+                received from sites awaiting Outward Dispatch approval.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDirectionTab('OUTWARD')}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded text-xs transition-colors shrink-0"
+            >
+              View in Outward Dispatches &rarr;
+            </button>
+          </div>
+        )}
+
+        {/* Incoming Material Requisitions Panel in Outward Dispatches (Central / HQ) */}
+        {!isSubSiteOnly && directionTab === 'OUTWARD' && pendingRequisitions.length > 0 && (
+          <div className="bg-white border border-blue-200 rounded-lg shadow-2xs overflow-hidden">
+            <div className="px-4 py-2.5 bg-blue-50/80 border-b border-blue-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-blue-950">
+                <Truck className="w-4 h-4 text-blue-600" />
+                <span>Incoming Material Requisitions from Sites ({pendingRequisitions.length})</span>
+              </div>
+              <span className="text-[11px] text-blue-700 font-medium">
+                Open a request to review items, fill dispatch details &amp; approve
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {pendingRequisitions.map((req) => (
+                <div
+                  key={req.id}
+                  className="px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-mono font-bold text-blue-700">{req.transfer_no}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                        PENDING DISPATCH
+                      </span>
+                      <span className="text-slate-700 font-semibold">
+                        To: {req.dest_warehouse_name}
+                        {req.dest_site_name ? ` (${req.dest_site_name})` : ''}
+                      </span>
+                      <span className="text-slate-400">•</span>
+                      <span className="text-slate-600">
+                        Requested by: <strong>{req.actor || 'Site Staff'}</strong>
+                      </span>
+                      <span className="text-slate-400">•</span>
+                      <span className="text-[11px] text-slate-500">
+                        {formatTransactionDateTime(req.created_at)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-slate-700">
+                        {req.lines?.length || 0} item(s):
+                      </span>
+                      {(req.lines || []).slice(0, 4).map((l: any, i: number) => (
+                        <span
+                          key={l.id || i}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700"
+                        >
+                          {l.item_code || l.item_id} ({l.qty} {l.unit || ''})
+                        </span>
+                      ))}
+                      {(req.lines?.length || 0) > 4 && (
+                        <span className="text-slate-400">+{req.lines.length - 4} more</span>
+                      )}
+                      {req.notes && (
+                        <span className="text-slate-500 italic ml-1">— &ldquo;{req.notes}&rdquo;</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenOutwardForRequisition(req)}
+                      className="px-3.5 py-1.5 bg-[#0C38A8] hover:bg-blue-800 text-white font-bold text-xs rounded shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                      <span>Open Outward Request</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
                   <th className="py-3 px-4">GRN / Ref No</th>
-                  <th className="py-3 px-4">Partner / Destination</th>
+                  <th className="py-3 px-4">
+                    {directionTab === 'OUTWARD' ? 'Destination / Vehicle' : 'Partner / Destination'}
+                  </th>
                   <th className="py-3 px-4">PO / Sales Order</th>
                   <th className="py-3 px-4">Item Details</th>
                   <th className="py-3 px-4 text-right">Quantity</th>
@@ -1272,8 +2069,12 @@ export default function TransactionsPage() {
                     </>
                   )}
                   <th className="py-3 px-4">Warehouse</th>
-                  <th className="py-3 px-4">Vehicle & Invoice</th>
-                  <th className="py-3 px-4">Inspected By</th>
+                  <th className="py-3 px-4">
+                    {directionTab === 'OUTWARD' ? 'Vehicle & Meter / Inv' : 'Vehicle & Invoice'}
+                  </th>
+                  <th className="py-3 px-4">
+                    {directionTab === 'OUTWARD' ? 'Person Issued / Issuer' : 'Inspected By'}
+                  </th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-center w-28">Actions</th>
                 </tr>
@@ -1296,139 +2097,26 @@ export default function TransactionsPage() {
                     </td>
                   </tr>
                 ) : (
-                  transactions.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="font-mono font-bold text-blue-700">{t.grn_no}</div>
-                        <div className="text-[10px] text-slate-400">{new Date(t.txn_date).toLocaleDateString()}</div>
-                      </td>
-
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        {t.partner_name || '-'}
-                        <div className="text-[10px] text-slate-400 font-normal">{t.mrn_type}</div>
-                      </td>
-
-                      <td className="py-3 px-4 font-mono text-slate-700">
-                        <div>{t.po_number || '-'}</div>
-                        {t.sales_order && <div className="text-[10px] text-slate-400">SO: {t.sales_order}</div>}
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900">{t.item_code || '-'}</div>
-                        <div className="text-[11px] text-slate-500 max-w-[180px] truncate">{t.item_name}</div>
-                      </td>
-
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {directionTab === 'INWARD' ? (t.delivered_qty ?? t.qty) : t.qty}{' '}
-                        <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
-                      </td>
-
-                      {directionTab === 'INWARD' && (
-                        <>
-                          <td className="py-3 px-4 text-right font-mono font-bold">
-                            {t.approved_qty !== null && t.approved_qty !== undefined ? (
-                              <span className="text-emerald-700">
-                                {t.approved_qty}{' '}
-                                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 font-normal">-</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono font-bold">
-                            {t.rejected_qty !== null && t.rejected_qty !== undefined ? (
-                              <span className={t.rejected_qty > 0 ? 'text-rose-600' : 'text-slate-500'}>
-                                {t.rejected_qty}{' '}
-                                <span className="text-[10px] font-normal text-slate-400">{t.unit}</span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 font-normal">-</span>
-                            )}
-                          </td>
-                        </>
-                      )}
-
-                      <td className="py-3 px-4 text-slate-700 font-medium">
-                        {t.direction === 'INWARD' ? t.dest_warehouse_name || '-' : t.src_warehouse_name || '-'}
-                      </td>
-
-                      <td className="py-3 px-4 text-slate-600 text-[11px]">
-                        {t.truck_number && (
-                          <div className="flex items-center gap-1">
-                            <Truck className="w-3 h-3 text-slate-400" />
-                            <span>{t.truck_number}</span>
-                          </div>
-                        )}
-                        {t.invoice_number && <div className="text-[10px] text-slate-400">Inv: {t.invoice_number}</div>}
-                      </td>
-
-                      <td className="py-3 px-4 text-slate-600">{t.inspected_by || '-'}</td>
-
-                      <td className="py-3 px-4 text-center">
-                        {t.status === 'APPROVED' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                            <span>APPROVED</span>
-                          </span>
-                        ) : t.status === 'IQC_PENDING' ? (
-                          <button
-                            type="button"
-                            onClick={() => openIqcModal(t)}
-                            title="Click to perform Incoming Quality Control (IQC)"
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 hover:ring-2 hover:ring-amber-300 cursor-pointer transition-all"
-                          >
-                            <span>IQC PENDING</span>
-                          </button>
-                        ) : t.status === 'WITHDRAWN' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
-                            <span>WITHDRAWN</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                            <span>PENDING</span>
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-center">
-                        {t.status === 'IQC_PENDING' ? (
-                          <span className="text-[11px] text-amber-600 font-semibold">
-                            Awaiting IQC
-                          </span>
-                        ) : t.status === 'WITHDRAWN' ? (
-                          <span className="text-[11px] text-rose-600 font-semibold">
-                            Rejected / Withdrawn
-                          </span>
-                        ) : t.status !== 'APPROVED' ? (
-                          <button
-                            onClick={() => handleApproveTransaction(t.id)}
-                            disabled={approvingId === t.id}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors disabled:opacity-50"
-                            title="Approve transaction and increment Live Inventory stock"
-                          >
-                            <ShieldCheck className="w-3 h-3" />
-                            <span>{approvingId === t.id ? 'Syncing...' : 'Approve'}</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Stock Synced
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  groupedTransactions.map((group) =>
+                    group.isFolder
+                      ? renderFolderRow(group)
+                      : renderTransactionRow(group.items[0], false, 0)
+                  )
                 )}
               </tbody>
             </table>
           </div>
 
           <div className="bg-slate-50 px-6 py-2.5 border-t border-slate-200 text-xs text-slate-600 font-medium">
-            Showing {transactions.length} {directionTab.toLowerCase()} transactions
+            Showing {groupedTransactions.length}{' '}
+            {groupedTransactions.length === 1 ? 'request' : 'requests'} ({transactions.length}{' '}
+            {directionTab.toLowerCase()} {transactions.length === 1 ? 'line item' : 'line items'})
           </div>
         </div>
       </div>
 
-      {/* New Inward Request Modal */}
-      {isInwardModalOpen && (
+      {/* New Inward Request Modal (Central / HQ / Global only) */}
+      {isInwardModalOpen && !isSubSiteOnly && (
         <div
           data-modal-size-managed="true"
           className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
@@ -1929,51 +2617,58 @@ export default function TransactionsPage() {
                 className="inline-flex items-center gap-2 text-slate-800 hover:text-slate-950 font-bold text-base transition-colors"
               >
                 <ChevronLeft className="w-5 h-5 text-slate-600" />
-                <span>Outward Request</span>
+                <span>{isSubSiteOnly ? 'Site Outward Request (Vehicle Issue)' : 'Outward Request'}</span>
               </button>
 
-              {/* Site Selector pill / dropdown */}
-              <div className="relative">
-                <select
-                  value={
-                    outwardForm.src_warehouse_id
-                      ? (warehousesList.length > 0 ? warehousesList : allWarehousesList).find(
-                          (w) => w.id === outwardForm.src_warehouse_id
-                        )?.site_id || activeSiteId || ''
-                      : activeSiteId || ''
-                  }
-                  onChange={(e) => {
-                    const selSiteId = e.target.value;
-                    const availableWhs = (warehousesList.length > 0 ? warehousesList : allWarehousesList).filter(
-                      (w) => !selSiteId || selSiteId === 'ALL' || w.site_id === selSiteId || w.siteId === selSiteId
-                    );
-                    setOutwardForm((prev) => ({
-                      ...prev,
-                      src_warehouse_id: availableWhs[0]?.id || '',
-                      // Reset item selections since warehouse changed
-                      items: [
-                        { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs', lot_id: '' },
-                        { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs', lot_id: '' },
-                        { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs', lot_id: '' },
-                        { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs', lot_id: '' },
-                        { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs', lot_id: '' },
-                      ],
-                    }));
-                  }}
-                  className="h-8 pl-3 pr-7 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer appearance-none shadow-2xs"
-                >
-                  {sites.length > 0 ? (
-                    sites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={activeSiteId || ''}>{activeSite?.name || 'Main Site'}</option>
-                  )}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-2.5 pointer-events-none" />
-              </div>
+              {/* Site Selector pill / dropdown (locked to current site for non-Central/non-HQ sites) */}
+              {isSubSiteOnly ? (
+                <span className="h-8 px-3 bg-blue-50 border border-blue-200 rounded text-xs font-semibold text-blue-800 inline-flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{activeSite?.name} (Site Specific)</span>
+                </span>
+              ) : (
+                <div className="relative">
+                  <select
+                    value={
+                      outwardForm.src_warehouse_id
+                        ? (warehousesList.length > 0 ? warehousesList : allWarehousesList).find(
+                            (w) => w.id === outwardForm.src_warehouse_id
+                          )?.site_id || activeSiteId || ''
+                        : activeSiteId || ''
+                    }
+                    onChange={(e) => {
+                      const selSiteId = e.target.value;
+                      const availableWhs = (warehousesList.length > 0 ? warehousesList : allWarehousesList).filter(
+                        (w) => !selSiteId || selSiteId === 'ALL' || w.site_id === selSiteId || w.siteId === selSiteId
+                      );
+                      setOutwardForm((prev) => ({
+                        ...prev,
+                        src_warehouse_id: availableWhs[0]?.id || '',
+                        // Reset item selections since warehouse changed
+                        items: [
+                          { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                          { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                          { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                          { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                          { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                        ],
+                      }));
+                    }}
+                    className="h-8 pl-3 pr-7 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer appearance-none shadow-2xs"
+                  >
+                    {sites.length > 0 ? (
+                      sites.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={activeSiteId || ''}>{activeSite?.name || 'Main Site'}</option>
+                    )}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-2.5 pointer-events-none" />
+                </div>
+              )}
             </div>
 
             {/* Right: Close button */}
@@ -1994,149 +2689,367 @@ export default function TransactionsPage() {
             onSubmit={handleSaveOutward}
             className="flex-1 flex flex-col p-6 max-w-[1500px] w-full mx-auto space-y-5"
           >
-            {/* Top Form Controls matching Image 1 */}
-            <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs space-y-4">
-              {/* Row 1: Outward to (Destination Warehouse) */}
-              <div className="grid grid-cols-1 gap-5">
-                {/* Outward to */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Outward to (Destination Warehouse) <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      required
-                      value={outwardForm.outward_to}
-                      onChange={(e) => setOutwardForm({ ...outwardForm, outward_to: e.target.value })}
-                      className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
-                    >
-                      <option value="">Select Destination Warehouse</option>
-                      {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                        <optgroup key={siteName} label={`Site: ${siteName}`}>
-                          {whs.map((w) => (
-                            <option key={w.id} value={w.name}>
-                              {w.name} {w.code ? `(${w.code})` : ''}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+            {outwardForm.requisition_id && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
+                <div className="flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>
+                    Fulfilling Site Material Requisition{' '}
+                    <strong className="font-mono">{outwardForm.requisition_no}</strong>
+                    {outwardForm.requisition_actor
+                      ? ` • Requested by ${outwardForm.requisition_actor}`
+                      : ''}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-blue-700">
+                  Fill remaining dispatch details and click Approve &amp; Initiate Outward
+                </span>
+              </div>
+            )}
+            {/* Top Form Controls */}
+            {isSubSiteOnly ? (
+              <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* Vehicle Number */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Vehicle Number <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        required
+                        data-searchable="true"
+                        data-search-placeholder="Search vehicle number or name..."
+                        value={outwardForm.vehicle_id}
+                        onChange={(e) => {
+                          const vehId = e.target.value;
+                          const veh = siteVehiclesList.find((v: any) => v.id === vehId);
+                          setOutwardForm({
+                            ...outwardForm,
+                            vehicle_id: vehId,
+                            vehicle_meter_reading:
+                              veh && veh.currentMeterReading !== undefined
+                                ? String(veh.currentMeterReading)
+                                : '',
+                          });
+                        }}
+                        className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
+                      >
+                        <option value="">
+                          {siteVehiclesList.length === 0
+                            ? 'No active vehicles registered for this site'
+                            : 'Select Site Vehicle'}
+                        </option>
+                        {siteVehiclesList.map((v: any) => (
+                          <option key={v.id} value={v.id}>
+                            {v.vehicleNumber}
+                            {v.name ? ` — ${v.name}` : ''}
+                            {v.model ? ` (${v.model})` : ''} [Curr: {v.currentMeterReading ?? 0}{' '}
+                            {v.meterUnit || 'HOURS'}]
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                    </div>
+                    {siteVehiclesList.length === 0 && (
+                      <p className="text-[11px] text-amber-700 mt-1">
+                        No vehicles found for {activeSite?.name}.{' '}
+                        <Link href="/inventory/vehicle-life" className="underline font-semibold">
+                          Register vehicle in Vehicle Item Life
+                        </Link>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Vehicle Meter Reading */}
+                  <div>
+                    {(() => {
+                      const selVeh = siteVehiclesList.find((v: any) => v.id === outwardForm.vehicle_id);
+                      const meterUnit = selVeh?.meterUnit || 'HOURS';
+                      return (
+                        <>
+                          <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                            <span>
+                              Vehicle Meter Reading <span className="text-rose-500">*</span>
+                            </span>
+                            {selVeh && (
+                              <span className="text-[10px] font-normal text-slate-500">
+                                Current: <strong>{selVeh.currentMeterReading ?? 0}</strong> {meterUnit}
+                              </span>
+                            )}
+                          </label>
+                          <div className="flex items-center">
+                            <div className="relative flex-1">
+                              <Gauge className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                              <input
+                                type="number"
+                                step="any"
+                                min={selVeh ? Number(selVeh.currentMeterReading || 0) : 0}
+                                required
+                                placeholder="Enter current meter reading"
+                                value={outwardForm.vehicle_meter_reading}
+                                onChange={(e) =>
+                                  setOutwardForm({
+                                    ...outwardForm,
+                                    vehicle_meter_reading: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 pl-8 pr-3 border border-slate-300 rounded-l text-xs font-mono text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 shadow-2xs"
+                              />
+                            </div>
+                            <span className="h-9 px-2.5 inline-flex items-center bg-slate-100 border border-l-0 border-slate-300 rounded-r text-[11px] font-semibold text-slate-600">
+                              {meterUnit}
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Person Issued */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Person Issued <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        required
+                        data-searchable="true"
+                        data-search-placeholder="Search employee name or code..."
+                        value={outwardForm.person_issued}
+                        onChange={(e) =>
+                          setOutwardForm({
+                            ...outwardForm,
+                            person_issued: e.target.value,
+                            inspected_by: e.target.value,
+                          })
+                        }
+                        className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
+                      >
+                        <option value="">Select Person Issued</option>
+                        {warehouseSupervisors.assignedStaff.length > 0 && (
+                          <optgroup label="Warehouse Staff">
+                            {warehouseSupervisors.assignedStaff.map((e) => (
+                              <option key={e.id} value={e.name}>
+                                {e.name} {e.emp_code ? `(${e.emp_code})` : ''} -{' '}
+                                {e.role?.name || e.department?.name || 'Staff'}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {warehouseSupervisors.siteStaff.length > 0 && (
+                          <optgroup label="Site Staff">
+                            {warehouseSupervisors.siteStaff.map((e) => (
+                              <option key={e.id} value={e.name}>
+                                {e.name} {e.emp_code ? `(${e.emp_code})` : ''} -{' '}
+                                {e.role?.name || e.department?.name || 'Staff'}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {warehouseSupervisors.assignedStaff.length === 0 &&
+                          warehouseSupervisors.siteStaff.length === 0 && (
+                            <optgroup label="All Staff">
+                              {employeesList.map((e) => (
+                                <option key={e.id} value={e.name}>
+                                  {e.name} {e.emp_code ? `(${e.emp_code})` : ''} -{' '}
+                                  {e.role?.name || e.department?.name || 'Staff'}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  {/* Date & Time (System Generated) */}
+                  <div>
+                    <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                      <span>Date &amp; Time</span>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
+                        System Generated
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <Clock className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        readOnly
+                        disabled
+                        value={formatTransactionDateTime(outwardRequestNow)}
+                        title="Automatically generated by the system"
+                        className="w-full h-9 pl-8 pr-3 border border-slate-200 rounded text-xs font-mono font-medium text-slate-700 bg-slate-50 cursor-not-allowed shadow-2xs"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
+            ) : (
+              <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs space-y-4">
+                {/* Row 1: Outward to (Destination Warehouse) & System-Generated Date & Time of Request */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Outward to */}
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Outward to (Destination Warehouse) <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        required
+                        value={outwardForm.outward_to}
+                        onChange={(e) => setOutwardForm({ ...outwardForm, outward_to: e.target.value })}
+                        className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
+                      >
+                        <option value="">Select Destination Warehouse</option>
+                        {destinationWarehousesGrouped.map(([siteName, whs]) => (
+                          <optgroup key={siteName} label={`Site: ${siteName}`}>
+                            {whs.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name} {w.code ? `(${w.code})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                    </div>
+                  </div>
 
-              {/* Row 2: Truck Number, Invoice Number, Source Warehouse, Supervisor / Issuer */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
-                {/* Truck Number */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Truck Number</label>
-                  <textarea
-                    rows={2}
-                    placeholder="Enter truck / vehicle details"
-                    value={outwardForm.truck_number}
-                    onChange={(e) => setOutwardForm({ ...outwardForm, truck_number: e.target.value })}
-                    className="w-full p-2.5 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 resize-none shadow-2xs"
-                  />
-                </div>
-
-                {/* Invoice Number */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Invoice Number</label>
-                  <textarea
-                    rows={2}
-                    placeholder="Enter invoice / challan number"
-                    value={outwardForm.invoice_number}
-                    onChange={(e) => setOutwardForm({ ...outwardForm, invoice_number: e.target.value })}
-                    className="w-full p-2.5 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 resize-none shadow-2xs"
-                  />
-                </div>
-
-                {/* Source Warehouse * (All warehouses across all sites) */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Source Warehouse <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      required
-                      value={outwardForm.src_warehouse_id}
-                      onChange={(e) => {
-                        const newWhId = e.target.value;
-                        setOutwardForm({
-                          ...outwardForm,
-                          src_warehouse_id: newWhId,
-                          // Reset item rows when source warehouse changes
-                          items: [
-                            { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-                            { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-                            { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-                            { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-                            { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
-                          ],
-                        });
-                      }}
-                      className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
-                    >
-                      <option value="">Select Source Warehouse</option>
-                      {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                        <optgroup key={siteName} label={`Site: ${siteName}`}>
-                          {whs.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name} {w.code ? `(${w.code})` : ''}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                  {/* Date & Time of Request (System Generated) */}
+                  <div>
+                    <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                      <span>Date &amp; Time of Request</span>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
+                        System Generated
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <Clock className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        readOnly
+                        disabled
+                        value={formatTransactionDateTime(outwardRequestNow)}
+                        title="Automatically generated by the system"
+                        className="w-full h-9 pl-8 pr-3 border border-slate-200 rounded text-xs font-mono font-medium text-slate-700 bg-slate-50 cursor-not-allowed shadow-2xs"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Supervisor / Issuer * (Linked to Source Warehouse) */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Supervisor / Issuer <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      required
-                      value={outwardForm.inspected_by}
-                      onChange={(e) => setOutwardForm({ ...outwardForm, inspected_by: e.target.value })}
-                      className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
-                    >
-                      <option value="">Select Issuer / Supervisor</option>
-                      {warehouseSupervisors.assignedStaff.length > 0 && (
-                        <optgroup label="Assigned Warehouse In-charge & Supervisors">
-                          {warehouseSupervisors.assignedStaff.map((e) => (
-                            <option key={e.id} value={e.name}>
-                              {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Supervisor'}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {warehouseSupervisors.siteStaff.length > 0 && (
-                        <optgroup label="Site Staff & Officers">
-                          {warehouseSupervisors.siteStaff.map((e) => (
+                {/* Row 2: Truck Number, Invoice Number, Source Warehouse, Supervisor / Issuer */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
+                  {/* Truck Number */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Truck Number</label>
+                    <textarea
+                      rows={2}
+                      placeholder="Enter truck / vehicle details"
+                      value={outwardForm.truck_number}
+                      onChange={(e) => setOutwardForm({ ...outwardForm, truck_number: e.target.value })}
+                      className="w-full p-2.5 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 resize-none shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Invoice Number */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Invoice Number</label>
+                    <textarea
+                      rows={2}
+                      placeholder="Enter invoice / challan number"
+                      value={outwardForm.invoice_number}
+                      onChange={(e) => setOutwardForm({ ...outwardForm, invoice_number: e.target.value })}
+                      className="w-full p-2.5 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 resize-none shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Source Warehouse * (All warehouses across all sites) */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Source Warehouse <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        required
+                        value={outwardForm.src_warehouse_id}
+                        onChange={(e) => {
+                          const newWhId = e.target.value;
+                          setOutwardForm({
+                            ...outwardForm,
+                            src_warehouse_id: newWhId,
+                            // Reset item rows when source warehouse changes
+                            items: [
+                              { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                              { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                              { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                              { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                              { item_id: '', item_code: '', item_name: '', qty: '' as any, unit: 'Pcs' },
+                            ],
+                          });
+                        }}
+                        className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
+                      >
+                        <option value="">Select Source Warehouse</option>
+                        {destinationWarehousesGrouped.map(([siteName, whs]) => (
+                          <optgroup key={siteName} label={`Site: ${siteName}`}>
+                            {whs.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name} {w.code ? `(${w.code})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  {/* Supervisor / Issuer * (Linked to Source Warehouse) */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Supervisor / Issuer <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        required
+                        value={outwardForm.inspected_by}
+                        onChange={(e) => setOutwardForm({ ...outwardForm, inspected_by: e.target.value })}
+                        className="w-full h-9 px-3 pr-8 border border-slate-300 rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none shadow-2xs"
+                      >
+                        <option value="">Select Issuer / Supervisor</option>
+                        {warehouseSupervisors.assignedStaff.length > 0 && (
+                          <optgroup label="Assigned Warehouse In-charge & Supervisors">
+                            {warehouseSupervisors.assignedStaff.map((e) => (
+                              <option key={e.id} value={e.name}>
+                                {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Supervisor'}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {warehouseSupervisors.siteStaff.length > 0 && (
+                          <optgroup label="Site Staff & Officers">
+                            {warehouseSupervisors.siteStaff.map((e) => (
+                              <option key={e.id} value={e.name}>
+                                {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Staff'}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="All Staff & Issuers">
+                          {employeesList.map((e) => (
                             <option key={e.id} value={e.name}>
                               {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Staff'}
                             </option>
                           ))}
                         </optgroup>
-                      )}
-                      <optgroup label="All Staff & Issuers">
-                        {employeesList.map((e) => (
-                          <option key={e.id} value={e.name}>
-                            {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Staff'}
-                          </option>
-                        ))}
-                      </optgroup>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Matrix Table matching Image 1 */}
             <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
@@ -2161,46 +3074,44 @@ export default function TransactionsPage() {
                         </div>
                       </th>
                       <th className="py-3 px-4 w-[320px]">Item Name</th>
-                      <th className="py-3 px-4 w-[220px]">Requested Qty (Primary)</th>
+                      <th className="py-3 px-4 w-[220px]">
+                        {isSubSiteOnly ? 'Item Issued Qty' : 'Requested Qty (Primary)'}
+                      </th>
                       <th className="py-3 px-3 w-12 text-center"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {outwardForm.items.map((line, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                        {/* 1. Item Code selector dropdown */}
+                        {/* 1. Item Code searchable dropdown */}
                         <td className="py-2 px-4">
-                          <select
+                          <SearchableItemSelect
+                            items={outwardAvailableLiveItems}
                             value={line.item_id || ''}
-                            onChange={(e) => {
-                              const found = outwardAvailableLiveItems.find((it) => it.id === e.target.value);
+                            placeholder="Search / Select Item"
+                            emptyLabel={
+                              isSubSiteOnly
+                                ? '(No live inventory items at this site)'
+                                : '(No stock available in warehouse)'
+                            }
+                            onChange={(found) => {
                               const updated = [...outwardForm.items];
                               if (found) {
                                 updated[idx].item_id = found.id;
                                 updated[idx].item_code = found.item_code;
                                 updated[idx].item_name = found.name;
                                 updated[idx].unit = found.unit || 'Pcs';
+                                updated[idx].warehouse_id = found.warehouse_id;
                               } else {
                                 updated[idx].item_id = '';
                                 updated[idx].item_code = '';
                                 updated[idx].item_name = '';
                                 updated[idx].unit = 'Pcs';
+                                updated[idx].warehouse_id = undefined;
                               }
                               setOutwardForm({ ...outwardForm, items: updated });
                             }}
-                            className="w-full h-8 px-2.5 border border-slate-300 rounded text-xs bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                          >
-                            <option value="">
-                              {outwardAvailableLiveItems.length === 0
-                                ? '(No stock available in warehouse)'
-                                : 'Select Item'}
-                            </option>
-                            {outwardAvailableLiveItems.map((it) => (
-                              <option key={it.id} value={it.id}>
-                                {it.item_code} - {it.name} (Stock: {it.available_stock} {it.unit || ''})
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </td>
 
                         {/* 2. Item Name (Read-only auto-filled) */}
@@ -2352,7 +3263,9 @@ export default function TransactionsPage() {
                 className="px-6 py-2 bg-[#0C38A8] hover:bg-blue-800 text-white font-bold text-xs rounded shadow-xs transition-colors flex items-center gap-1.5"
               >
                 {submittingForm && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                <span>Submit</span>
+                <span>
+                  {outwardForm.requisition_id ? 'Approve & Initiate Outward' : 'Submit'}
+                </span>
               </button>
               <button
                 type="button"
@@ -2393,6 +3306,7 @@ export default function TransactionsPage() {
                 item_code: first.item_code,
                 item_name: first.name,
                 unit: first.unit || 'Pcs',
+                warehouse_id: first.warehouse_id,
               };
 
               // Append remaining items if multiple selected
@@ -2404,6 +3318,7 @@ export default function TransactionsPage() {
                   item_name: item.name,
                   qty: '' as any,
                   unit: item.unit || 'Pcs',
+                  warehouse_id: item.warehouse_id,
                 });
               }
 
@@ -2421,6 +3336,7 @@ export default function TransactionsPage() {
                   item_code: item.item_code,
                   item_name: item.name,
                   unit: item.unit || 'Pcs',
+                  warehouse_id: item.warehouse_id,
                 };
               }
               return row;
@@ -2434,6 +3350,7 @@ export default function TransactionsPage() {
                 item_name: item.name,
                 qty: '' as any,
                 unit: item.unit || 'Pcs',
+                warehouse_id: item.warehouse_id,
               });
             }
 

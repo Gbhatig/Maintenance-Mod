@@ -70,6 +70,8 @@ export interface Site {
   email_id?: string | null;
   email?: string | null;
   status: string;
+  site_type?: string | null;
+  siteType?: string | null;
   is_global?: boolean;
   isGlobal?: boolean;
   parent_site_id?: string | null;

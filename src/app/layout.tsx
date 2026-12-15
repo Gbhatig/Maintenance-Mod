@@ -24,7 +24,8 @@ import {
   Truck,
   ShieldCheck,
 } from 'lucide-react';
-import { SiteProvider } from '@/context/SiteContext';
+import { SiteProvider, useSiteContext } from '@/context/SiteContext';
+import { isOtherSiteContext } from '@/lib/site-helpers';
 import { UserProvider } from '@/context/UserContext';
 import SiteSelector from '@/components/SiteSelector';
 import UserProfile from '@/components/UserProfile';
@@ -32,6 +33,22 @@ import NotificationBell from '@/components/NotificationBell';
 import GlobalModalResizer from '@/components/GlobalModalResizer';
 import GlobalSearchableSelects from '@/components/GlobalSearchableSelects';
 import PlantCalendarModal from '@/components/PlantCalendarModal';
+
+function OrderTrackingNavItem({ onNavigate }: { onNavigate: () => void }) {
+  const { activeSiteId, activeSite } = useSiteContext();
+  const piOnly = isOtherSiteContext(activeSiteId, activeSite);
+
+  return (
+    <Link
+      href="/purchase-orders"
+      onClick={onNavigate}
+      className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+    >
+      <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
+      <span>{piOnly ? 'Purchase Indents (PI)' : 'Indents | PO'}</span>
+    </Link>
+  );
+}
 
 export default function RootLayout({
   children,
@@ -263,14 +280,7 @@ export default function RootLayout({
                           <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                             Order Tracking
                           </div>
-                          <Link
-                            href="/purchase-orders"
-                            onClick={closeAllDropdowns}
-                            className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
-                          >
-                            <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
-                            <span>Indents | PO</span>
-                          </Link>
+                          <OrderTrackingNavItem onNavigate={closeAllDropdowns} />
                         </div>
                       )}
                     </div>

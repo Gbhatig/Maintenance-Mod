@@ -16,6 +16,8 @@ export interface CatalogItem {
   } | null;
   item_group_id?: string | null;
   available_stock?: number;
+  warehouse_id?: string;
+  warehouse_name?: string;
 }
 
 interface SelectItemsModalProps {

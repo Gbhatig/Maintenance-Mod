@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireRole, actorName } from '@/lib/request-user';
 import { emitNotification } from '@/lib/notification-service';
+import { extractRequestGroupNo } from '@/lib/transaction-groups';
+import { VehicleLifeService } from '@/lib/vehicle-life-service';
 
 async function createSiteInwardAndNotify(
   outwardTxns: Array<{
@@ -74,6 +76,27 @@ async function createSiteInwardAndNotify(
   }
 }
 
+async function syncVehicleMeterReadingIfNeeded(
+  vehicle: { id: string } | null,
+  meterReading: number | null,
+  readingDatetime: Date,
+  enteredBy: string | null,
+  refNo: string
+) {
+  if (!vehicle || meterReading === null) return;
+  try {
+    await VehicleLifeService.submitMeterReading({
+      vehicleId: vehicle.id,
+      meterReading,
+      readingDatetime,
+      enteredBy: enteredBy || 'Storekeeper',
+      notes: `Vehicle Outward Issue ${refNo}`,
+    });
+  } catch (meterErr) {
+    console.error('Failed to sync vehicle meter reading on outward:', meterErr);
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -94,12 +117,71 @@ export async function GET(request: NextRequest) {
     }
 
     if (siteId && siteId !== 'ALL') {
-      andConditions.push({
-        OR: [
-          { destWarehouse: { siteId } },
-          { srcWarehouse: { siteId } },
-        ],
-      });
+      let siteType: string = 'SUB_SITE';
+      if (typeof (prisma as any).$queryRaw === 'function') {
+        try {
+          const siteRows: Array<{ site_type: string | null }> = await prisma.$queryRaw`
+            SELECT site_type FROM sites WHERE id = ${siteId} LIMIT 1
+          `;
+          siteType = siteRows[0]?.site_type || 'SUB_SITE';
+        } catch {
+          siteType = 'SUB_SITE';
+        }
+      }
+
+      if (siteType === 'HQ') {
+        let centralIds: string[] = [];
+        if (typeof (prisma as any).$queryRaw === 'function') {
+          try {
+            const centralWhRows: Array<{ id: string }> = await prisma.$queryRaw`
+              SELECT w.id
+              FROM warehouses w
+              LEFT JOIN sites s ON s.id = w.site_id
+              WHERE w.is_deleted = false AND (w.org_role = 'CENTRAL' OR s.site_type = 'CENTRAL')
+            `;
+            centralIds = centralWhRows.map((r) => r.id);
+          } catch {
+            centralIds = [];
+          }
+        }
+        const idsFilter = centralIds.length > 0 ? centralIds : ['__NONE__'];
+        if (direction === 'INWARD') {
+          andConditions.push({ destWarehouseId: { in: idsFilter } });
+        } else if (direction === 'OUTWARD') {
+          andConditions.push({ srcWarehouseId: { in: idsFilter } });
+        } else {
+          andConditions.push({
+            OR: [{ destWarehouseId: { in: idsFilter } }, { srcWarehouseId: { in: idsFilter } }],
+          });
+        }
+      } else if (siteType === 'CENTRAL') {
+        if (direction === 'INWARD') {
+          andConditions.push({ destWarehouse: { siteId } });
+        } else if (direction === 'OUTWARD') {
+          andConditions.push({ srcWarehouse: { siteId } });
+        } else {
+          andConditions.push({
+            OR: [{ destWarehouse: { siteId } }, { srcWarehouse: { siteId } }],
+          });
+        }
+      } else {
+        // Sub-sites: Inward from Central only, Outward site-specific only
+        if (direction === 'INWARD') {
+          andConditions.push({
+            destWarehouse: { siteId },
+            OR: [
+              { mrnType: 'CENTRAL_TRANSFER' },
+              { srcWarehouse: { orgRole: 'CENTRAL' } },
+            ],
+          });
+        } else if (direction === 'OUTWARD') {
+          andConditions.push({ srcWarehouse: { siteId } });
+        } else {
+          andConditions.push({
+            OR: [{ destWarehouse: { siteId } }, { srcWarehouse: { siteId } }],
+          });
+        }
+      }
     }
 
     if (warehouseId && warehouseId !== 'ALL') {
@@ -143,7 +225,7 @@ export async function GET(request: NextRequest) {
         srcWarehouse: { include: { site: true } },
         purchaseOrder: true,
       },
-      orderBy: { txnDate: 'desc' },
+      orderBy: [{ txnDate: 'desc' }, { createdAt: 'desc' }, { grnNo: 'asc' }],
     });
 
     const iqcMap = new Map<string, { delivered_qty: number; accepted_qty: number; rejected_qty: number }>();
@@ -184,8 +266,13 @@ export async function GET(request: NextRequest) {
         sales_order: t.salesOrder,
         dest_warehouse_id: t.destWarehouseId,
         dest_warehouse_name: t.destWarehouse?.name || null,
+        dest_warehouse_site_name: t.destWarehouse?.site?.name || null,
+        dest_warehouse_org_role: t.destWarehouse?.orgRole || null,
         src_warehouse_id: t.srcWarehouseId,
         src_warehouse_name: t.srcWarehouse?.name || null,
+        src_warehouse_site_name: t.srcWarehouse?.site?.name || null,
+        src_warehouse_org_role: t.srcWarehouse?.orgRole || null,
+        request_group_no: extractRequestGroupNo(t.grnNo),
         item_id: t.itemId,
         item_code: t.item?.itemCode || null,
         item_name: t.item?.name || null,
@@ -272,6 +359,58 @@ async function syncPurchaseOrderOnInwardReceipt(
   }
 }
 
+async function approveRequisitionOnOutward(
+  requisitionId: string | null | undefined,
+  outwardRefNo: string,
+  srcWarehouseId: string | null,
+  destWarehouseId: string | null
+) {
+  if (!requisitionId) return;
+  try {
+    const reqTransfer = await prisma.stockTransfer.findUnique({
+      where: { id: requisitionId },
+    });
+    if (!reqTransfer || reqTransfer.status !== 'PENDING') return;
+
+    await prisma.stockTransfer.update({
+      where: { id: requisitionId },
+      data: { status: 'APPROVED' },
+    });
+
+    if ((prisma as any).notificationLog?.updateMany) {
+      await (prisma as any).notificationLog.updateMany({
+        where: { docType: 'MATERIAL_REQUISITION', docId: reqTransfer.id, isRead: false },
+        data: { isRead: true },
+      });
+    }
+
+    const effectiveDestId = destWarehouseId || reqTransfer.destWarehouseId;
+    const effectiveSrcId = srcWarehouseId || reqTransfer.srcWarehouseId;
+    const [destWh, srcWh] = await Promise.all([
+      effectiveDestId
+        ? prisma.warehouse.findUnique({ where: { id: effectiveDestId }, include: { site: true } })
+        : Promise.resolve(null),
+      effectiveSrcId
+        ? prisma.warehouse.findUnique({ where: { id: effectiveSrcId }, include: { site: true } })
+        : Promise.resolve(null),
+    ]);
+
+    if (destWh?.siteId) {
+      await emitNotification(prisma, {
+        siteId: destWh.siteId,
+        type: 'MATERIAL_REQUISITION_APPROVED',
+        severity: 'INFO',
+        title: `Material Requisition Approved (${reqTransfer.transferNo})`,
+        message: `Your requisition ${reqTransfer.transferNo} has been approved by ${srcWh?.name || 'Central Warehouse'} and Outward Dispatch (${outwardRefNo}) has been initiated to ${destWh.name}.`,
+        docType: 'STOCK_TRANSFER',
+        docId: reqTransfer.id,
+      });
+    }
+  } catch (err) {
+    console.error(`Error approving linked requisition ${requisitionId}:`, err);
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
@@ -292,11 +431,141 @@ export async function POST(request: NextRequest) {
       unit = 'Pcs',
       truck_number,
       invoice_number,
+      vehicle_id,
+      vehicle_meter_reading,
+      person_issued,
+      requisition_id,
       status: rawStatus,
       txn_date = new Date().toISOString(),
     } = body;
     const status = rawStatus ?? (direction === 'INWARD' ? 'IQC_PENDING' : 'PENDING');
-    const inspected_by = actorName(request, body.inspected_by);
+    const inspected_by = actorName(request, person_issued || body.inspected_by);
+    const parsedClientDate = txn_date ? new Date(txn_date) : new Date();
+    // Outward request timestamps are always system-generated on the server
+    const effectiveTxnDate =
+      direction === 'OUTWARD' || Number.isNaN(parsedClientDate.getTime())
+        ? new Date()
+        : parsedClientDate;
+
+    let resolvedPartnerName = partner_name;
+    let resolvedMrnType = mrn_type;
+    let resolvedDestWarehouseId = dest_warehouse_id || null;
+    let resolvedInspectedBy = inspected_by || null;
+    let resolvedTruckNumber = truck_number || null;
+    let resolvedInvoiceNumber = invoice_number || null;
+    let validatedVehicleForOutward: {
+      id: string;
+      vehicleNumber: string;
+      currentMeterReading: number;
+      meterUnit: string;
+    } | null = null;
+    let validatedMeterReading: number | null = null;
+
+    if (direction === 'OUTWARD' && src_warehouse_id) {
+      const srcWh = await prisma.warehouse.findUnique({
+        where: { id: src_warehouse_id },
+        include: { site: true },
+      });
+
+      if (!srcWh || srcWh.isDeleted) {
+        return NextResponse.json(
+          { error: { message: 'Source warehouse not found' } },
+          { status: 404 }
+        );
+      }
+
+      const srcSiteType = (srcWh.site as any)?.siteType || (srcWh.site?.isGlobal ? 'HQ' : 'SUB_SITE');
+      const isCentralOrHqSrc =
+        srcWh.orgRole === 'CENTRAL' ||
+        srcWh.orgRole === 'HQ' ||
+        srcSiteType === 'CENTRAL' ||
+        srcSiteType === 'HQ';
+
+      if (!isCentralOrHqSrc) {
+        if (dest_warehouse_id) {
+          return NextResponse.json(
+            {
+              error: {
+                code: 'VEHICLE_OUTWARD_ONLY',
+                message: 'Site warehouses can only issue outward stock against a site vehicle.',
+              },
+            },
+            { status: 403 }
+          );
+        }
+
+        if (!vehicle_id) {
+          return NextResponse.json(
+            { error: { message: 'Vehicle selection is required for site outward requests' } },
+            { status: 400 }
+          );
+        }
+
+        const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicle_id } });
+        if (!vehicle || vehicle.isDeleted) {
+          return NextResponse.json(
+            { error: { message: 'Selected vehicle not found' } },
+            { status: 404 }
+          );
+        }
+
+        if (srcWh.siteId && vehicle.siteId !== srcWh.siteId) {
+          return NextResponse.json(
+            {
+              error: {
+                code: 'SITE_VEHICLE_MISMATCH',
+                message: 'Selected vehicle does not belong to this site.',
+              },
+            },
+            { status: 403 }
+          );
+        }
+
+        const personIssuedTrimmed = String(person_issued || body.inspected_by || '').trim();
+        if (!personIssuedTrimmed) {
+          return NextResponse.json(
+            { error: { message: 'Person issued is required for vehicle outward requests' } },
+            { status: 400 }
+          );
+        }
+
+        const parsedMeter = Number(vehicle_meter_reading);
+        if (
+          vehicle_meter_reading === undefined ||
+          vehicle_meter_reading === null ||
+          vehicle_meter_reading === '' ||
+          Number.isNaN(parsedMeter) ||
+          parsedMeter < 0
+        ) {
+          return NextResponse.json(
+            { error: { message: 'Valid vehicle meter reading is required' } },
+            { status: 400 }
+          );
+        }
+
+        if (parsedMeter < vehicle.currentMeterReading) {
+          return NextResponse.json(
+            {
+              error: {
+                message: `Vehicle meter reading (${parsedMeter}) cannot be lower than current reading (${vehicle.currentMeterReading} ${vehicle.meterUnit})`,
+              },
+            },
+            { status: 400 }
+          );
+        }
+
+        validatedVehicleForOutward = vehicle;
+        validatedMeterReading = parsedMeter;
+        resolvedPartnerName = vehicle.name
+          ? `${vehicle.vehicleNumber} (${vehicle.name})`
+          : vehicle.vehicleNumber;
+        resolvedMrnType = 'VEHICLE_ISSUE';
+        resolvedDestWarehouseId = null;
+        resolvedInspectedBy = personIssuedTrimmed;
+        resolvedTruckNumber = vehicle.vehicleNumber;
+        resolvedInvoiceNumber = `Meter: ${parsedMeter} ${vehicle.meterUnit || 'HOURS'}`;
+      }
+    }
 
     if (direction === 'INWARD' && dest_warehouse_id) {
       const whRows: Array<{ id: string; org_role: string; is_stock_holding: boolean | number; site_type: string | null }> =
@@ -314,7 +583,7 @@ export async function POST(request: NextRequest) {
           { status: 403 }
         );
       }
-      if (po_id && targetWh) {
+      if (targetWh) {
         const centralCountRows: Array<{ cnt: bigint | number }> = await prisma.$queryRaw`
           SELECT COUNT(*) as cnt
           FROM warehouses w
@@ -325,7 +594,13 @@ export async function POST(request: NextRequest) {
         const isCentralWh = targetWh.org_role === 'CENTRAL' || targetWh.site_type === 'CENTRAL';
         if (centralCount > 0 && !isCentralWh) {
           return NextResponse.json(
-            { error: { code: 'CENTRAL_RECEIPT_ONLY', message: 'All vendor inward receipts must be received at the Central Warehouse.' } },
+            {
+              error: {
+                code: 'CENTRAL_RECEIPT_ONLY',
+                message:
+                  'All vendor and direct inward receipts must be received at the Central Warehouse. Site warehouses receive inward stock only from Central Warehouse.',
+              },
+            },
             { status: 403 }
           );
         }
@@ -334,7 +609,7 @@ export async function POST(request: NextRequest) {
 
     // If items array provided (e.g. multi-line Outward Dispatch Request)
     if (Array.isArray(body.items) && body.items.length > 0) {
-      if (!partner_name || !partner_name.trim()) {
+      if (!resolvedPartnerName || !resolvedPartnerName.trim()) {
         return NextResponse.json(
           { error: { message: 'Customer / Partner name is required' } },
           { status: 400 }
@@ -370,20 +645,20 @@ export async function POST(request: NextRequest) {
             data: {
               direction,
               grnNo: itemGrn,
-              mrnType: mrn_type,
-              partnerName: partner_name.trim(),
+              mrnType: resolvedMrnType,
+              partnerName: resolvedPartnerName.trim(),
               poId: po_id || null,
               salesOrder: sales_order || null,
-              destWarehouseId: dest_warehouse_id || null,
+              destWarehouseId: resolvedDestWarehouseId,
               srcWarehouseId: src_warehouse_id || null,
               itemId: it.item_id || it.itemId,
               qty: parseFloat(it.qty),
               unit: it.unit || 'Pcs',
-              inspectedBy: inspected_by || null,
-              truckNumber: truck_number || null,
-              invoiceNumber: invoice_number || null,
+              inspectedBy: resolvedInspectedBy,
+              truckNumber: resolvedTruckNumber,
+              invoiceNumber: resolvedInvoiceNumber,
               status,
-              txnDate: new Date(txn_date),
+              txnDate: effectiveTxnDate,
             },
             include: {
               item: true,
@@ -407,15 +682,33 @@ export async function POST(request: NextRequest) {
       }
 
       // If Outward to a destination site warehouse, create site Inward GRN & notify that site
-      if (direction === 'OUTWARD' && dest_warehouse_id && src_warehouse_id) {
-        await createSiteInwardAndNotify(createdTxns, src_warehouse_id, dest_warehouse_id);
+      if (direction === 'OUTWARD' && resolvedDestWarehouseId && src_warehouse_id) {
+        await createSiteInwardAndNotify(createdTxns, src_warehouse_id, resolvedDestWarehouseId);
       }
+
+      if (direction === 'OUTWARD' && requisition_id) {
+        await approveRequisitionOnOutward(
+          requisition_id,
+          baseGrn,
+          src_warehouse_id || null,
+          resolvedDestWarehouseId
+        );
+      }
+
+      // If Outward against a site vehicle, sync vehicle meter reading log
+      await syncVehicleMeterReadingIfNeeded(
+        validatedVehicleForOutward,
+        validatedMeterReading,
+        effectiveTxnDate,
+        resolvedInspectedBy,
+        baseGrn
+      );
 
       return NextResponse.json({ data: createdTxns, count: createdTxns.length, success: true });
     }
 
     // Single item creation (default legacy flow)
-    if (!partner_name || !partner_name.trim()) {
+    if (!resolvedPartnerName || !resolvedPartnerName.trim()) {
       return NextResponse.json(
         { error: { message: 'Partner name is required' } },
         { status: 400 }
@@ -459,20 +752,20 @@ export async function POST(request: NextRequest) {
       data: {
         direction,
         grnNo: autoGrn,
-        mrnType: mrn_type,
-        partnerName: partner_name,
+        mrnType: resolvedMrnType,
+        partnerName: resolvedPartnerName,
         poId: po_id || null,
         salesOrder: sales_order || null,
-        destWarehouseId: dest_warehouse_id || null,
+        destWarehouseId: resolvedDestWarehouseId,
         srcWarehouseId: src_warehouse_id || null,
         itemId: item_id || null,
         qty: Number(qty),
         unit,
-        inspectedBy: inspected_by || null,
-        truckNumber: truck_number || null,
-        invoiceNumber: invoice_number || null,
+        inspectedBy: resolvedInspectedBy,
+        truckNumber: resolvedTruckNumber,
+        invoiceNumber: resolvedInvoiceNumber,
         status,
-        txnDate: new Date(txn_date),
+        txnDate: effectiveTxnDate,
       },
       include: {
         item: true,
@@ -491,9 +784,27 @@ export async function POST(request: NextRequest) {
     }
 
     // If Outward to a destination site warehouse, create site Inward GRN & notify that site
-    if (direction === 'OUTWARD' && dest_warehouse_id && src_warehouse_id) {
-      await createSiteInwardAndNotify([txn], src_warehouse_id, dest_warehouse_id);
+    if (direction === 'OUTWARD' && resolvedDestWarehouseId && src_warehouse_id) {
+      await createSiteInwardAndNotify([txn], src_warehouse_id, resolvedDestWarehouseId);
     }
+
+    if (direction === 'OUTWARD' && requisition_id) {
+      await approveRequisitionOnOutward(
+        requisition_id,
+        autoGrn,
+        src_warehouse_id || null,
+        resolvedDestWarehouseId
+      );
+    }
+
+    // If Outward against a site vehicle, sync vehicle meter reading log
+    await syncVehicleMeterReadingIfNeeded(
+      validatedVehicleForOutward,
+      validatedMeterReading,
+      effectiveTxnDate,
+      resolvedInspectedBy,
+      autoGrn
+    );
 
     return NextResponse.json({ data: txn, success: true });
   } catch (error: any) {

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, Check, PackageCheck, ArrowDownLeft } from 'lucide-react';
+import { Bell, Check, PackageCheck, ArrowDownLeft, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 
 interface NotificationItem {
@@ -74,7 +74,12 @@ export default function NotificationBell() {
       await markRead(n.id);
     }
     setOpen(false);
-    if (n.type === 'SITE_INWARD_TRANSFER' || n.docType === 'INVENTORY_TRANSACTION') {
+    if (n.type === 'MATERIAL_REQUISITION_REQUEST' || n.docType === 'MATERIAL_REQUISITION') {
+      const reqParam = n.docId ? `&requisition_id=${encodeURIComponent(n.docId)}` : '';
+      router.push(`/inventory/transactions?direction=OUTWARD${reqParam}`);
+    } else if (n.type === 'MATERIAL_REQUISITION_APPROVED' || n.docType === 'STOCK_TRANSFER') {
+      router.push('/inventory/transfers');
+    } else if (n.type === 'SITE_INWARD_TRANSFER' || n.docType === 'INVENTORY_TRANSACTION') {
       router.push('/inventory/transactions?direction=INWARD');
     }
   };
@@ -151,6 +156,10 @@ export default function NotificationBell() {
                   >
                     {n.type === 'SITE_INWARD_TRANSFER' ? (
                       <ArrowDownLeft className="w-3.5 h-3.5" />
+                    ) : n.type === 'MATERIAL_REQUISITION_REQUEST' ? (
+                      <ArrowUpRight className="w-3.5 h-3.5 text-blue-700" />
+                    ) : n.type === 'MATERIAL_REQUISITION_APPROVED' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
                     ) : (
                       <PackageCheck className="w-3.5 h-3.5" />
                     )}

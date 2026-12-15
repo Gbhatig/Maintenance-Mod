@@ -15,6 +15,7 @@ interface ActiveDropdown {
   rect: DOMRect;
   options: OptionItem[];
   currentValue: string;
+  searchPlaceholder?: string;
 }
 
 function triggerReactSelectChange(selectEl: HTMLSelectElement, newValue: string) {
@@ -59,7 +60,8 @@ export default function GlobalSearchableSelects() {
 
       const allOptions = Array.from(selectEl.options);
       const nonEmptyCount = allOptions.filter((o) => o.value !== '').length;
-      if (nonEmptyCount <= 20) {
+      const forceSearchable = selectEl.dataset.searchable === 'true';
+      if (nonEmptyCount === 0 || (!forceSearchable && nonEmptyCount <= 20)) {
         setActive(null);
         return;
       }
@@ -89,6 +91,7 @@ export default function GlobalSearchableSelects() {
         rect: selectEl.getBoundingClientRect(),
         options: parsedOptions,
         currentValue: selectEl.value,
+        searchPlaceholder: selectEl.dataset.searchPlaceholder,
       });
     };
 
@@ -179,7 +182,7 @@ export default function GlobalSearchableSelects() {
               setActive(null);
             }
           }}
-          placeholder={`Search ${active.options.length} options...`}
+          placeholder={active.searchPlaceholder || `Search ${active.options.length} options...`}
           className="w-full text-xs text-slate-800 bg-transparent focus:outline-none"
         />
         {query && (

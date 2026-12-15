@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useSiteContext } from '@/context/SiteContext';
+import { isOtherSiteContext } from '@/lib/site-helpers';
 import { useUserContext } from '@/context/UserContext';
 import { downloadCsvFile } from '@/lib/csv-parser';
 import {
@@ -249,6 +250,7 @@ export default function PurchaseOrdersPage() {
   const isCentralOrGlobalContext = hasCentralSite
     ? !activeSiteId || activeSiteId === 'ALL' || activeSiteType === 'CENTRAL'
     : isGlobalContext || activeSiteType === 'HQ';
+  const isSubSiteOnly = isOtherSiteContext(activeSiteId, activeSite);
   const [hqNotifications, setHqNotifications] = useState<any[]>([]);
 
   const fetchHqNotifications = async () => {
@@ -775,12 +777,18 @@ export default function PurchaseOrdersPage() {
   }, [activeSiteId, isHqContext]);
 
   useEffect(() => {
-    if (activeMainTab === 'PO') {
+    if (isSubSiteOnly && activeMainTab !== 'INDENTS') {
+      setActiveMainTab('INDENTS');
+    }
+  }, [isSubSiteOnly, activeMainTab]);
+
+  useEffect(() => {
+    if (activeMainTab === 'PO' && !isSubSiteOnly) {
       fetchOrders();
     } else {
       fetchIndents();
     }
-  }, [activeMainTab, statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId, indentStatusFilter]);
+  }, [activeMainTab, isSubSiteOnly, statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId, indentStatusFilter]);
 
   const handleConvertToPo = async (indentId: string) => {
     setConvertingIndentId(indentId);
@@ -1549,7 +1557,7 @@ export default function PurchaseOrdersPage() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <span>Indents</span>
+            <span>{isSubSiteOnly ? 'Purchase Indents (PI)' : 'Indents'}</span>
             {isCentralOrGlobalContext && indentStatusCounts.for_approval > 0 && (
               <span
                 className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse"
@@ -1559,26 +1567,30 @@ export default function PurchaseOrdersPage() {
               </span>
             )}
           </button>
-          <span className="text-sm font-bold text-slate-300">|</span>
-          <button
-            type="button"
-            onClick={() => setActiveMainTab('PO')}
-            className={`text-base font-bold pb-1 transition-all flex items-center gap-1.5 ${
-              activeMainTab === 'PO'
-                ? 'text-blue-700 border-b-2 border-blue-600'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span>Purchase Orders</span>
-            {isHqContext && hqNotifications.length > 0 && (
-              <span
-                className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full"
-                title={`${hqNotifications.length} approved indent(s) awaiting HQ PO creation`}
+          {!isSubSiteOnly && (
+            <>
+              <span className="text-sm font-bold text-slate-300">|</span>
+              <button
+                type="button"
+                onClick={() => setActiveMainTab('PO')}
+                className={`text-base font-bold pb-1 transition-all flex items-center gap-1.5 ${
+                  activeMainTab === 'PO'
+                    ? 'text-blue-700 border-b-2 border-blue-600'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
               >
-                {hqNotifications.length}
-              </span>
-            )}
-          </button>
+                <span>Purchase Orders</span>
+                {isHqContext && hqNotifications.length > 0 && (
+                  <span
+                    className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full"
+                    title={`${hqNotifications.length} approved indent(s) awaiting HQ PO creation`}
+                  >
+                    {hqNotifications.length}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
           <button
             onClick={activeMainTab === 'PO' ? fetchOrders : fetchIndents}
             disabled={loading}

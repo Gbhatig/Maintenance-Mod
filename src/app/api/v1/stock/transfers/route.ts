@@ -2,30 +2,45 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
   documentNumber,
-  postMovement,
   retryOnUnique,
   round4,
   stageForItemType,
   StockError,
 } from '@/lib/stock-service';
-import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
-import { PermissionError } from '@/lib/employee-provisioning-service';
+import { actorName, requireRole } from '@/lib/request-user';
+import { emitNotification } from '@/lib/notification-service';
 
 export const dynamic = 'force-dynamic';
 
 const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
 
-/** GET /api/v1/stock/transfers — recent transfers (filters: warehouse_id, page, page_size) */
+/** GET /api/v1/stock/transfers — recent requisitions/transfers (filters: warehouse_id, site_id, status, page, page_size) */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const warehouseId = searchParams.get('warehouse_id');
+    const siteId = searchParams.get('site_id');
+    const status = searchParams.get('status');
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(searchParams.get('page_size') || '50', 10) || 50));
 
     const where: any = {};
+    if (status && status !== 'ALL') {
+      where.status = status;
+    }
     if (warehouseId && warehouseId !== 'ALL') {
       where.OR = [{ srcWarehouseId: warehouseId }, { destWarehouseId: warehouseId }];
+    } else if (siteId && siteId !== 'ALL') {
+      const siteWhs = await prisma.warehouse.findMany({
+        where: { siteId, isDeleted: false },
+        select: { id: true },
+      });
+      const whIds = siteWhs.map((w) => w.id);
+      if (whIds.length > 0) {
+        where.OR = [{ srcWarehouseId: { in: whIds } }, { destWarehouseId: { in: whIds } }];
+      } else {
+        where.id = '__NONE__';
+      }
     }
 
     const [total, rows] = await Promise.all([
@@ -42,36 +57,47 @@ export async function GET(request: NextRequest) {
     const whIds = Array.from(new Set(rows.flatMap((r) => [r.srcWarehouseId, r.destWarehouseId])));
     const itemIds = Array.from(new Set(rows.flatMap((r) => r.lines.map((l) => l.itemId))));
     const [warehouses, items] = await Promise.all([
-      prisma.warehouse.findMany({ where: { id: { in: whIds } }, select: { id: true, name: true } }),
+      prisma.warehouse.findMany({
+        where: { id: { in: whIds } },
+        select: { id: true, name: true, code: true, siteId: true, site: { select: { id: true, name: true, code: true } } },
+      }),
       prisma.item.findMany({
         where: { id: { in: itemIds } },
         select: { id: true, itemCode: true, name: true, unit: true },
       }),
     ]);
-    const whMap = new Map(warehouses.map((w) => [w.id, w.name]));
+    const whMap = new Map(warehouses.map((w) => [w.id, w]));
     const itemMap = new Map(items.map((i) => [i.id, i]));
 
-    const data = rows.map((t) => ({
-      id: t.id,
-      transfer_no: t.transferNo,
-      status: t.status,
-      src_warehouse_id: t.srcWarehouseId,
-      src_warehouse_name: whMap.get(t.srcWarehouseId) ?? null,
-      dest_warehouse_id: t.destWarehouseId,
-      dest_warehouse_name: whMap.get(t.destWarehouseId) ?? null,
-      notes: t.notes,
-      actor: t.actor,
-      created_at: t.createdAt,
-      lines: t.lines.map((l) => ({
-        id: l.id,
-        item_id: l.itemId,
-        item_code: itemMap.get(l.itemId)?.itemCode ?? null,
-        item_name: itemMap.get(l.itemId)?.name ?? null,
-        unit: itemMap.get(l.itemId)?.unit ?? null,
-        stage: l.stage,
-        qty: Number(l.qty),
-      })),
-    }));
+    const data = rows.map((t) => {
+      const srcWh = whMap.get(t.srcWarehouseId);
+      const destWh = whMap.get(t.destWarehouseId);
+      return {
+        id: t.id,
+        transfer_no: t.transferNo,
+        status: t.status,
+        src_warehouse_id: t.srcWarehouseId,
+        src_warehouse_name: srcWh?.name ?? null,
+        src_site_id: srcWh?.siteId ?? null,
+        src_site_name: srcWh?.site?.name ?? null,
+        dest_warehouse_id: t.destWarehouseId,
+        dest_warehouse_name: destWh?.name ?? null,
+        dest_site_id: destWh?.siteId ?? null,
+        dest_site_name: destWh?.site?.name ?? null,
+        notes: t.notes,
+        actor: t.actor,
+        created_at: t.createdAt,
+        lines: t.lines.map((l) => ({
+          id: l.id,
+          item_id: l.itemId,
+          item_code: itemMap.get(l.itemId)?.itemCode ?? null,
+          item_name: itemMap.get(l.itemId)?.name ?? null,
+          unit: itemMap.get(l.itemId)?.unit ?? null,
+          stage: l.stage,
+          qty: Number(l.qty),
+        })),
+      };
+    });
 
     return NextResponse.json({
       data,
@@ -98,7 +124,7 @@ export async function POST(request: NextRequest) {
     if (denied) return denied;
 
     const body = await request.json();
-    const { src_warehouse_id, dest_warehouse_id, notes } = body;
+    const { src_warehouse_id, dest_warehouse_id, notes, person_requested } = body;
     const rawItems: any[] = Array.isArray(body.items) ? body.items : [];
 
     const fields: Record<string, string> = {};
@@ -126,7 +152,7 @@ export async function POST(request: NextRequest) {
 
     const warehouses = await prisma.warehouse.findMany({
       where: { id: { in: [src_warehouse_id, dest_warehouse_id] }, isDeleted: false },
-      select: { id: true, siteId: true },
+      include: { site: true },
     });
     if (warehouses.length !== 2) {
       return NextResponse.json(
@@ -134,18 +160,26 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
-    const srcSiteId = warehouses.find((w) => w.id === src_warehouse_id)?.siteId || '';
-    const destSiteId = warehouses.find((w) => w.id === dest_warehouse_id)?.siteId || srcSiteId;
-    const srcPermissionContext = resolvePermissionContext(request, {
-      siteId: srcSiteId,
-      moduleKey: 'INVENTORY_LIVE',
-      capability: 'canPostStockMovement',
-    });
-    const destPermissionContext = resolvePermissionContext(request, {
-      siteId: destSiteId,
-      moduleKey: 'INVENTORY_LIVE',
-      capability: 'canPostStockMovement',
-    });
+
+    const srcWh = warehouses.find((w) => w.id === src_warehouse_id)!;
+    const destWh = warehouses.find((w) => w.id === dest_warehouse_id)!;
+    const destSiteType = (destWh.site as any)?.siteType || (destWh.site?.isGlobal ? 'HQ' : 'SUB_SITE');
+    if (
+      destWh.orgRole === 'CENTRAL' ||
+      destWh.orgRole === 'HQ' ||
+      destSiteType === 'CENTRAL' ||
+      destSiteType === 'HQ'
+    ) {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'SITE_REQUISITION_ONLY',
+            message: 'Material requisition requests can only be created by site warehouses (excluding Central and HQ).',
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const itemRows = await prisma.item.findMany({
       where: { id: { in: Array.from(new Set(rawItems.map((i) => i.item_id as string))) }, isDeleted: false },
@@ -160,8 +194,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Merge duplicate item+stage lines, then process in a fixed order so two
-    // overlapping transfers cannot deadlock each other.
+    // Merge duplicate item+stage lines cleanly
     const merged = new Map<string, { itemId: string; stage: string; qty: number }>();
     for (const it of rawItems) {
       const stage = it.stage || stageForItemType(itemMap.get(it.item_id)!.itemType);
@@ -174,70 +207,37 @@ export async function POST(request: NextRequest) {
       `${a.itemId}|${a.stage}`.localeCompare(`${b.itemId}|${b.stage}`)
     );
 
-    const actor = actorName(request);
+    const actor = (person_requested && String(person_requested).trim()) || actorName(request);
 
+    // Create as PENDING requisition; Central Warehouse fulfills & approves via Outward Dispatch
     const transfer = await retryOnUnique(() =>
-      prisma.$transaction(async (tx) => {
-        const transferNo = documentNumber('TRF');
-        const created = await tx.stockTransfer.create({
-          data: {
-            transferNo,
-            srcWarehouseId: src_warehouse_id,
-            destWarehouseId: dest_warehouse_id,
-            status: 'COMPLETED',
-            notes: notes ? String(notes).trim() : null,
-            actor,
-            lines: {
-              create: lines.map((l) => ({ itemId: l.itemId, stage: l.stage, qty: l.qty })),
-            },
+      prisma.stockTransfer.create({
+        data: {
+          transferNo: documentNumber('TRF'),
+          srcWarehouseId: src_warehouse_id,
+          destWarehouseId: dest_warehouse_id,
+          status: 'PENDING',
+          notes: notes ? String(notes).trim() : null,
+          actor,
+          lines: {
+            create: lines.map((l) => ({ itemId: l.itemId, stage: l.stage, qty: l.qty })),
           },
-          include: { lines: true },
-        });
-
-        for (const l of lines) {
-          try {
-            await postMovement(tx, {
-              itemId: l.itemId,
-              warehouseId: src_warehouse_id,
-              stage: l.stage,
-              qtyChange: -l.qty,
-              movementType: 'TRANSFER_OUT',
-              refType: 'STOCK_TRANSFER',
-              refId: created.id,
-              refNo: transferNo,
-              actor,
-              permissionContext: srcPermissionContext,
-            });
-          } catch (err) {
-            if (err instanceof StockError && err.code === 'INSUFFICIENT_STOCK') {
-              const code = itemMap.get(l.itemId)?.itemCode || l.itemId;
-              throw new StockError(
-                'INSUFFICIENT_STOCK',
-                `Not enough stock of ${code} (${l.stage}) in the source warehouse. (Available: ${err.details?.available ?? 0}, Requested: ${l.qty})`,
-                400,
-                err.details
-              );
-            }
-            throw err;
-          }
-
-          await postMovement(tx, {
-            itemId: l.itemId,
-            warehouseId: dest_warehouse_id,
-            stage: l.stage,
-            qtyChange: l.qty,
-            movementType: 'TRANSFER_IN',
-            refType: 'STOCK_TRANSFER',
-            refId: created.id,
-            refNo: transferNo,
-            actor,
-            permissionContext: destPermissionContext,
-          });
-        }
-
-        return created;
-      }, { timeout: 30000, maxWait: 10000 })
+        },
+        include: { lines: true },
+      })
     );
+
+    // Notify Central site in Transactions / Outward Dispatches
+    const destSiteLabel = destWh.site?.name ? `${destWh.name} (${destWh.site.name})` : destWh.name;
+    await emitNotification(prisma, {
+      siteId: srcWh.siteId,
+      type: 'MATERIAL_REQUISITION_REQUEST',
+      severity: 'INFO',
+      title: `New Material Requisition (${transfer.transferNo})`,
+      message: `${destSiteLabel} requested ${lines.length} item(s) via ${transfer.transferNo}${actor ? ` (Requested by ${actor})` : ''}. Open Outward Dispatches to review and initiate dispatch.`,
+      docType: 'MATERIAL_REQUISITION',
+      docId: transfer.id,
+    });
 
     return NextResponse.json(
       {
@@ -248,6 +248,7 @@ export async function POST(request: NextRequest) {
           status: transfer.status,
           src_warehouse_id: transfer.srcWarehouseId,
           dest_warehouse_id: transfer.destWarehouseId,
+          actor: transfer.actor,
           lines: transfer.lines.map((l) => ({
             item_id: l.itemId,
             stage: l.stage,
@@ -259,12 +260,6 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error: any) {
-    if (error instanceof PermissionError) {
-      return NextResponse.json(
-        { error: { code: error.code, message: error.message } },
-        { status: error.status }
-      );
-    }
     if (error instanceof StockError) {
       return NextResponse.json(
         { error: { code: error.code, message: error.message } },

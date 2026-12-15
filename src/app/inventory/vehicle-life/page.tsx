@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   Gauge,
   Plus,
@@ -27,6 +28,8 @@ import {
   History,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import SearchableItemSelect from '@/components/SearchableItemSelect';
+import { getVehicleSameDayIssuedItems, toLocalDateKey } from '@/lib/vehicle-outward-items';
 
 export default function VehicleItemLifePage() {
   const { activeSiteId } = useSiteContext();
@@ -40,6 +43,7 @@ export default function VehicleItemLifePage() {
   const [installations, setInstallations] = useState<any[]>([]);
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
+  const [outwardTxns, setOutwardTxns] = useState<any[]>([]);
   const [hourLogs, setHourLogs] = useState<any[]>([]);
   const [selectedVehicleForLogs, setSelectedVehicleForLogs] = useState<string>('');
   const [failuresReport, setFailuresReport] = useState<any>(null);
@@ -76,11 +80,12 @@ export default function VehicleItemLifePage() {
   const [installForm, setInstallForm] = useState({
     vehicleId: '',
     itemId: '',
+    issueId: '',
     position: '',
     serialNumber: '',
     batchNumber: '',
     installMeter: '',
-    installedAt: new Date().toISOString().slice(0, 10),
+    installedAt: toLocalDateKey(new Date()),
     expectedLifeHours: '',
     warningThresholdPct: '80',
     earlyFailureThresholdPct: '80',
@@ -147,11 +152,12 @@ export default function VehicleItemLifePage() {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
 
-      const [metricsRes, instRes, vehRes, itemsRes, failRes, relRes] = await Promise.all([
+      const [metricsRes, instRes, vehRes, itemsRes, outTxnsRes, failRes, relRes] = await Promise.all([
         fetch(`/api/v1/reports/vehicle-item-life-dashboard${siteQuery}`),
         fetch(`/api/v1/installations${siteQuery}`),
         fetch(`/api/v1/vehicles${siteQuery}`),
-        fetch(`/api/v1/items?page_size=500${activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${activeSiteId}` : ''}`),
+        fetch(`/api/v1/items?page_size=5000${activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${activeSiteId}` : ''}`),
+        fetch(`/api/v1/transactions?direction=OUTWARD${activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${activeSiteId}` : ''}`),
         fetch(`/api/v1/reports/premature-failures${siteQuery}`),
         fetch(`/api/v1/reports/item-reliability${siteQuery}`),
       ]);
@@ -175,6 +181,10 @@ export default function VehicleItemLifePage() {
       if (itemsRes.ok) {
         const d = await itemsRes.json();
         setItemsCatalog(d.data || []);
+      }
+      if (outTxnsRes.ok) {
+        const d = await outTxnsRes.json();
+        setOutwardTxns(d.data || []);
       }
       if (failRes.ok) {
         const d = await failRes.json();
@@ -240,8 +250,27 @@ export default function VehicleItemLifePage() {
     }
   };
 
+  const selectedInstallVehicle = React.useMemo(
+    () => vehicles.find((v) => v.id === installForm.vehicleId) || null,
+    [vehicles, installForm.vehicleId]
+  );
+
+  const vehicleSameDayIssuedOptions = React.useMemo(
+    () =>
+      getVehicleSameDayIssuedItems({
+        outwardTxns,
+        vehicleNumber: selectedInstallVehicle?.vehicleNumber,
+        targetDate: installForm.installedAt || toLocalDateKey(new Date()),
+      }),
+    [outwardTxns, selectedInstallVehicle?.vehicleNumber, installForm.installedAt]
+  );
+
   const handleInstallSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!installForm.itemId) {
+      showNotification('Please select a Component Item issued to this vehicle today', 'error');
+      return;
+    }
     try {
       const res = await fetch('/api/v1/installations', {
         method: 'POST',
@@ -249,6 +278,7 @@ export default function VehicleItemLifePage() {
         body: JSON.stringify({
           vehicle_id: installForm.vehicleId,
           item_id: installForm.itemId,
+          issue_id: installForm.issueId || undefined,
           position: installForm.position,
           serial_number: installForm.serialNumber,
           batch_number: installForm.batchNumber,
@@ -430,13 +460,22 @@ export default function VehicleItemLifePage() {
 
           <button
             onClick={() => {
-              if (vehicles.length > 0) {
-                setInstallForm((prev) => ({
-                  ...prev,
-                  vehicleId: vehicles[0].id,
-                  installMeter: vehicles[0].currentMeterReading?.toString() || '0',
-                }));
-              }
+              const todayKey = toLocalDateKey(new Date());
+              setInstallForm((prev) => ({
+                ...prev,
+                vehicleId: vehicles[0]?.id || '',
+                installMeter: vehicles[0]?.currentMeterReading?.toString() || '0',
+                itemId: '',
+                issueId: '',
+                installedAt: todayKey,
+              }));
+              const siteParam = activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${activeSiteId}` : '';
+              fetch(`/api/v1/transactions?direction=OUTWARD${siteParam}`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => {
+                  if (d?.data) setOutwardTxns(d.data);
+                })
+                .catch(() => {});
               setIsInstallModalOpen(true);
             }}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium shadow-sm transition-colors"
@@ -1408,6 +1447,8 @@ export default function VehicleItemLifePage() {
                       setInstallForm((prev) => ({
                         ...prev,
                         vehicleId: vId,
+                        itemId: '',
+                        issueId: '',
                         installMeter: v?.currentMeterReading?.toString() || '0',
                       }));
                     }}
@@ -1423,30 +1464,100 @@ export default function VehicleItemLifePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Component Item</label>
-                  <select
-                    required
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Component Item (Outward GRN Today)
+                  </label>
+                  <SearchableItemSelect
+                    items={vehicleSameDayIssuedOptions}
                     value={installForm.itemId}
-                    onChange={(e) => {
-                      const selId = e.target.value;
-                      const it = itemsCatalog.find((x) => x.id === selId);
+                    disabled={!installForm.vehicleId}
+                    placeholder="Search / Select Issued Item..."
+                    emptyLabel={
+                      !installForm.vehicleId
+                        ? '(Select a Target Vehicle first)'
+                        : '(No outward GRN items for this vehicle on selected date)'
+                    }
+                    onChange={(found) => {
+                      if (!found) {
+                        setInstallForm({
+                          ...installForm,
+                          itemId: '',
+                          issueId: '',
+                        });
+                        return;
+                      }
+                      const it = itemsCatalog.find((x) => x.id === found.id);
                       setInstallForm({
                         ...installForm,
-                        itemId: selId,
+                        itemId: found.id,
+                        issueId: found.issueId || '',
                         expectedLifeHours: it?.expected_life_hours?.toString() || it?.expectedLifeHours?.toString() || '1000',
                         warningThresholdPct: it?.warning_threshold_pct?.toString() || it?.warningThresholdPct?.toString() || '80',
                         maxCalendarDays: it?.max_calendar_days?.toString() || it?.maxCalendarDays?.toString() || '',
                       });
                     }}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">Select Item...</option>
-                    {itemsCatalog.map((it) => (
-                      <option key={it.id} value={it.id}>
-                        {it.item_code || it.itemCode} - {it.name}
-                      </option>
-                    ))}
-                  </select>
+                  />
+                  {selectedInstallVehicle && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {vehicleSameDayIssuedOptions.length > 0 ? (
+                        <>
+                          Showing <strong>{vehicleSameDayIssuedOptions.length}</strong> item(s) issued for{' '}
+                          <strong>{selectedInstallVehicle.vehicleNumber}</strong> on{' '}
+                          <strong>{installForm.installedAt}</strong>
+                        </>
+                      ) : (
+                        <>
+                          No outward GRN/MRN items issued to{' '}
+                          <strong>{selectedInstallVehicle.vehicleNumber}</strong> on{' '}
+                          <strong>{installForm.installedAt}</strong>.{' '}
+                          <Link href="/inventory/transactions" className="text-blue-600 underline font-medium">
+                            Issue via Outward Request
+                          </Link>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Install Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={installForm.installedAt}
+                    onChange={(e) =>
+                      setInstallForm({
+                        ...installForm,
+                        installedAt: e.target.value,
+                        itemId: '',
+                        issueId: '',
+                      })
+                    }
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Install Meter (Hours)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    required
+                    value={installForm.installMeter}
+                    onChange={(e) => setInstallForm({ ...installForm, installMeter: e.target.value })}
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Position on Vehicle</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Front Left"
+                    value={installForm.position}
+                    onChange={(e) => setInstallForm({ ...installForm, position: e.target.value })}
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                  />
                 </div>
               </div>
 
@@ -1489,31 +1600,6 @@ export default function VehicleItemLifePage() {
                       className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs font-mono bg-white"
                     />
                   </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Position on Vehicle</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Front Left, Main Pump Line"
-                    value={installForm.position}
-                    onChange={(e) => setInstallForm({ ...installForm, position: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Install Meter (Hours)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    required
-                    value={installForm.installMeter}
-                    onChange={(e) => setInstallForm({ ...installForm, installMeter: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
-                  />
                 </div>
               </div>
 

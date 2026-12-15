@@ -26,6 +26,9 @@ import {
   Download,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useUserContext } from '@/context/UserContext';
+import { isOtherSiteContext } from '@/lib/site-helpers';
+import SearchableItemSelect, { SearchableItemOption } from '@/components/SearchableItemSelect';
 
 interface TransferLine {
   id?: string;
@@ -56,11 +59,16 @@ interface Warehouse {
   name: string;
   code?: string | null;
   type: string;
+  org_role?: string;
+  orgRole?: string;
   siteId?: string;
+  site_id?: string;
   site?: {
     id: string;
     name: string;
     code: string;
+    site_type?: string;
+    siteType?: string;
   } | null;
 }
 
@@ -86,14 +94,19 @@ interface FormLine {
 }
 
 export default function MaterialTransfersPage() {
-  const { activeSiteId } = useSiteContext();
+  const { activeSiteId, activeSite, activeWarehouses } = useSiteContext();
+  const { currentUser } = useUserContext();
+  const isSubSiteOnly = isOtherSiteContext(activeSiteId, activeSite);
 
   // Data states
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [sites, setSites] = useState<SiteOption[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [employeesList, setEmployeesList] = useState<any[]>([]);
+  const [srcInventoryRows, setSrcInventoryRows] = useState<any[]>([]);
   const [liveInventory, setLiveInventory] = useState<Record<string, number>>({});
+  const [destLiveInventory, setDestLiveInventory] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [linkingSiteId, setLinkingSiteId] = useState<string | null>(null);
@@ -112,6 +125,7 @@ export default function MaterialTransfersPage() {
   // Requisition Form
   const [srcWarehouseId, setSrcWarehouseId] = useState<string>('');
   const [destWarehouseId, setDestWarehouseId] = useState<string>('');
+  const [personRequested, setPersonRequested] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [lines, setLines] = useState<FormLine[]>([{ itemId: '', stage: 'RM', qty: '' }]);
 
@@ -138,13 +152,14 @@ export default function MaterialTransfersPage() {
     }
   }, [selectedWarehouseFilter]);
 
-  // Fetch Warehouses, Items & Sites
+  // Fetch Warehouses, Items, Sites & Employees
   const fetchMetadata = async () => {
     try {
-      const [whRes, itemRes, siteRes] = await Promise.all([
+      const [whRes, itemRes, siteRes, empRes] = await Promise.all([
         fetch('/api/v1/warehouses'),
-        fetch('/api/v1/items?page_size=500'),
+        fetch('/api/v1/items?page_size=5000'),
         fetch('/api/v1/sites?page_size=100'),
+        fetch('/api/v1/employees?page_size=200'),
       ]);
       if (whRes.ok) {
         const json = await whRes.json();
@@ -153,12 +168,21 @@ export default function MaterialTransfersPage() {
 
         // Pre-select default warehouses if empty
         if (whList.length >= 2) {
-          const central = whList.find((w) => w.type === 'MAIN' || w.name.toLowerCase().includes('central')) || whList[0];
+          const central =
+            whList.find(
+              (w) =>
+                w.org_role === 'CENTRAL' ||
+                w.orgRole === 'CENTRAL' ||
+                w.site?.site_type === 'CENTRAL' ||
+                w.site?.siteType === 'CENTRAL' ||
+                w.type === 'MAIN' ||
+                w.name.toLowerCase().includes('central')
+            ) || whList[0];
           const site = whList.find((w) => w.id !== central.id) || whList[1];
-          setSrcWarehouseId(central.id);
-          setDestWarehouseId(site.id);
+          setSrcWarehouseId((prev) => prev || central.id);
+          setDestWarehouseId((prev) => prev || site.id);
         } else if (whList.length === 1) {
-          setSrcWarehouseId(whList[0].id);
+          setSrcWarehouseId((prev) => prev || whList[0].id);
         }
       }
       if (itemRes.ok) {
@@ -176,14 +200,47 @@ export default function MaterialTransfersPage() {
         const json = await siteRes.json();
         setSites(json.data || []);
       }
+      if (empRes.ok) {
+        const json = await empRes.json();
+        setEmployeesList(json.data || []);
+      }
     } catch (err) {
       console.error('Error fetching metadata:', err);
     }
   };
 
-  // Fetch live inventory for source warehouse to show available balance
+  // Fetch live inventory for source warehouse to show available balance and item list
   const fetchSourceInventory = useCallback(async (whId: string) => {
-    if (!whId) return;
+    if (!whId) {
+      setSrcInventoryRows([]);
+      setLiveInventory({});
+      return;
+    }
+    try {
+      const res = await fetch(`/api/v1/live-inventory?warehouse_id=${whId}`);
+      if (res.ok) {
+        const json = await res.json();
+        const rows = json.data || [];
+        setSrcInventoryRows(rows);
+        const map: Record<string, number> = {};
+        rows.forEach((row: any) => {
+          const key = `${row.item_id || row.itemId}_${row.stage}`;
+          const avail = Number(row.on_hand ?? row.current_stock ?? row.currentStock ?? 0);
+          map[key] = avail;
+        });
+        setLiveInventory(map);
+      }
+    } catch (err) {
+      console.error('Error fetching live inventory for warehouse:', err);
+    }
+  }, []);
+
+  // Fetch live inventory for requesting (destination) warehouse to show its current on-hand count
+  const fetchDestInventory = useCallback(async (whId: string) => {
+    if (!whId) {
+      setDestLiveInventory({});
+      return;
+    }
     try {
       const res = await fetch(`/api/v1/live-inventory?warehouse_id=${whId}`);
       if (res.ok) {
@@ -194,10 +251,10 @@ export default function MaterialTransfersPage() {
           const avail = Number(row.on_hand ?? row.current_stock ?? row.currentStock ?? 0);
           map[key] = avail;
         });
-        setLiveInventory(map);
+        setDestLiveInventory(map);
       }
     } catch (err) {
-      console.error('Error fetching live inventory for warehouse:', err);
+      console.error('Error fetching live inventory for requesting warehouse:', err);
     }
   }, []);
 
@@ -217,10 +274,20 @@ export default function MaterialTransfersPage() {
     }
   }, [srcWarehouseId, fetchSourceInventory]);
 
+  // When requesting (destination) warehouse changes, refresh its on-hand inventory
+  useEffect(() => {
+    if (destWarehouseId) {
+      fetchDestInventory(destWarehouseId);
+    } else {
+      setDestLiveInventory({});
+    }
+  }, [destWarehouseId, fetchDestInventory]);
+
   const handleRefresh = async () => {
     setRefreshing(true);
     await Promise.all([fetchTransfers(), fetchMetadata()]);
     if (srcWarehouseId) await fetchSourceInventory(srcWarehouseId);
+    if (destWarehouseId) await fetchDestInventory(destWarehouseId);
     setRefreshing(false);
   };
 
@@ -252,12 +319,139 @@ export default function MaterialTransfersPage() {
     });
   };
 
-  // Compute available stock for a given line
+  // Compute available stock for a given line at the supplying warehouse
   const getLineAvailableStock = (line: FormLine): number | null => {
     if (!line.itemId || !line.stage) return null;
     const key = `${line.itemId}_${line.stage}`;
     return liveInventory[key] !== undefined ? liveInventory[key] : 0;
   };
+
+  // Compute on-hand stock for a given line at the requesting warehouse
+  const getLineRequestingStock = (line: FormLine): number | null => {
+    if (!line.itemId || !line.stage) return null;
+    const key = `${line.itemId}_${line.stage}`;
+    return destLiveInventory[key] !== undefined ? destLiveInventory[key] : 0;
+  };
+
+  const activeSiteWarehouses = useMemo(() => {
+    if (!activeSiteId || activeSiteId === 'ALL') return warehouses;
+    return warehouses.filter((w) => w.siteId === activeSiteId || w.site_id === activeSiteId || w.site?.id === activeSiteId);
+  }, [warehouses, activeSiteId]);
+
+  const centralWarehouses = useMemo(() => {
+    const matches = warehouses.filter(
+      (w) =>
+        w.org_role === 'CENTRAL' ||
+        w.orgRole === 'CENTRAL' ||
+        w.site?.site_type === 'CENTRAL' ||
+        w.site?.siteType === 'CENTRAL' ||
+        w.type === 'MAIN' ||
+        w.name.toLowerCase().includes('central')
+    );
+    return matches.length > 0 ? matches : warehouses;
+  }, [warehouses]);
+
+  const activeLoggedInSiteWarehouse = useMemo(() => {
+    if (!isSubSiteOnly) return null;
+    const fromActiveSelection = activeWarehouses.find(
+      (w) => w.siteId === activeSiteId || w.site_id === activeSiteId
+    );
+    if (fromActiveSelection) {
+      return warehouses.find((w) => w.id === fromActiveSelection.id) || activeSiteWarehouses[0] || null;
+    }
+    return activeSiteWarehouses[0] || null;
+  }, [isSubSiteOnly, activeWarehouses, activeSiteId, warehouses, activeSiteWarehouses]);
+
+  // Keep site-specific requesting warehouse and Central supplying warehouse synced for non-Central/non-HQ sites
+  useEffect(() => {
+    if (!isSubSiteOnly) {
+      setSelectedWarehouseFilter('ALL');
+      return;
+    }
+    if (activeLoggedInSiteWarehouse) {
+      setDestWarehouseId(activeLoggedInSiteWarehouse.id);
+      setSelectedWarehouseFilter(activeLoggedInSiteWarehouse.id);
+    } else {
+      setDestWarehouseId('');
+    }
+    const defaultCentral = centralWarehouses.find((w) => w.id !== activeLoggedInSiteWarehouse?.id) || centralWarehouses[0];
+    if (defaultCentral && (!srcWarehouseId || srcWarehouseId === activeLoggedInSiteWarehouse?.id)) {
+      setSrcWarehouseId(defaultCentral.id);
+    }
+  }, [isSubSiteOnly, activeLoggedInSiteWarehouse, centralWarehouses, srcWarehouseId]);
+
+  // Employees scoped to active site/warehouse for Person Requested
+  const siteRequestingStaff = useMemo(() => {
+    const assigned = destWarehouseId
+      ? employeesList.filter((e) => e.warehouses?.some((w: any) => w.id === destWarehouseId))
+      : [];
+    const onSite = activeSiteId && activeSiteId !== 'ALL'
+      ? employeesList.filter(
+          (e) =>
+            !assigned.some((a) => a.id === e.id) &&
+            e.sites?.some((s: any) => s.id === activeSiteId)
+        )
+      : [];
+    return { assigned, onSite, all: employeesList };
+  }, [employeesList, destWarehouseId, activeSiteId]);
+
+  useEffect(() => {
+    if (!isSubSiteOnly) return;
+    if (personRequested) return;
+    const matchedCurrent = currentUser?.name
+      ? employeesList.find((e) => e.name?.toLowerCase() === currentUser.name?.toLowerCase())?.name
+      : '';
+    const defaultPerson =
+      matchedCurrent ||
+      currentUser?.name ||
+      siteRequestingStaff.assigned[0]?.name ||
+      siteRequestingStaff.onSite[0]?.name ||
+      '';
+    if (defaultPerson) setPersonRequested(defaultPerson);
+  }, [isSubSiteOnly, personRequested, currentUser, employeesList, siteRequestingStaff]);
+
+  // Central Warehouse inventory options for the searchable item dropdown
+  const sourceInventoryItemOptions = useMemo<SearchableItemOption[]>(() => {
+    if (srcInventoryRows.length > 0) {
+      const byItem = new Map<string, SearchableItemOption>();
+      for (const row of srcInventoryRows) {
+        if (row.stage === 'REJECTED') continue;
+        const itemId = row.item_id || row.itemId;
+        if (!itemId) continue;
+        const avail = Number(row.on_hand ?? row.current_stock ?? row.currentStock ?? 0);
+        const existing = byItem.get(itemId);
+        if (!existing || avail > existing.available_stock) {
+          byItem.set(itemId, {
+            id: itemId,
+            item_code: row.item_code || '',
+            name: row.item_name || 'Item',
+            unit: row.unit || 'EA',
+            available_stock: avail,
+            stage: row.stage || 'RM',
+            warehouse_id: row.warehouse_id,
+            warehouse_name: row.warehouse_name,
+          });
+        }
+      }
+      return Array.from(byItem.values()).sort((a, b) => {
+        const aHas = a.available_stock > 0 ? 0 : 1;
+        const bHas = b.available_stock > 0 ? 0 : 1;
+        if (aHas !== bHas) return aHas - bHas;
+        return (a.item_code || '').localeCompare(b.item_code || '');
+      });
+    }
+
+    if (isSubSiteOnly) return [];
+
+    return items.map((it) => ({
+      id: it.id,
+      item_code: it.itemCode,
+      name: it.name,
+      unit: it.unit,
+      available_stock: liveInventory[`${it.id}_RM`] ?? 0,
+      stage: 'RM',
+    }));
+  }, [srcInventoryRows, isSubSiteOnly, items, liveInventory]);
 
   // Group all warehouses by site for structured routing
   const destinationWarehousesGrouped = useMemo(() => {
@@ -371,6 +565,10 @@ export default function MaterialTransfersPage() {
       setErrorBanner('Source and Destination warehouse cannot be the same. Please choose different facilities.');
       return;
     }
+    if (isSubSiteOnly && !personRequested.trim()) {
+      setErrorBanner('Please select Person Requested.');
+      return;
+    }
     if (lines.length === 0) {
       setErrorBanner('Please add at least one line item to the transfer.');
       return;
@@ -404,6 +602,7 @@ export default function MaterialTransfersPage() {
           src_warehouse_id: srcWarehouseId,
           dest_warehouse_id: destWarehouseId,
           items: payloadItems,
+          person_requested: isSubSiteOnly ? personRequested.trim() : undefined,
           notes: notes.trim() || undefined,
         }),
       });
@@ -415,12 +614,13 @@ export default function MaterialTransfersPage() {
         return;
       }
 
-      showNotification(`Requisition & Transfer ${json.data?.transfer_no || ''} completed successfully!`, 'success');
+      showNotification(`Material Requisition ${json.data?.transfer_no || ''} sent to Central Warehouse!`, 'success');
       setIsModalOpen(false);
       setNotes('');
       setLines([{ itemId: '', stage: 'RM', qty: '' }]);
       await fetchTransfers();
       if (srcWarehouseId) await fetchSourceInventory(srcWarehouseId);
+      if (destWarehouseId) await fetchDestInventory(destWarehouseId);
     } catch (err: any) {
       console.error('Error submitting transfer:', err);
       setErrorBanner(err.message || 'Network error occurred while posting transfer.');
@@ -567,27 +767,29 @@ export default function MaterialTransfersPage() {
 
         {/* Right: Toolbar Controls */}
         <div className="flex items-center flex-wrap gap-3 text-xs">
-          {/* Warehouse Selector */}
-          <div className="relative">
-            <select
-              value={selectedWarehouseFilter}
-              onChange={(e) => setSelectedWarehouseFilter(e.target.value)}
-              className="h-8 pl-7 pr-7 text-xs font-semibold bg-white border border-slate-300 rounded text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-2xs"
-            >
-              <option value="ALL">All Warehouses ({warehouses.length})</option>
-              {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
-                  {whs.map((wh) => (
-                    <option key={wh.id} value={wh.id}>
-                      {wh.name} ({wh.code || 'WH'})
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2.5 pointer-events-none" />
-            <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-2.5 pointer-events-none" />
-          </div>
+          {/* Warehouse Selector (locked to site warehouse on non-Central/non-HQ sites) */}
+          {!isSubSiteOnly && (
+            <div className="relative">
+              <select
+                value={selectedWarehouseFilter}
+                onChange={(e) => setSelectedWarehouseFilter(e.target.value)}
+                className="h-8 pl-7 pr-7 text-xs font-semibold bg-white border border-slate-300 rounded text-slate-700 hover:border-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none shadow-2xs"
+              >
+                <option value="ALL">All Warehouses ({warehouses.length})</option>
+                {destinationWarehousesGrouped.map(([siteName, whs]) => (
+                  <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
+                    {whs.map((wh) => (
+                      <option key={wh.id} value={wh.id}>
+                        {wh.name} ({wh.code || 'WH'})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2.5 pointer-events-none" />
+              <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-2.5 pointer-events-none" />
+            </div>
+          )}
 
           {/* Search Input */}
           <div className="relative w-48 lg:w-56">
@@ -606,17 +808,27 @@ export default function MaterialTransfersPage() {
             )}
           </div>
 
-          {/* New Requisition Button */}
-          <button
-            onClick={() => {
-              setErrorBanner(null);
-              setIsModalOpen(true);
-            }}
-            className="h-8 px-3.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>+ New Requisition</span>
-          </button>
+          {/* New Requisition Button (Sites only — excluding Central & HQ) */}
+          {isSubSiteOnly ? (
+            <button
+              onClick={() => {
+                setErrorBanner(null);
+                setIsModalOpen(true);
+              }}
+              className="h-8 px-3.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ New Requisition</span>
+            </button>
+          ) : (
+            <span
+              title="Material requisition requests can only be created by site warehouses (excluding Central and HQ)"
+              className="h-8 px-3 bg-slate-100 text-slate-600 border border-slate-200 font-semibold rounded flex items-center gap-1.5"
+            >
+              <Building2 className="w-3.5 h-3.5 text-slate-500" />
+              <span>Site Requisitions Only</span>
+            </span>
+          )}
 
           {/* Export CSV Button */}
           <button
@@ -697,9 +909,9 @@ export default function MaterialTransfersPage() {
               <Sparkles className="w-3.5 h-3.5" />
             </div>
             <div>
-              <span className="font-bold text-slate-900">Inter-Warehouse Movement Flow: </span>
+              <span className="font-bold text-slate-900">Inter-Warehouse Requisition Flow: </span>
               <span className="text-slate-600">
-                1. Site issues STR ➔ 2. Live stock at Central Warehouse validated ➔ 3. Atomic transfer executed (-Qty at Central, +Qty at Site).
+                1. Site raises Material Requisition ➔ 2. Central receives notification in Outward Dispatches ➔ 3. Central completes Outward Request &amp; approves ➔ 4. Site receives approval notification &amp; inward GRN.
               </span>
             </div>
           </div>
@@ -730,17 +942,21 @@ export default function MaterialTransfersPage() {
               <p className="text-xs text-slate-500 max-w-md mb-5">
                 {searchQuery
                   ? 'No transfer records matched your search query.'
-                  : 'No inter-warehouse transfers have been dispatched yet. Create your first material requisition to transfer parts from Central Warehouse to a Site Warehouse.'}
+                  : isSubSiteOnly
+                  ? 'No material requisitions have been raised yet. Create your first requisition to request items from Central Warehouse.'
+                  : 'No material requisitions from sites yet. Material requisition requests can only be created when switched to a site warehouse.'}
               </p>
-              <button
-                onClick={() => {
-                  setErrorBanner(null);
-                  setIsModalOpen(true);
-                }}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded text-xs shadow-sm transition-colors"
-              >
-                + Create Requisition Now
-              </button>
+              {isSubSiteOnly && (
+                <button
+                  onClick={() => {
+                    setErrorBanner(null);
+                    setIsModalOpen(true);
+                  }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded text-xs shadow-sm transition-colors"
+                >
+                  + Create Requisition Now
+                </button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -800,10 +1016,22 @@ export default function MaterialTransfersPage() {
                             </span>
                           </td>
                           <td className="py-3 px-4">
-                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>COMPLETED</span>
-                            </span>
+                            {t.status === 'PENDING' ? (
+                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                <Clock className="w-3 h-3" />
+                                <span>PENDING CENTRAL</span>
+                              </span>
+                            ) : t.status === 'APPROVED' ? (
+                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                <Truck className="w-3 h-3" />
+                                <span>APPROVED / DISPATCHED</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{t.status || 'COMPLETED'}</span>
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-600">
                             <div className="flex items-center space-x-1 text-slate-700 font-medium">
@@ -896,8 +1124,8 @@ export default function MaterialTransfersPage() {
         </div>
       </div>
 
-      {/* ─── MODAL: New Material Requisition & Transfer ─── */}
-      {isModalOpen && (
+      {/* ─── MODAL: New Material Requisition (Sites only) ─── */}
+      {isModalOpen && isSubSiteOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
@@ -928,169 +1156,287 @@ export default function MaterialTransfersPage() {
             {/* Modal Body / Form */}
             <form onSubmit={handleSubmitTransfer} className="flex-1 overflow-y-auto p-6 space-y-5">
               {/* Route Configuration */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-lg bg-slate-50 border border-slate-200">
-                {/* Supplying Hub */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+              {isSubSiteOnly ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-lg bg-slate-50 border border-slate-200">
+                  {/* Supplying / Supplier Warehouse (Central) */}
+                  <div className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                       <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Supplying Warehouse (Source)</span>
+                      <span>Supplier Warehouse *</span>
                     </label>
-                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                      {warehouses.length} available
-                    </span>
+                    <select
+                      value={srcWarehouseId}
+                      onChange={(e) => {
+                        setSrcWarehouseId(e.target.value);
+                        setLines([{ itemId: '', stage: 'RM', qty: '' }]);
+                      }}
+                      required
+                      className="w-full h-9 bg-white border border-slate-300 rounded px-3 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 shadow-2xs font-medium"
+                    >
+                      <option value="" disabled>Select Supplier Warehouse</option>
+                      {centralWarehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name} [{w.code || 'WH'}]
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[10px] text-slate-500">
+                      Central supplying warehouse inventory is loaded below.
+                    </p>
                   </div>
-                  <select
-                    value={srcWarehouseId}
-                    onChange={(e) => setSrcWarehouseId(e.target.value)}
-                    required
-                    className="w-full bg-white border border-slate-300 rounded px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 shadow-2xs font-medium"
-                  >
-                    <option value="" disabled>Select Source / Supplying Hub</option>
-                    {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                      <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
-                        {whs.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name} [{w.code || 'WH'}] {w.type === 'MAIN' ? '★ Central Hub' : '• Site Store'}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-slate-500">
-                    Stock balance will be checked and deducted from this hub.
-                  </p>
-                </div>
 
-                {/* Requesting Warehouse (Destination) */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  {/* Requesting Warehouse (Logged-in Site Warehouse) */}
+                  <div className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-purple-600" />
-                      <span>Requesting Warehouse (Destination)</span>
+                      <span>Requesting Warehouse</span>
                     </label>
-                    <span className="text-[10px] font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
-                      {warehouses.length} Warehouses Linked
-                    </span>
-                  </div>
-                  <select
-                    value={destWarehouseId}
-                    onChange={(e) => setDestWarehouseId(e.target.value)}
-                    required
-                    className="w-full bg-white border border-slate-300 rounded px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 shadow-2xs font-medium"
-                  >
-                    <option value="" disabled>Select Destination / Site Warehouse</option>
-                    {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                      <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
-                        {whs.map((w) => (
-                          <option key={w.id} value={w.id} disabled={w.id === srcWarehouseId}>
-                            {w.name} [{w.code || 'WH'}] {w.type === 'MAIN' ? '★ Central Hub' : '• Site Store'} {w.id === srcWarehouseId ? '— (Same as Source)' : ''}
+                    {activeSiteWarehouses.length > 1 ? (
+                      <select
+                        value={destWarehouseId}
+                        onChange={(e) => setDestWarehouseId(e.target.value)}
+                        required
+                        className="w-full h-9 bg-white border border-slate-300 rounded px-3 text-xs text-slate-900 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 shadow-2xs font-medium"
+                      >
+                        {activeSiteWarehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name} [{w.code || 'WH'}]
                           </option>
                         ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-slate-500">
-                    Stock will be received into this site warehouse.
-                  </p>
-                </div>
-              </div>
+                      </select>
+                    ) : (
+                      <div className="h-9 px-3 bg-purple-50/70 border border-purple-200 rounded flex items-center justify-between text-xs font-semibold text-purple-950">
+                        <span className="truncate">
+                          {activeLoggedInSiteWarehouse
+                            ? `${activeLoggedInSiteWarehouse.name} [${activeLoggedInSiteWarehouse.code || 'WH'}]`
+                            : 'No warehouse linked to this site'}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold shrink-0">
+                          {activeSite?.name}
+                        </span>
+                      </div>
+                    )}
+                    <p className="text-[10px] text-slate-500">
+                      Auto-selected from the active logged-in site.
+                    </p>
+                  </div>
 
-              {/* Linked Destination Warehouses Section */}
-              <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-2xs space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-700 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-purple-600" />
-                    <span>Linked Destination Warehouses Across All Sites ({warehouses.length})</span>
-                  </span>
-                  <span className="text-[11px] text-slate-500">Click any warehouse card to set as Destination</span>
+                  {/* Person Requested */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Person Requested *</span>
+                    </label>
+                    <select
+                      value={personRequested}
+                      onChange={(e) => setPersonRequested(e.target.value)}
+                      required
+                      data-searchable="true"
+                      data-search-placeholder="Search person requested..."
+                      className="w-full h-9 bg-white border border-slate-300 rounded px-3 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 shadow-2xs font-medium"
+                    >
+                      <option value="">Select Person Requested</option>
+                      {siteRequestingStaff.assigned.length > 0 && (
+                        <optgroup label="Warehouse Staff">
+                          {siteRequestingStaff.assigned.map((emp) => (
+                            <option key={emp.id} value={emp.name}>
+                              {emp.name} {emp.emp_code ? `(${emp.emp_code})` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {siteRequestingStaff.onSite.length > 0 && (
+                        <optgroup label="Site Staff">
+                          {siteRequestingStaff.onSite.map((emp) => (
+                            <option key={emp.id} value={emp.name}>
+                              {emp.name} {emp.emp_code ? `(${emp.emp_code})` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {siteRequestingStaff.assigned.length === 0 &&
+                        siteRequestingStaff.onSite.length === 0 && (
+                          <optgroup label="All Staff">
+                            {employeesList.map((emp) => (
+                              <option key={emp.id} value={emp.name}>
+                                {emp.name} {emp.emp_code ? `(${emp.emp_code})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                    </select>
+                    <p className="text-[10px] text-slate-500">
+                      Staff member raising this site requisition.
+                    </p>
+                  </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
-                  {warehouses.map((w) => {
-                    const isSelected = w.id === destWarehouseId;
-                    const isSource = w.id === srcWarehouseId;
-                    return (
-                      <button
-                        key={w.id}
-                        type="button"
-                        disabled={isSource}
-                        onClick={() => setDestWarehouseId(w.id)}
-                        className={`text-left p-2.5 rounded-lg border transition-all text-xs flex flex-col justify-between ${
-                          isSelected
-                            ? 'bg-purple-50 border-purple-300 ring-2 ring-purple-500/20 shadow-xs'
-                            : isSource
-                            ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
-                            : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/80 cursor-pointer shadow-2xs'
-                        }`}
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-lg bg-slate-50 border border-slate-200">
+                    {/* Supplying Hub */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                          <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Supplying Warehouse (Source)</span>
+                        </label>
+                        <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                          {warehouses.length} available
+                        </span>
+                      </div>
+                      <select
+                        value={srcWarehouseId}
+                        onChange={(e) => setSrcWarehouseId(e.target.value)}
+                        required
+                        className="w-full bg-white border border-slate-300 rounded px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 shadow-2xs font-medium"
                       >
-                        <div className="flex items-center justify-between gap-1 mb-1">
-                          <span className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded ${
-                            w.type === 'MAIN' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-100 text-slate-700'
-                          }`}>
-                            {w.code || 'WH'}
-                          </span>
-                          {isSource ? (
-                            <span className="text-[9px] font-bold text-blue-700 bg-blue-50 px-1 rounded">SOURCE</span>
-                          ) : isSelected ? (
-                            <span className="text-[9px] font-bold text-purple-700 bg-purple-100 px-1.5 rounded flex items-center gap-0.5">
-                              <CheckCircle2 className="w-2.5 h-2.5" /> DEST
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className={`font-semibold text-xs leading-tight truncate ${isSelected ? 'text-purple-950 font-bold' : 'text-slate-800'}`}>
-                          {w.name}
-                        </p>
-                        <p className="text-[10px] text-slate-500 mt-1 truncate">
-                          📍 {w.site?.name || 'General Site'}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
+                        <option value="" disabled>Select Source / Supplying Hub</option>
+                        {destinationWarehousesGrouped.map(([siteName, whs]) => (
+                          <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
+                            {whs.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name} [{w.code || 'WH'}] {w.type === 'MAIN' ? '★ Central Hub' : '• Site Store'}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <p className="text-[10px] text-slate-500">
+                        Stock balance will be checked and deducted from this hub.
+                      </p>
+                    </div>
 
-                {/* Notice for unlinked sites if any */}
-                {unlinkedSites.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-amber-800 font-medium">
-                      ⚠️ {unlinkedSites.length} site(s) not yet linked to a warehouse:
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {unlinkedSites.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          disabled={linkingSiteId === s.id}
-                          onClick={() => handleLinkSiteWarehouse(s)}
-                          className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold rounded text-[10px] border border-amber-300 flex items-center gap-1 shadow-2xs"
-                        >
-                          <Plus className="w-3 h-3 text-amber-600" />
-                          <span>Link {s.name}</span>
-                          {linkingSiteId === s.id && <RefreshCw className="w-2.5 h-2.5 animate-spin" />}
-                        </button>
-                      ))}
+                    {/* Requesting Warehouse (Destination) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-purple-600" />
+                          <span>Requesting Warehouse (Destination)</span>
+                        </label>
+                        <span className="text-[10px] font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
+                          {warehouses.length} Warehouses Linked
+                        </span>
+                      </div>
+                      <select
+                        value={destWarehouseId}
+                        onChange={(e) => setDestWarehouseId(e.target.value)}
+                        required
+                        className="w-full bg-white border border-slate-300 rounded px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 shadow-2xs font-medium"
+                      >
+                        <option value="" disabled>Select Destination / Site Warehouse</option>
+                        {destinationWarehousesGrouped.map(([siteName, whs]) => (
+                          <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
+                            {whs.map((w) => (
+                              <option key={w.id} value={w.id} disabled={w.id === srcWarehouseId}>
+                                {w.name} [{w.code || 'WH'}] {w.type === 'MAIN' ? '★ Central Hub' : '• Site Store'} {w.id === srcWarehouseId ? '— (Same as Source)' : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <p className="text-[10px] text-slate-500">
+                        Stock will be received into this site warehouse.
+                      </p>
                     </div>
                   </div>
-                )}
-              </div>
 
-              {/* Live stock helper pill */}
-              {srcWarehouseId && (
-                <div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-blue-50 border border-blue-200">
-                  <div className="flex items-center space-x-1.5 text-blue-800 font-medium text-[11px]">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Live stock verification active for Supplying Hub.</span>
+                  {/* Linked Destination Warehouses Section */}
+                  <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-2xs space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-purple-600" />
+                        <span>Linked Destination Warehouses Across All Sites ({warehouses.length})</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500">Click any warehouse card to set as Destination</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+                      {warehouses.map((w) => {
+                        const isSelected = w.id === destWarehouseId;
+                        const isSource = w.id === srcWarehouseId;
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            disabled={isSource}
+                            onClick={() => setDestWarehouseId(w.id)}
+                            className={`text-left p-2.5 rounded-lg border transition-all text-xs flex flex-col justify-between ${
+                              isSelected
+                                ? 'bg-purple-50 border-purple-300 ring-2 ring-purple-500/20 shadow-xs'
+                                : isSource
+                                ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                                : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/80 cursor-pointer shadow-2xs'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded ${
+                                w.type === 'MAIN' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-100 text-slate-700'
+                              }`}>
+                                {w.code || 'WH'}
+                              </span>
+                              {isSource ? (
+                                <span className="text-[9px] font-bold text-blue-700 bg-blue-50 px-1 rounded">SOURCE</span>
+                              ) : isSelected ? (
+                                <span className="text-[9px] font-bold text-purple-700 bg-purple-100 px-1.5 rounded flex items-center gap-0.5">
+                                  <CheckCircle2 className="w-2.5 h-2.5" /> DEST
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className={`font-semibold text-xs leading-tight truncate ${isSelected ? 'text-purple-950 font-bold' : 'text-slate-800'}`}>
+                              {w.name}
+                            </p>
+                            <p className="text-[10px] text-slate-500 mt-1 truncate">
+                              📍 {w.site?.name || 'General Site'}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Notice for unlinked sites if any */}
+                    {unlinkedSites.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-amber-800 font-medium">
+                          ⚠️ {unlinkedSites.length} site(s) not yet linked to a warehouse:
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unlinkedSites.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              disabled={linkingSiteId === s.id}
+                              onClick={() => handleLinkSiteWarehouse(s)}
+                              className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold rounded text-[10px] border border-amber-300 flex items-center gap-1 shadow-2xs"
+                            >
+                              <Plus className="w-3 h-3 text-amber-600" />
+                              <span>Link {s.name}</span>
+                              {linkingSiteId === s.id && <RefreshCw className="w-2.5 h-2.5 animate-spin" />}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSeedCentralStock}
-                    disabled={seedingStock}
-                    className="text-[11px] text-blue-700 hover:text-blue-900 underline font-bold"
-                    title="Initialize sample stock for testing"
-                  >
-                    {seedingStock ? 'Initializing...' : '+ Add Sample Central Stock (Demo)'}
-                  </button>
-                </div>
+
+                  {/* Live stock helper pill */}
+                  {srcWarehouseId && (
+                    <div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-blue-50 border border-blue-200">
+                      <div className="flex items-center space-x-1.5 text-blue-800 font-medium text-[11px]">
+                        <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Live stock verification active for Supplying Hub.</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSeedCentralStock}
+                        disabled={seedingStock}
+                        className="text-[11px] text-blue-700 hover:text-blue-900 underline font-bold"
+                        title="Initialize sample stock for testing"
+                      >
+                        {seedingStock ? 'Initializing...' : '+ Add Sample Central Stock (Demo)'}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Multi-line Requisition Table */}
@@ -1112,10 +1458,12 @@ export default function MaterialTransfersPage() {
 
                 <div className="space-y-2.5">
                   {lines.map((line, idx) => {
-                    const avail = getLineAvailableStock(line);
+                    const srcAvail = getLineAvailableStock(line);
+                    const reqOnHand = getLineRequestingStock(line);
+                    const displayOnHand = isSubSiteOnly ? reqOnHand : srcAvail;
                     const qtyNum = parseFloat(line.qty) || 0;
-                    const isExceeding = avail !== null && avail > 0 && qtyNum > avail;
-                    const isZeroStock = avail !== null && avail <= 0 && Boolean(line.itemId);
+                    const isExceeding = srcAvail !== null && srcAvail > 0 && qtyNum > srcAvail;
+                    const isZeroStock = srcAvail !== null && srcAvail <= 0 && Boolean(line.itemId);
 
                     return (
                       <div
@@ -1127,24 +1475,32 @@ export default function MaterialTransfersPage() {
                           #{idx + 1}
                         </div>
 
-                        {/* Item Selector */}
-                        <div className="flex-1 min-w-[200px]">
+                        {/* Item Selector (Central Warehouse live inventory) */}
+                        <div className="flex-1 min-w-[240px]">
                           <label className="block text-[10px] text-slate-600 uppercase font-bold mb-0.5">
                             Item SKU / Part
                           </label>
-                          <select
+                          <SearchableItemSelect
+                            items={sourceInventoryItemOptions}
                             value={line.itemId}
-                            onChange={(e) => updateLine(idx, 'itemId', e.target.value)}
-                            required
-                            className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="">Select Item from Catalog</option>
-                            {items.map((it) => (
-                              <option key={it.id} value={it.id}>
-                                {it.itemCode} - {it.name} ({it.unit})
-                              </option>
-                            ))}
-                          </select>
+                            placeholder="Search / Select Central Inventory Item"
+                            emptyLabel="(No items found in Central Warehouse inventory)"
+                            onChange={(found) => {
+                              setLines((prev) => {
+                                const updated = [...prev];
+                                if (found) {
+                                  updated[idx] = {
+                                    ...updated[idx],
+                                    itemId: found.id,
+                                    stage: found.stage || updated[idx].stage || 'RM',
+                                  };
+                                } else {
+                                  updated[idx] = { ...updated[idx], itemId: '' };
+                                }
+                                return updated;
+                              });
+                            }}
+                          />
                         </div>
 
                         {/* Stage Selector */}
@@ -1164,24 +1520,29 @@ export default function MaterialTransfersPage() {
                           </select>
                         </div>
 
-                        {/* Live Stock at Source Indicator */}
-                        <div className="w-28">
+                        {/* On-Hand Indicator (Requesting warehouse for sub-sites, supplying warehouse for Central/HQ) */}
+                        <div className="w-32">
                           <label className="block text-[10px] text-slate-600 uppercase font-bold mb-0.5">
                             Source On-Hand
                           </label>
                           <div
+                            title={
+                              isSubSiteOnly
+                                ? 'Current on-hand stock in your requesting warehouse'
+                                : 'Available stock in the supplying warehouse'
+                            }
                             className={`px-2.5 py-1.5 rounded text-xs font-mono font-bold border text-center ${
-                              avail === null || !line.itemId
+                              displayOnHand === null || !line.itemId
                                 ? 'bg-slate-100 border-slate-200 text-slate-500'
-                                : avail > 0
+                                : displayOnHand > 0
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : 'bg-rose-50 border-rose-200 text-rose-700'
+                                : 'bg-slate-100 border-slate-300 text-slate-600'
                             }`}
                           >
                             {line.itemId
-                              ? avail !== null
-                                ? `${avail.toLocaleString()} avail`
-                                : '0 avail'
+                              ? displayOnHand !== null
+                                ? `${displayOnHand.toLocaleString()} ${isSubSiteOnly ? 'on hand' : 'avail'}`
+                                : `0 ${isSubSiteOnly ? 'on hand' : 'avail'}`
                               : 'Select Item'}
                           </div>
                         </div>
@@ -1260,12 +1621,12 @@ export default function MaterialTransfersPage() {
                   {submitting ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                      <span>Executing Transfer...</span>
+                      <span>Submitting Requisition...</span>
                     </>
                   ) : (
                     <>
                       <Truck className="w-3.5 h-3.5" />
-                      <span>Fulfill &amp; Dispatch Requisition</span>
+                      <span>Submit Material Requisition</span>
                     </>
                   )}
                 </button>
