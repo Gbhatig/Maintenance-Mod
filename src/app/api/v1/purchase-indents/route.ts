@@ -1,4 +1,7 @@
+import { optionalPaging, pagingMeta } from '@/lib/paging';
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: NextRequest) {
@@ -81,8 +84,10 @@ export async function GET(request: NextRequest) {
         prisma.purchaseIndent.count({ where: { ...baseWhere, status: 'REJECTED_WITHDRAWN' } }),
       ]);
 
-    const indents = await prisma.purchaseIndent.findMany({
+    const paging = optionalPaging(searchParams);
+    const [indents, pagedTotal] = await Promise.all([prisma.purchaseIndent.findMany({
       where,
+      ...(paging ? { skip: paging.skip, take: paging.take } : {}),
       include: {
         site: {
           select: {
@@ -129,8 +134,10 @@ export async function GET(request: NextRequest) {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
-    });
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    }),
+      paging ? prisma.purchaseIndent.count({ where }) : Promise.resolve(0),
+    ]);
 
     const data = indents.map((ind) => {
       const linkedPo = ind.purchaseOrders[0] || null;
@@ -220,6 +227,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       data,
+      ...(paging ? { meta: pagingMeta(paging, pagedTotal) } : {}),
       status_counts: {
         all: allCount,
         for_approval: forApprovalCount,
@@ -232,15 +240,14 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in GET /api/v1/purchase-indents:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper', 'Supervisor', 'Engineer', 'Maintenance']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       site_id,
@@ -365,9 +372,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: indent, success: true }, { status: 201 });
   } catch (error: any) {
     console.error('Error in POST /api/v1/purchase-indents:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

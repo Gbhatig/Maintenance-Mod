@@ -1,6 +1,7 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { recordLedger, round4 } from '@/lib/stock-service';
+import { recordLedger, round4, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole } from '@/lib/request-user';
 
 export async function PUT(
@@ -34,7 +35,7 @@ export async function PUT(
     if (stage !== undefined) data.stage = stage;
 
     // Same update as before, plus a ledger row when the stock quantity changes.
-    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const before = await tx.liveInventory.findUnique({ where: { id } });
       if (!before) {
         throw Object.assign(new Error('Inventory record not found'), { code: 'P2025' });
@@ -65,15 +66,12 @@ export async function PUT(
         });
       }
       return saved;
-    });
+    }));
 
     return NextResponse.json({ data: updated, success: true });
   } catch (error: any) {
     console.error('Error in PUT /api/v1/live-inventory/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -86,7 +84,7 @@ export async function DELETE(
     if (denied) return denied;
 
     const { id } = params;
-    await prisma.$transaction(async (tx) => {
+    await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const existing = await tx.liveInventory.findUnique({ where: { id } });
       if (existing && existing.currentStock !== 0) {
         await recordLedger(tx, {
@@ -103,13 +101,13 @@ export async function DELETE(
         });
       }
       await tx.liveInventory.delete({ where: { id } });
-    });
+    }));
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('Error in DELETE /api/v1/live-inventory/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

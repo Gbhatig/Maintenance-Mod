@@ -16,3 +16,6 @@ export async function GET(
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

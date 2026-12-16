@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { recordVendorPayment, BillingError } from '@/lib/three-way-match-service';
@@ -36,9 +37,6 @@ export async function POST(
         { status: error.status }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

@@ -1,3 +1,4 @@
+import { retryOnConflict } from '@/lib/stock-service';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
@@ -99,7 +100,7 @@ export async function POST(
     const inspectionId = randomUUID();
     const rejectionsJson = JSON.stringify(normalizedRejections);
 
-    await prisma.$transaction(async (tx) => {
+    await retryOnConflict(() => prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         INSERT INTO iqc_inspections
           (id, transaction_id, grn_no, item_id, delivered_qty, accepted_qty, rejected_qty, rejections_json, remarks, inspected_by, status, created_at)
@@ -115,7 +116,7 @@ export async function POST(
           inspectedBy: actor,
         },
       });
-    });
+    }));
 
     return NextResponse.json({
       success: true,
@@ -143,3 +144,6 @@ export async function POST(
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

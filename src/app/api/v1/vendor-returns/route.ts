@@ -1,4 +1,6 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: NextRequest) {
@@ -21,15 +23,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data });
   } catch (error: any) {
     console.error('Error in GET /api/v1/vendor-returns:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       site_id,
@@ -74,9 +75,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: record, success: true }, { status: 201 });
   } catch (error: any) {
     console.error('Error in POST /api/v1/vendor-returns:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

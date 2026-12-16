@@ -1,6 +1,8 @@
+import { optionalPaging, pagingMeta } from '@/lib/paging';
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { lockInventoryRow, recordLedger, round4 } from '@/lib/stock-service';
+import { lockInventoryRow, recordLedger, round4, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
@@ -66,22 +68,31 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const records = await prisma.liveInventory.findMany({
-      where,
-      include: {
-        item: {
-          include: {
-            itemGroup: true,
-          },
+    const paging = optionalPaging(searchParams);
+    const [records, total] = await Promise.all([
+      prisma.liveInventory.findMany({
+        where,
+        // Only the columns the response needs (was: whole item, group, warehouse and site rows).
+        select: {
+          id: true,
+          itemId: true,
+          warehouseId: true,
+          stage: true,
+          currentStock: true,
+          booked: true,
+          onHand: true,
+          subconQty: true,
+          reorderLevel: true,
+          maxLevel: true,
+          updatedAt: true,
+          item: { select: { itemCode: true, name: true, unit: true, itemGroup: { select: { name: true } } } },
+          warehouse: { select: { name: true, siteId: true, site: { select: { name: true } } } },
         },
-        warehouse: {
-          include: {
-            site: true,
-          },
-        },
-      },
-      orderBy: { updatedAt: 'desc' },
-    });
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        ...(paging ? { skip: paging.skip, take: paging.take } : {}),
+      }),
+      paging ? prisma.liveInventory.count({ where }) : Promise.resolve(0),
+    ]);
 
     const data = records.map((r) => ({
       id: r.id,
@@ -106,13 +117,12 @@ export async function GET(request: NextRequest) {
       updated_at: r.updatedAt,
     }));
 
-    return NextResponse.json({ data, count: data.length });
+    return NextResponse.json(
+      paging ? { data, count: data.length, meta: pagingMeta(paging, total) } : { data, count: data.length }
+    );
   } catch (error: any) {
     console.error('Error in GET /api/v1/live-inventory:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -147,7 +157,7 @@ export async function POST(request: NextRequest) {
 
     // Same overwrite behaviour as before, but now the change is recorded in the
     // stock ledger (who, how much, why) inside the same transaction.
-    const record = await prisma.$transaction(async (tx) => {
+    const record = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       await lockInventoryRow(tx, key);
       const before = await tx.liveInventory.findUnique({
         where: { itemId_warehouseId_stage: key },
@@ -194,15 +204,12 @@ export async function POST(request: NextRequest) {
         });
       }
       return saved;
-    });
+    }));
 
     return NextResponse.json({ data: record, success: true });
   } catch (error: any) {
     console.error('Error in POST /api/v1/live-inventory:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -234,7 +241,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     const actor = actorName(request);
-    const count = await prisma.$transaction(async (tx) => {
+    const count = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       // Keep a trail: every row that still holds stock is written off in the ledger before it is removed.
       const rows = await tx.liveInventory.findMany({ where });
       const writeOffs = rows
@@ -256,7 +263,7 @@ export async function DELETE(request: NextRequest) {
       }
       const result = await tx.liveInventory.deleteMany({ where });
       return result.count;
-    }, { timeout: 60000, maxWait: 10000 });
+    }, { timeout: 60000, maxWait: 10000 }));
 
     return NextResponse.json({
       success: true,
@@ -265,10 +272,10 @@ export async function DELETE(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in DELETE /api/v1/live-inventory:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

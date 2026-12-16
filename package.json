@@ -10,7 +10,7 @@
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
     "user:set-password": "ts-node prisma/set-password.ts",
-    "test": "node -r ts-node/register/transpile-only --test \"tests/*.test.ts\""
+    "test": "node -r ./tests/helpers/test-env.js -r ts-node/register/transpile-only --test \"tests/*.test.ts\""
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

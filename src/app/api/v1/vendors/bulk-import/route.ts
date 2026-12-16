@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 import {
   validateVendorCsv,
@@ -29,6 +30,8 @@ function summarizeValidationError(validation: VendorCsvValidationResult): string
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const body = await request.json();
     const { csvText, vendors, site_id, fileBase64, fileName } = body || {};
 
@@ -213,3 +216,6 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

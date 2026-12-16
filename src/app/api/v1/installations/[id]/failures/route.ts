@@ -60,3 +60,6 @@ export async function POST(
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

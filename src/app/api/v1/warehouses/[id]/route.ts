@@ -1,4 +1,6 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 import { formatWarehouse } from '@/lib/warehouse-helpers';
 
@@ -19,10 +21,7 @@ export async function GET(
 
     return NextResponse.json(formatWarehouse(w));
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -31,6 +30,8 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const { id } = params;
     const body = await request.json();
     const {
@@ -57,16 +58,12 @@ export async function PUT(
     if (code !== undefined) dataToUpdate.code = code ? code.trim() : null;
     if (type !== undefined) dataToUpdate.type = type.trim();
     if (org_role !== undefined) {
-      const normalizedOrgRole = ['HQ', 'CENTRAL', 'SUB_WAREHOUSE'].includes(org_role)
-        ? org_role
-        : 'SUB_WAREHOUSE';
+      // The role always follows the warehouse's site type (see POST /warehouses); the sent value is ignored.
+      const current = await prisma.warehouse.findUnique({ where: { id: params.id }, include: { site: true } });
+      const expectedRole = (current?.site as any)?.siteType === 'CENTRAL' ? 'CENTRAL' : 'SUB_WAREHOUSE';
+      const normalizedOrgRole = expectedRole;
       dataToUpdate.orgRole = normalizedOrgRole;
-      dataToUpdate.isStockHolding =
-        normalizedOrgRole === 'HQ'
-          ? false
-          : is_stock_holding !== undefined
-            ? Boolean(is_stock_holding)
-            : true;
+      dataToUpdate.isStockHolding = is_stock_holding !== undefined ? Boolean(is_stock_holding) : true;
     } else if (is_stock_holding !== undefined) {
       dataToUpdate.isStockHolding = Boolean(is_stock_holding);
     }
@@ -100,10 +97,7 @@ export async function PUT(
 
     return NextResponse.json(formatWarehouse(updated));
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -112,6 +106,8 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const { id } = params;
 
     const warehouse = await prisma.warehouse.findUnique({
@@ -151,9 +147,9 @@ export async function DELETE(
 
     return new NextResponse(null, { status: 204 });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

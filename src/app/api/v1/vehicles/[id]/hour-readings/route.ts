@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
@@ -32,10 +33,7 @@ export async function GET(
       data: logs,
     });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -93,3 +91,6 @@ export async function POST(
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

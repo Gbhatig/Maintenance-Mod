@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete process.env.AUTH_ENFORCE;
+  process.env.AUTH_ENFORCE = 'false';
   delete process.env.REORDER_CRON_SECRET;
   delete process.env.STOCK_HONOR_RESERVATIONS;
 });

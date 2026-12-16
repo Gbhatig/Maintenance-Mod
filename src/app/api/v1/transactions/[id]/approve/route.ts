@@ -1,6 +1,7 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { honorReservations, postMovement, stageForItemType, StockError } from '@/lib/stock-service';
+import { honorReservations, postMovement, stageForItemType, StockError, retryOnConflict } from '@/lib/stock-service';
 import { consumeReservations, outstandingReserved } from '@/lib/reservation-service';
 import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
@@ -29,7 +30,7 @@ export async function POST(
 
     // Stock change, ledger row and status change all happen in ONE transaction:
     // either everything is saved or nothing is.
-    const { txn, updatedTxn } = await prisma.$transaction(async (tx) => {
+    const { txn, updatedTxn } = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const found = await tx.inventoryTransaction.findUnique({
         where: { id },
         include: { item: true },
@@ -52,6 +53,29 @@ export async function POST(
         });
       }
 
+      // A site's receipt of a Central dispatch can only be accepted after Central has
+      // approved the dispatch (that is when the stock actually leaves Central).
+      // Otherwise the site would gain stock that Central never gave up.
+      if (found.direction === 'INWARD' && found.mrnType === 'CENTRAL_TRANSFER' && found.salesOrder) {
+        const dispatches = await tx.inventoryTransaction.findMany({
+          where: {
+            direction: 'OUTWARD',
+            grnNo: found.salesOrder,
+            ...(found.srcWarehouseId ? { srcWarehouseId: found.srcWarehouseId } : {}),
+            ...(found.itemId ? { itemId: found.itemId } : {}),
+          },
+          select: { status: true },
+        });
+        if (dispatches.length === 0 || dispatches.some((d) => d.status !== 'APPROVED')) {
+          throw new ApprovalError(400, {
+            error: {
+              code: 'DISPATCH_NOT_APPROVED',
+              message: `Central has not approved dispatch ${found.salesOrder} yet, so this receipt cannot be accepted.`,
+            },
+          });
+        }
+      }
+
       // Claim the approval. If two people approve at the same moment only one
       // update matches, so stock can never be moved twice.
       const claim = await tx.inventoryTransaction.updateMany({
@@ -64,7 +88,12 @@ export async function POST(
 
       const stage = stageForItemType(found.item?.itemType);
       const actor = actorName(request, found.inspectedBy);
-      const whIdForPerm = found.destWarehouseId || found.srcWarehouseId;
+      // Rights are checked where the stock moves: the source for an outward
+      // dispatch/issue, the destination for an inward receipt.
+      const whIdForPerm =
+        found.direction === 'OUTWARD'
+          ? found.srcWarehouseId || found.destWarehouseId
+          : found.destWarehouseId || found.srcWarehouseId;
       const whForPerm = whIdForPerm
         ? await tx.warehouse.findUnique({ where: { id: whIdForPerm }, select: { siteId: true } })
         : null;
@@ -181,7 +210,7 @@ export async function POST(
 
       const updated = await tx.inventoryTransaction.findUniqueOrThrow({ where: { id } });
       return { txn: found, updatedTxn: updated };
-    }, { timeout: 15000, maxWait: 10000 });
+    }, { timeout: 15000, maxWait: 10000 }));
 
     // Mark any site inward transfer notification for this transaction as read
     if (txn.direction === 'INWARD' && (prisma as any).notificationLog?.updateMany) {
@@ -246,9 +275,9 @@ export async function POST(
       return NextResponse.json(error.body, { status: error.status });
     }
     console.error('Error approving transaction:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

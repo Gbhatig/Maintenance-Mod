@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
@@ -76,17 +78,39 @@ export async function GET(request: NextRequest) {
     let totalTrappedValuation = 0;
     const warehouseMap: Record<string, { warehouseName: string; skus: number; qty: number; valuation: number }> = {};
 
-    for (const inv of stockRows) {
-      // Find latest outbound movement or any movement in stock ledger
-      const lastMovement = await prisma.stockLedger.findFirst({
-        where: {
-          itemId: inv.itemId,
-          warehouseId: inv.warehouseId,
-          stage: inv.stage,
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { createdAt: true, movementType: true },
-      });
+    // Latest ledger movement (date + type) per (item, warehouse, stage) in ONE query,
+    // instead of one query per stock row (which took seconds on large stores).
+    const lastMoves: Array<{ item_id: string; warehouse_id: string; stage: string; last_at: Date; movement_type: string | null }> =
+      await prisma.$queryRaw`
+        SELECT sl.item_id, sl.warehouse_id, sl.stage, sl.created_at AS last_at, MAX(sl.movement_type) AS movement_type
+        FROM stock_ledger sl
+        JOIN (
+          SELECT item_id, warehouse_id, stage, MAX(created_at) AS mx
+          FROM stock_ledger
+          WHERE warehouse_id IN (${Prisma.join(validWhIds)})
+          GROUP BY item_id, warehouse_id, stage
+        ) m ON m.item_id = sl.item_id AND m.warehouse_id = sl.warehouse_id AND m.stage = sl.stage AND m.mx = sl.created_at
+        GROUP BY sl.item_id, sl.warehouse_id, sl.stage, sl.created_at
+      `;
+    const moveKey = (itemId: string, warehouseId: string, stage: string) => `${itemId}|${warehouseId}|${stage}`;
+    const lastMoveAt = new Map<string, Date>();
+    const lastMoveType = new Map<string, string>();
+    for (const m of lastMoves) {
+      const k = moveKey(m.item_id, m.warehouse_id, m.stage);
+      lastMoveAt.set(k, new Date(m.last_at));
+      if (m.movement_type) lastMoveType.set(k, m.movement_type);
+    }
+
+    const dormantRows = stockRows.filter((inv) => {
+      const at = lastMoveAt.get(moveKey(inv.itemId, inv.warehouseId, inv.stage));
+      return (at ? new Date(at) : new Date(inv.item.createdAt)) < cutoffDate;
+    });
+
+    for (const inv of dormantRows) {
+      const k = moveKey(inv.itemId, inv.warehouseId, inv.stage);
+      const lastMovement = lastMoveAt.has(k)
+        ? { createdAt: lastMoveAt.get(k)!, movementType: lastMoveType.get(k) || null }
+        : null;
 
       const lastDate = lastMovement?.createdAt ? new Date(lastMovement.createdAt) : new Date(inv.item.createdAt);
       const isDormant = lastDate < cutoffDate;
@@ -148,9 +172,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in GET /api/v1/reports/deadstock:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

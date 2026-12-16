@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -108,6 +109,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const body = await request.json();
     const { name, code, site_id, site_name, warehouse_id, warehouse_name, description } = body;
 
@@ -150,3 +153,6 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

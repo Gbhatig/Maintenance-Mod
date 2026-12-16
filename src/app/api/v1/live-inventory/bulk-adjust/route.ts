@@ -1,6 +1,7 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { lockInventoryRow, recordLedger, round4 } from '@/lib/stock-service';
+import { lockInventoryRow, recordLedger, round4, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
@@ -74,7 +75,7 @@ export async function POST(request: NextRequest) {
     }
 
     const actor = actorName(request);
-    const updatedCount = await prisma.$transaction(async (tx) => {
+    const updatedCount = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       let count = 0;
       for (const u of validUpdates) {
         const key = { itemId: u.itemId, warehouseId: warehouse_id, stage };
@@ -114,7 +115,7 @@ export async function POST(request: NextRequest) {
         count++;
       }
       return count;
-    });
+    }));
 
     return NextResponse.json({
       success: true,
@@ -124,9 +125,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in POST /api/v1/live-inventory/bulk-adjust:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

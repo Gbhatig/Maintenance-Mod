@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { listNotifications, markNotificationRead } from '@/lib/notification-service';
@@ -15,10 +16,7 @@ export async function GET(request: NextRequest) {
     const data = await listNotifications(prisma, { siteId, targetRole, unreadOnly });
     return NextResponse.json({ data });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -35,9 +33,6 @@ export async function PATCH(request: NextRequest) {
     const updated = await markNotificationRead(prisma, body.id);
     return NextResponse.json({ success: true, data: updated });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

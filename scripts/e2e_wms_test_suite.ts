@@ -2336,12 +2336,12 @@ async function run() {
   console.log('===============================================================\n');
 
   // Output test results as JSON for report generator
+  // Written next to the project (override with E2E_RESULTS_PATH), so it works on any machine.
   const fs = require('fs');
-  fs.writeFileSync(
-    'C:/Users/gaura/.gemini/antigravity/brain/484ce894-8a24-4db4-8622-6eddfe01c82d/e2e_results.json',
-    JSON.stringify(results, null, 2)
-  );
-  console.log('Execution results written to e2e_results.json.');
+  const path = require('path');
+  const outFile = process.env.E2E_RESULTS_PATH || path.join(process.cwd(), 'e2e_results.json');
+  fs.writeFileSync(outFile, JSON.stringify(results, null, 2));
+  console.log(`Execution results written to ${outFile}.`);
 }
 
 run()

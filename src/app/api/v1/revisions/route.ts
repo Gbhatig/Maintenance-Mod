@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { listDocumentRevisions } from '@/lib/revision-service';
@@ -21,9 +22,6 @@ export async function GET(request: NextRequest) {
     const data = await listDocumentRevisions(prisma, docType, docId);
     return NextResponse.json({ data });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

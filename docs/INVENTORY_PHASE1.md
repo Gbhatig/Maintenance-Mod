@@ -25,7 +25,7 @@ tables; existing tables are not altered.
 | Manual stock edits | `POST /live-inventory` and `PUT /live-inventory/[id]` still overwrite as before but now write a ledger row (who, how much, optional `reason`). |
 | Delete-all | `DELETE /live-inventory` with no filter now needs `confirm=DELETE_ALL`. The "Clear all" button sends it. Removed rows that held stock are written off in the ledger first. |
 | Login | Passwords are now checked (scrypt hashes), tokens are signed (HS256), and a `mm_session` cookie is set so the existing pages keep working. |
-| Middleware | `src/middleware.ts` verifies the session and sets trusted `x-user-*` headers (it always strips client-sent ones). With `AUTH_ENFORCE=true` anonymous requests get 401 / redirect to `/login`. |
+| Middleware | `src/middleware.ts` verifies the session and sets trusted `x-user-*` headers (it always strips client-sent ones). Sign-in is required by default: anonymous requests get 401 / redirect to `/login`. Set `AUTH_ENFORCE=false` only for local development. |
 | System format | `POST /system/format` (wipes the database) is disabled in production unless `ALLOW_SYSTEM_FORMAT=true`, and needs the Admin role when sign-in is enforced. |
 | Dockerfile | Removed the hard-coded `DATABASE_URL`. |
 
@@ -60,7 +60,7 @@ so enforcement is opt-in:
 2. Create or update logins: `npm run user:set-password -- <username> <password> [empCode]`
    (pass `empCode` to create a login for an existing employee), or seed a first admin with
    `SEED_ADMIN_PASSWORD='...' npm run db:seed` (note: the seed wipes the database, as before).
-3. Check that signing in works, then set `AUTH_ENFORCE=true`.
+3. Check that signing in works. Sign-in is enforced by default (`AUTH_ENFORCE=false` turns it off for local development only).
 4. Behind HTTPS also set `AUTH_COOKIE_SECURE=true`.
 
 Users without a password cannot sign in. `AUTH_ALLOW_PASSWORDLESS=true` restores the old

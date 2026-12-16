@@ -1,3 +1,4 @@
+import { isAuthEnforced } from './auth-mode';
 import { NextRequest, NextResponse } from 'next/server';
 import { assertPermission, PermissionError } from './employee-provisioning-service';
 import type { ErpModuleKey, PermissionCapability } from './iam-constants';
@@ -36,9 +37,9 @@ export function getRequestUser(request: NextRequest): RequestUser | null {
   };
 }
 
-/** True when AUTH_ENFORCE=true, i.e. the middleware rejects anonymous requests. */
+/** True unless AUTH_ENFORCE=false, i.e. the middleware rejects anonymous requests (see lib/auth-mode.ts). */
 export function authEnforced(): boolean {
-  return process.env.AUTH_ENFORCE === 'true';
+  return isAuthEnforced();
 }
 
 /**
@@ -82,17 +83,25 @@ export function requireRole(request: NextRequest, allowedRoles: string[]): NextR
 }
 
 /**
- * Resolve the active IAM EmployeeUser ID from request headers.
- * `x-employee-user-id` is honored explicitly for IAM-scoped requests;
- * when AUTH_ENFORCE=true, falls back to middleware-verified `x-user-id`.
+ * Resolve the active IAM EmployeeUser ID for permission checks.
+ *
+ * `x-employee-user-id` is set ONLY by the middleware, from the verified token's
+ * `eid` claim (any client-sent value is stripped there), so it can be trusted.
+ * When sign-in is enforced and the token has no `eid`, the user has no IAM login;
+ * we return users.id so the permission check fails closed with "not provisioned".
  */
 export function getEmployeeUserId(request: NextRequest): string | null {
-  const explicit = request.headers.get('x-employee-user-id');
-  if (explicit) return explicit;
+  const fromToken = request.headers.get('x-employee-user-id');
+  if (fromToken) return fromToken;
   if (authEnforced()) {
     return request.headers.get('x-user-id');
   }
   return null;
+}
+
+/** Admins are not scoped by IAM site grants. */
+function isAdmin(request: NextRequest): boolean {
+  return (getRequestUser(request)?.role || '').toLowerCase() === 'admin';
 }
 
 /**
@@ -107,6 +116,7 @@ export function resolvePermissionContext(
     capability: PermissionCapability;
   }
 ): NonNullable<MovementInput['permissionContext']> | undefined {
+  if (authEnforced() && isAdmin(request)) return undefined;
   const employeeUserId = getEmployeeUserId(request);
   if (!employeeUserId) {
     if (authEnforced()) {

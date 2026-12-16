@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { SESSION_COOKIE, verifyToken } from './lib/auth';
+import { isAuthEnforced } from './lib/auth-mode';
 
 /**
  * Session middleware.
  *
  * - Always strips any x-user-* headers a client sends, then sets them from a
  *   verified token. API routes can therefore trust them (see lib/request-user.ts).
- * - Only blocks anonymous requests when AUTH_ENFORCE=true. With it unset the
- *   app behaves as before, so it can be rolled out in two steps: deploy, then
- *   set passwords and switch enforcement on.
+ * - Blocks anonymous requests unless AUTH_ENFORCE=false (sign-in is on by
+ *   default). AUTH_ENFORCE=false is only for local development or migration.
  *
  * Browsers send the mm_session cookie that /api/v1/auth/login sets, so the
  * existing pages keep working without changes. API clients can send
@@ -24,6 +24,8 @@ export async function middleware(request: NextRequest) {
   headers.delete('x-user-id');
   headers.delete('x-user-name');
   headers.delete('x-user-role');
+  // Never trust a client-sent permission identity; it comes only from the verified token.
+  headers.delete('x-employee-user-id');
 
   const authorization = request.headers.get('authorization');
   const token = authorization?.startsWith('Bearer ')
@@ -35,9 +37,10 @@ export async function middleware(request: NextRequest) {
     headers.set('x-user-id', claims.sub);
     headers.set('x-user-name', encodeURIComponent(claims.name || claims.username));
     headers.set('x-user-role', claims.role || '');
+    if (claims.eid) headers.set('x-employee-user-id', claims.eid);
   }
 
-  const enforce = process.env.AUTH_ENFORCE === 'true';
+  const enforce = isAuthEnforced();
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
   // Scheduled reorder job: passes with the shared secret instead of a user session.

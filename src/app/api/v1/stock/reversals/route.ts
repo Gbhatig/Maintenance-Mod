@@ -1,6 +1,7 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { reverseMovement, StockError } from '@/lib/stock-service';
+import { reverseMovement, StockError, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
@@ -20,13 +21,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await prisma.$transaction((tx) =>
+    const result = await retryOnConflict(() => prisma.$transaction((tx) =>
       reverseMovement(tx, {
         ledgerId: ledger_id,
         actor: actorName(request),
         reason: reason || undefined,
       })
-    );
+    ));
 
     return NextResponse.json({ success: true, data: result }, { status: 201 });
   } catch (error: any) {
@@ -36,9 +37,6 @@ export async function POST(request: NextRequest) {
         { status: error.status }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

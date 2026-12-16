@@ -37,3 +37,4 @@ next-env.d.ts
 
 # prisma dev database
 prisma/dev.db*
+e2e_results.json

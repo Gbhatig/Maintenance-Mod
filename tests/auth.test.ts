@@ -49,7 +49,7 @@ function overridden(res: Response): string[] {
 }
 
 test('middleware strips spoofed x-user-* headers when there is no valid token', async () => {
-  delete process.env.AUTH_ENFORCE;
+  process.env.AUTH_ENFORCE = 'false';
   const req = new NextRequest('http://localhost/api/v1/items', {
     headers: { 'x-user-id': 'attacker', 'x-user-role': 'Admin' },
   });
@@ -59,7 +59,7 @@ test('middleware strips spoofed x-user-* headers when there is no valid token', 
 });
 
 test('middleware sets x-user-* from a valid cookie or bearer token', async () => {
-  delete process.env.AUTH_ENFORCE;
+  process.env.AUTH_ENFORCE = 'false';
   const token = await signToken(claims, 60);
 
   const viaCookie = await middleware(
@@ -95,6 +95,6 @@ test('with AUTH_ENFORCE=true anonymous API calls get 401 and pages redirect to /
     );
     assert.notEqual(ok.status, 401);
   } finally {
-    delete process.env.AUTH_ENFORCE;
+    process.env.AUTH_ENFORCE = 'false';
   }
 });

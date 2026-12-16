@@ -1,6 +1,7 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { actorName } from '@/lib/request-user';
+import { actorName, requireRole } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +11,8 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Engineer', 'Supervisor', 'Maintenance', 'Operator']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       label,
@@ -45,10 +48,7 @@ export async function PUT(
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -58,12 +58,11 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     await prisma.$executeRaw`UPDATE quality_issues SET is_deleted = true WHERE id = ${params.id}`;
     return NextResponse.json({ success: true });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

@@ -1,4 +1,6 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(
@@ -147,10 +149,7 @@ export async function GET(
     });
   } catch (error: any) {
     console.error('Error in GET /api/v1/purchase-indents/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -159,6 +158,8 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const { id } = params;
 
     const indent = await prisma.purchaseIndent.findUnique({
@@ -201,10 +202,7 @@ export async function DELETE(
     });
   } catch (error: any) {
     console.error('Error in DELETE /api/v1/purchase-indents/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -213,6 +211,8 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper', 'Supervisor', 'Engineer', 'Maintenance']);
+    if (denied) return denied;
     const { id } = params;
     const body = await request.json();
     const { status, approved_by, requested_by, remarks, site_id } = body;
@@ -266,9 +266,9 @@ export async function PATCH(
     });
   } catch (error: any) {
     console.error('Error in PATCH /api/v1/purchase-indents/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

@@ -1,7 +1,9 @@
+import { apiErrorResponse } from '@/lib/api-error';
+import { withoutSecrets } from '@/lib/sanitize';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createAndProvisionEmployee } from '@/lib/employee-provisioning-service';
-import { actorName } from '@/lib/request-user';
+import { actorName, requireRole } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
   try {
@@ -36,17 +38,16 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
     });
 
-    return NextResponse.json({ data: users });
+    return NextResponse.json({ data: withoutSecrets(users) });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       name,
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
       {
         success: true,
         data: {
-          employeeUser: result.employeeUser,
+          employeeUser: withoutSecrets(result.employeeUser),
           roleTemplate: result.roleTemplate,
           temporaryPassword: result.temporaryPassword,
           grants: result.grants,
@@ -113,9 +114,9 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

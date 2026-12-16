@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword } from '@/lib/password';
@@ -8,10 +9,17 @@ import {
   SESSION_COOKIE,
   signToken,
 } from '@/lib/auth';
+import { clientIp, loginRetryAfterSeconds, recordLoginFailure, recordLoginSuccess } from '@/lib/login-throttle';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Request body must be valid JSON' } },
+        { status: 400 }
+      );
+    }
     const { username, password } = body;
 
     const fields: Record<string, string> = {};
@@ -30,8 +38,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const invalid = () =>
-      NextResponse.json(
+    const ip = clientIp(request.headers);
+    const retryAfter = loginRetryAfterSeconds(String(username), ip);
+    if (retryAfter > 0) {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'TOO_MANY_ATTEMPTS',
+            message: `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
+          },
+        },
+        { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+      );
+    }
+
+    const invalid = () => {
+      recordLoginFailure(String(username), ip);
+      return NextResponse.json(
         {
           error: {
             code: 'UNAUTHORIZED',
@@ -40,6 +63,7 @@ export async function POST(request: NextRequest) {
         },
         { status: 401 }
       );
+    };
 
     const user = await prisma.user.findFirst({
       where: { username },
@@ -75,6 +99,7 @@ export async function POST(request: NextRequest) {
       return invalid();
     }
 
+    recordLoginSuccess(String(username));
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
@@ -84,7 +109,14 @@ export async function POST(request: NextRequest) {
     const siteIds = employee?.sites.map((s) => s.siteId) || [];
     const warehouseIds = employee?.warehouses.map((w) => w.warehouseId) || [];
 
+    // Permission checks use employee_users.id, not users.id. Carry it in the token
+    // so the middleware can pass it on (see lib/request-user.ts).
+    const employeeLogin = employee
+      ? await prisma.employeeUser.findUnique({ where: { employeeId: employee.id }, select: { id: true } })
+      : null;
+
     const claims = {
+      ...(employeeLogin ? { eid: employeeLogin.id } : {}),
       sub: user.id,
       username: user.username,
       name: employee?.name || user.username,
@@ -129,9 +161,9 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

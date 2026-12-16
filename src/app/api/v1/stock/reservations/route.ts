@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { documentNumber, retryOnUnique, stageForItemType } from '@/lib/stock-service';
+import { documentNumber, retryOnUnique, stageForItemType, retryOnConflict } from '@/lib/stock-service';
 import { reserveStock } from '@/lib/reservation-service';
 import { actorName, requireRole } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
     const actor = actorName(request);
 
     const reservation = await retryOnUnique(() =>
-      prisma.$transaction(
+      retryOnConflict(() => prisma.$transaction(
         (tx) =>
           reserveStock(tx, {
             itemId: item.id,
@@ -131,7 +131,7 @@ export async function POST(request: NextRequest) {
             actor,
           }),
         { timeout: 15000, maxWait: 10000 }
-      )
+      ))
     );
 
     return NextResponse.json(

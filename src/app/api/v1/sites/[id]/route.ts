@@ -1,7 +1,8 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { postMovement } from '@/lib/stock-service';
-import { actorName, resolvePermissionContext } from '@/lib/request-user';
+import { postMovement, retryOnConflict } from '@/lib/stock-service';
+import { actorName, resolvePermissionContext, requireRole } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function PUT(
@@ -9,6 +10,8 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin']);
+    if (denied) return denied;
     const { id } = params;
     const body = await request.json();
     const {
@@ -127,10 +130,7 @@ export async function PUT(
         { status: error.status }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -139,6 +139,8 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin']);
+    if (denied) return denied;
     const { id } = params;
     const force = new URL(request.url).searchParams.get('force') === 'true';
 
@@ -190,7 +192,7 @@ export async function DELETE(
       capability: 'canDelete',
     });
 
-    await prisma.$transaction(async (tx) => {
+    await retryOnConflict(() => prisma.$transaction(async (tx) => {
       if (force) {
         const activeWarehouses = await tx.warehouse.findMany({
           where: { siteId: id, isDeleted: false },
@@ -239,7 +241,7 @@ export async function DELETE(
         where: { id },
         data: { isDeleted: true },
       });
-    });
+    }));
 
     return new NextResponse(null, { status: 204 });
   } catch (error: any) {
@@ -249,9 +251,9 @@ export async function DELETE(
         { status: error.status }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

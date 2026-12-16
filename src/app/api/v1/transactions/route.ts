@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireRole, actorName } from '@/lib/request-user';
@@ -35,7 +36,7 @@ async function createSiteInwardAndNotify(
       if (!outTxn.itemId) continue;
       const inwardGrnNo = outTxn.grnNo
         ? `GRN-${outTxn.grnNo.replace(/^MRN-/, '')}`
-        : `GRN-${Date.now().toString().slice(-6)}`;
+        : autoDocNo('GRN');
 
       const inwardTxn = await prisma.inventoryTransaction.create({
         data: {
@@ -293,11 +294,71 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data, count: data.length });
   } catch (error: any) {
     console.error('Error in GET /api/v1/transactions:', error);
+    return apiErrorResponse(error);
+  }
+}
+
+/** Small tolerance for rounding on decimal quantities. */
+const RECEIPT_EPSILON = 1e-6;
+
+/**
+ * Refuse an inward receipt against a PO that is not approved (still DRAFT), is
+ * cancelled, does not contain the item, or would take the item over the ordered qty.
+ */
+async function checkPurchaseOrderReceipt(
+  poId: string,
+  lines: Array<{ itemId: string; qty: number }>
+): Promise<NextResponse | null> {
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId }, include: { items: true } });
+  if (!po || po.isDeleted) {
+    return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Purchase Order not found' } }, { status: 404 });
+  }
+  if (po.status === 'DRAFT' || po.status === 'CANCELLED') {
     return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
+      {
+        error: {
+          code: 'PO_NOT_OPEN',
+          message: `Purchase Order ${po.poNumber} is ${po.status}. Goods can only be received against an approved PO.`,
+        },
+      },
+      { status: 400 }
     );
   }
+  const wanted = new Map<string, number>();
+  for (const l of lines) wanted.set(l.itemId, (wanted.get(l.itemId) || 0) + l.qty);
+  for (const [itemId, qty] of Array.from(wanted.entries())) {
+    const line = po.items.find((i) => i.itemId === itemId || i.id === itemId);
+    if (!line) {
+      return NextResponse.json(
+        { error: { code: 'ITEM_NOT_ON_PO', message: `This item is not on Purchase Order ${po.poNumber}.` } },
+        { status: 400 }
+      );
+    }
+    const remaining = (line.orderedQuantity || 0) - (line.receivedQuantity || 0);
+    if (qty > remaining + RECEIPT_EPSILON) {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'OVER_RECEIPT',
+            message: `Cannot receive ${qty}: Purchase Order ${po.poNumber} has only ${Math.max(0, remaining)} left to receive for this item (ordered ${line.orderedQuantity}, already received ${line.receivedQuantity}).`,
+          },
+        },
+        { status: 400 }
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Document number such as MRN-123456K3F9. The random suffix keeps two documents
+ * created in the same millisecond from getting the same number (a site receipt is
+ * linked to its Central dispatch by this number).
+ */
+function autoDocNo(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0');
+  // No hyphen before the suffix: "-<n>" marks a line number (see lib/transaction-groups.ts).
+  return `${prefix}-${Date.now().toString().slice(-6)}${rand}`;
 }
 
 // Helper to update Purchase Order and Line Items status upon Inward receiving
@@ -354,6 +415,14 @@ async function syncPurchaseOrderOnInwardReceipt(
         updatedBy: receivedBy,
       },
     });
+
+    // Keep the originating indent in step with its PO.
+    if (po.linkedIndentId && (newStatus === 'RECEIVED' || newStatus === 'PARTIALLY_RECEIVED')) {
+      await prisma.purchaseIndent.updateMany({
+        where: { id: po.linkedIndentId, status: { in: ['ISSUED', 'PARTIALLY_RECEIVED'] } },
+        data: { status: newStatus },
+      });
+    }
   } catch (err) {
     console.error(`Error updating PO ${poId} status on Inward:`, err);
   }
@@ -438,7 +507,10 @@ export async function POST(request: NextRequest) {
       status: rawStatus,
       txn_date = new Date().toISOString(),
     } = body;
-    const status = rawStatus ?? (direction === 'INWARD' ? 'IQC_PENDING' : 'PENDING');
+    // The server decides the starting status. Every inward note must pass the quality
+    // check (IQC) before approval can add stock, so a client-sent status is ignored.
+    void rawStatus;
+    const status = direction === 'INWARD' ? 'IQC_PENDING' : 'PENDING';
     const inspected_by = actorName(request, person_issued || body.inspected_by);
     const parsedClientDate = txn_date ? new Date(txn_date) : new Date();
     // Outward request timestamps are always system-generated on the server
@@ -607,6 +679,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Receipts against a Purchase Order: PO must be approved and not over-received.
+    if (direction === 'INWARD' && po_id) {
+      const receiptLines: Array<{ itemId: string; qty: number }> =
+        Array.isArray(body.items) && body.items.length > 0
+          ? body.items
+              .filter((it: any) => (it.item_id || it.itemId) && parseFloat(it.qty) > 0)
+              .map((it: any) => ({ itemId: it.item_id || it.itemId, qty: parseFloat(it.qty) }))
+          : item_id
+            ? [{ itemId: item_id, qty: parseFloat(qty) }]
+            : [];
+      const poError = await checkPurchaseOrderReceipt(po_id, receiptLines);
+      if (poError) return poError;
+    }
+
     // If items array provided (e.g. multi-line Outward Dispatch Request)
     if (Array.isArray(body.items) && body.items.length > 0) {
       if (!resolvedPartnerName || !resolvedPartnerName.trim()) {
@@ -636,7 +722,7 @@ export async function POST(request: NextRequest) {
 
       const baseGrn =
         grn_no ||
-        `${direction === 'INWARD' ? 'GRN' : 'MRN'}-${Date.now().toString().slice(-6)}`;
+        autoDocNo(direction === 'INWARD' ? 'GRN' : 'MRN');
 
       const createdTxns = await prisma.$transaction(
         validItems.map((it: any, idx: number) => {
@@ -746,7 +832,7 @@ export async function POST(request: NextRequest) {
 
     const autoGrn =
       grn_no ||
-      `${direction === 'INWARD' ? 'GRN' : 'MRN'}-${Date.now().toString().slice(-6)}`;
+      autoDocNo(direction === 'INWARD' ? 'GRN' : 'MRN');
 
     const txn = await prisma.inventoryTransaction.create({
       data: {
@@ -809,9 +895,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: txn, success: true });
   } catch (error: any) {
     console.error('Error in POST /api/v1/transactions:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

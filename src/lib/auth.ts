@@ -15,6 +15,8 @@ export interface TokenClaims {
   username: string;
   name: string;
   role: string;
+  /** employee_users.id of the signed-in person, used for IAM permission checks */
+  eid?: string;
   typ: 'access' | 'refresh';
   iat: number;
   exp: number;

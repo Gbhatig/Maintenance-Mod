@@ -33,8 +33,9 @@ RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 # Secrets are NOT baked into the image. Provide them when the container starts, e.g.
-#   docker run -e DATABASE_URL=... -e AUTH_SECRET=... -e AUTH_ENFORCE=true -p 3000:3000 <image>
+#   docker run -e DATABASE_URL=... -e AUTH_SECRET=... -p 3000:3000 <image>
 # Required: DATABASE_URL, AUTH_SECRET (16+ characters)
+# Sign-in is required by default; AUTH_ENFORCE=false turns it off (local development only).
 # Optional: AUTH_ENFORCE, AUTH_COOKIE_SECURE (true behind HTTPS), ALLOW_SYSTEM_FORMAT
 
 RUN addgroup --system --gid 1001 nodejs

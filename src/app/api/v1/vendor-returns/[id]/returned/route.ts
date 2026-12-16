@@ -34,3 +34,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return errorResponse(error, 'POST /api/v1/vendor-returns/[id]/returned');
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

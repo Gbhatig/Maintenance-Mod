@@ -1,8 +1,10 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 import { emitNotification } from '@/lib/notification-service';
+import { getCallerSites, findCallerSite } from '@/lib/caller-sites';
 
 export async function POST(
   request: NextRequest,
@@ -16,8 +18,26 @@ export async function POST(
     const approvedBy = actorName(request, body.approved_by);
     const siteId = body.site_id;
 
-    // Check if site_id is passed and verify if it's Central Store, HQ, or Global Site
-    if (siteId && siteId !== 'ALL') {
+    // Who may approve: Central Store or HQ only.
+    // With sign-in on, the caller's site comes from the database, never from the body.
+    const caller = await getCallerSites(request, prisma);
+    let approverSiteId: string | null = null;
+    if (caller.kind === 'user') {
+      const approverSite = findCallerSite(caller.sites, ['CENTRAL', 'HQ']);
+      if (!approverSite) {
+        return NextResponse.json(
+          {
+            error: {
+              code: 'FORBIDDEN',
+              message: 'Only Central Store or HQ staff can approve indents.',
+            },
+          },
+          { status: 403 }
+        );
+      }
+      approverSiteId = approverSite.id;
+    } else if (caller.kind === 'unknown' && siteId && siteId !== 'ALL') {
+      // Sign-in off: no verified identity, so only the site the client says it is acting for can be checked.
       const callerRows: Array<{ id: string; is_global: boolean | number; site_type: string; name: string }> =
         await prisma.$queryRaw`
           SELECT id, is_global, site_type, name FROM sites WHERE id = ${siteId} LIMIT 1
@@ -51,13 +71,36 @@ export async function POST(
       );
     }
 
+    if (indent.status !== 'FOR_APPROVAL') {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'INVALID_STATUS',
+            message: `Indent ${indent.indentNumber} is ${indent.status} and cannot be approved again.`,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    // The approver's rights are checked at their own (Central/HQ) site, not the requesting sub-site.
     await assertRoutePermission(request, prisma, {
-      siteId: indent.siteId || '',
+      siteId: approverSiteId || indent.siteId || '',
       moduleKey: 'PURCHASE_ORDERS',
       capability: 'canApprovePO',
     });
 
     // Update Indent status to APPROVED (without automatically generating a PO)
+    const claimed = await prisma.purchaseIndent.updateMany({
+      where: { id, status: 'FOR_APPROVAL' },
+      data: { status: 'APPROVED' },
+    });
+    if (claimed.count !== 1) {
+      return NextResponse.json(
+        { error: { code: 'INVALID_STATUS', message: 'Indent was already approved or changed by someone else.' } },
+        { status: 409 }
+      );
+    }
     const updated = await prisma.purchaseIndent.update({
       where: { id },
       data: {
@@ -99,9 +142,9 @@ export async function POST(
       );
     }
     console.error('Error in POST /api/v1/purchase-indents/[id]/approve:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

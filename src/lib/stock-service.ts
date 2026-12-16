@@ -324,6 +324,43 @@ export async function retryOnUnique<T>(fn: () => Promise<T>, attempts = 4): Prom
 }
 
 /**
+ * True for database errors that mean "another request touched the same rows at the
+ * same moment": a deadlock, a write conflict, a lock timeout, or two requests both
+ * creating the same live_inventory row. Re-running the whole transaction fixes these.
+ */
+export function isRetryableTxError(err: any): boolean {
+  if (!err) return false;
+  if (err.code === 'P2034') return true; // Prisma: write conflict or deadlock
+  if (err.code === 'P2002') {
+    const model = String(err.meta?.modelName || '');
+    const target = JSON.stringify(err.meta?.target ?? '');
+    if (model === 'LiveInventory' || /live_inventory/i.test(target)) return true;
+  }
+  const msg = String(err.message || '');
+  return /deadlock|write conflict|lock wait timeout|try restarting transaction|record has changed since last read/i.test(msg);
+}
+
+/**
+ * Re-run a stock transaction when it fails only because of a concurrent request
+ * (see isRetryableTxError). Each attempt is a fresh transaction, so a retry never
+ * double-posts: the failed attempt was rolled back completely.
+ */
+export async function retryOnConflict<T>(fn: () => Promise<T>, attempts = 6): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      if (!isRetryableTxError(err) || i === attempts - 1) throw err;
+      lastError = err;
+      // Small random back-off so colliding requests do not collide again.
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 40 * (i + 1)));
+    }
+  }
+  throw lastError;
+}
+
+/**
  * Record that a document's stock effect has been posted. A second attempt for the
  * same document hits the unique key and is refused, even if two requests race.
  */

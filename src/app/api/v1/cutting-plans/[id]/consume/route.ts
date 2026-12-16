@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { honorReservations, postMovement, round4, stageForItemType } from '@/lib/stock-service';
+import { honorReservations, postMovement, round4, stageForItemType, retryOnConflict } from '@/lib/stock-service';
 import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       throw new HttpError(400, 'VALIDATION_ERROR', 'warehouse_id is required (where the stock is cut from)');
     }
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const plan = await tx.cuttingPlan.findUnique({ where: { id }, include: { stockItem: true } });
       if (!plan) throw new HttpError(404, 'NOT_FOUND', 'Cutting plan not found');
       if (plan.status !== 'OPEN' && plan.status !== 'APPROVED') {
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       }
 
       return tx.cuttingPlan.findUniqueOrThrow({ where: { id }, include: { stockItem: true } });
-    }, { timeout: 15000, maxWait: 10000 });
+    }, { timeout: 15000, maxWait: 10000 }));
 
     return NextResponse.json({
       success: true,
@@ -116,3 +116,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return errorResponse(error, 'POST /api/v1/cutting-plans/[id]/consume');
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

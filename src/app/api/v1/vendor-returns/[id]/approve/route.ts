@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { honorReservations, postMovement, stageForItemType } from '@/lib/stock-service';
+import { honorReservations, postMovement, stageForItemType, retryOnConflict } from '@/lib/stock-service';
 import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       throw new HttpError(400, 'VALIDATION_ERROR', `stage must be one of ${VALID_STAGES.join(', ')}`);
     }
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const note = await tx.vendorReturn.findUnique({ where: { id }, include: { item: true } });
       if (!note) throw new HttpError(404, 'NOT_FOUND', 'Return note not found');
       if (note.status !== 'DRAFT') {
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       });
 
       return tx.vendorReturn.findUniqueOrThrow({ where: { id }, include: { item: true } });
-    }, { timeout: 15000, maxWait: 10000 });
+    }, { timeout: 15000, maxWait: 10000 }));
 
     return NextResponse.json({
       success: true,
@@ -92,3 +92,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return errorResponse(error, 'POST /api/v1/vendor-returns/[id]/approve');
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

@@ -1,4 +1,6 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 import { formatWarehouse } from '@/lib/warehouse-helpers';
 
@@ -35,15 +37,14 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       site_id,
@@ -89,11 +90,11 @@ export async function POST(request: NextRequest) {
     }
 
     const defaultOrgRole = parentSite?.site_type === 'CENTRAL' ? 'CENTRAL' : 'SUB_WAREHOUSE';
-    const resolvedOrgRoleInput = org_role || defaultOrgRole;
-    const normalizedOrgRole = ['HQ', 'CENTRAL', 'SUB_WAREHOUSE'].includes(resolvedOrgRoleInput)
-      ? resolvedOrgRoleInput
-      : defaultOrgRole;
-    const effectiveStockHolding = normalizedOrgRole === 'HQ' ? false : Boolean(is_stock_holding);
+    // A warehouse's role follows its site: only a CENTRAL site holds the Central Warehouse,
+    // and HQ holds no warehouse. A client-sent org_role cannot promote a sub-site warehouse.
+    void org_role; // ignored on purpose: the role is derived from the site type
+    const normalizedOrgRole = defaultOrgRole;
+    const effectiveStockHolding = Boolean(is_stock_holding);
 
     const warehouse = await prisma.warehouse.create({
       data: {
@@ -120,9 +121,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(formatWarehouse(warehouse), { status: 201 });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

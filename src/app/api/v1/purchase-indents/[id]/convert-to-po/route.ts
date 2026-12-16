@@ -1,6 +1,8 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireRole, actorName } from '@/lib/request-user';
+import { getCallerSites, findCallerSite } from '@/lib/caller-sites';
 
 export async function POST(
   request: NextRequest,
@@ -24,12 +26,19 @@ export async function POST(
       SELECT id FROM sites WHERE site_type = 'HQ' AND is_deleted = false LIMIT 1
     `;
     const hqSite = hqRows[0] || null;
-    const callerSiteId = body.caller_site_id || body.active_site_id || site_id;
-    if (hqSite && callerSiteId && callerSiteId !== 'ALL' && callerSiteId !== hqSite.id) {
-      return NextResponse.json(
+    const hqOnly = () =>
+      NextResponse.json(
         { error: { code: 'HQ_ONLY', message: 'Only Headquarters (HQ) can create Purchase Orders.' } },
         { status: 403 }
       );
+    // With sign-in on, the caller's site comes from the database, never from the body.
+    const caller = await getCallerSites(request, prisma);
+    if (caller.kind === 'user') {
+      if (!findCallerSite(caller.sites, ['HQ'])) return hqOnly();
+    } else if (caller.kind === 'unknown') {
+      // Sign-in off: no verified identity; check the site the client says it is acting for.
+      const callerSiteId = body.caller_site_id || body.active_site_id || site_id;
+      if (hqSite && callerSiteId && callerSiteId !== 'ALL' && callerSiteId !== hqSite.id) return hqOnly();
     }
 
     const indent = await prisma.purchaseIndent.findUnique({
@@ -168,9 +177,9 @@ export async function POST(
     });
   } catch (error: any) {
     console.error('Error converting indent to PO:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

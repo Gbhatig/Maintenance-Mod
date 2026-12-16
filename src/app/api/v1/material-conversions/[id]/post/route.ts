@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { claimPosting, honorReservations, postMovement, round4 } from '@/lib/stock-service';
+import { claimPosting, honorReservations, postMovement, round4, retryOnConflict } from '@/lib/stock-service';
 import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
@@ -32,7 +32,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       throw new HttpError(400, 'VALIDATION_ERROR', `from_stage must be one of ${VALID_STAGES.join(', ')}`);
     }
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await retryOnConflict(() => prisma.$transaction(async (tx) => {
       const conversion = await tx.materialConversion.findUnique({
         where: { id },
         include: { machine: true },
@@ -107,7 +107,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       });
 
       return { conversion, warehouseId, outputItemId, outputQty };
-    }, { timeout: 15000, maxWait: 10000 });
+    }, { timeout: 15000, maxWait: 10000 }));
 
     return NextResponse.json({
       success: true,
@@ -127,3 +127,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return errorResponse(error, 'POST /api/v1/material-conversions/[id]/post');
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

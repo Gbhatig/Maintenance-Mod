@@ -1,4 +1,6 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 
 export async function DELETE(
@@ -6,6 +8,8 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const { id } = params;
     await prisma.plantHoliday.delete({
       where: { id },
@@ -13,10 +17,7 @@ export async function DELETE(
     return NextResponse.json({ success: true, message: 'Holiday deleted successfully' });
   } catch (error: any) {
     console.error('Error in DELETE /api/v1/plant-holidays/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -25,6 +26,8 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const { id } = params;
     const body = await request.json();
     const { name, date, type, description, site_id } = body;
@@ -45,9 +48,9 @@ export async function PUT(
     return NextResponse.json({ data: updated, success: true });
   } catch (error: any) {
     console.error('Error in PUT /api/v1/plant-holidays/[id]:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

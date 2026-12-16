@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
@@ -7,8 +8,7 @@ import {
   retryOnUnique,
   round4,
   stageForItemType,
-  StockError,
-} from '@/lib/stock-service';
+  StockError, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
@@ -76,10 +76,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in GET /api/v1/stock/adjustments:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -140,7 +137,7 @@ export async function POST(request: NextRequest) {
     });
 
     const adjustment = await retryOnUnique(() =>
-      prisma.$transaction(async (tx) => {
+      retryOnConflict(() => prisma.$transaction(async (tx) => {
         // Lock so the "before" figure cannot change underneath us.
         await lockInventoryRow(tx, key);
         const current = await tx.liveInventory.findUnique({
@@ -181,7 +178,7 @@ export async function POST(request: NextRequest) {
         });
 
         return record;
-      }, { timeout: 15000, maxWait: 10000 })
+      }, { timeout: 15000, maxWait: 10000 }))
     );
 
     return NextResponse.json(
@@ -218,9 +215,6 @@ export async function POST(request: NextRequest) {
       );
     }
     console.error('Error in POST /api/v1/stock/adjustments:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

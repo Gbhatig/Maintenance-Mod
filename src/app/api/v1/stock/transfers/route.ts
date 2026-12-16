@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
@@ -105,10 +106,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error in GET /api/v1/stock/transfers:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
@@ -175,6 +173,21 @@ export async function POST(request: NextRequest) {
           error: {
             code: 'SITE_REQUISITION_ONLY',
             message: 'Material requisition requests can only be created by site warehouses (excluding Central and HQ).',
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    // Per the flow, a site warehouse requests material from the Central Warehouse only
+    // (not from another site warehouse). Central dispatches it via Outward Dispatch.
+    const srcSiteType = (srcWh.site as any)?.siteType || 'SUB_SITE';
+    if (srcWh.orgRole !== 'CENTRAL' && srcSiteType !== 'CENTRAL') {
+      return NextResponse.json(
+        {
+          error: {
+            code: 'CENTRAL_SOURCE_ONLY',
+            message: 'Material requisitions must be raised on the Central Warehouse.',
           },
         },
         { status: 403 }
@@ -267,9 +280,6 @@ export async function POST(request: NextRequest) {
       );
     }
     console.error('Error in POST /api/v1/stock/transfers:', error);
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }

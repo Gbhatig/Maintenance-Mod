@@ -1,3 +1,4 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
@@ -53,7 +54,14 @@ export async function POST(request: NextRequest) {
     const siteIds = employee?.sites.map((s) => s.siteId) || [];
     const warehouseIds = employee?.warehouses.map((w) => w.warehouseId) || [];
 
+    // Permission checks use employee_users.id, not users.id. Carry it in the token
+    // so the middleware can pass it on (see lib/request-user.ts).
+    const employeeLogin = employee
+      ? await prisma.employeeUser.findUnique({ where: { employeeId: employee.id }, select: { id: true } })
+      : null;
+
     const newClaims = {
+      ...(employeeLogin ? { eid: employeeLogin.id } : {}),
       sub: user.id,
       username: user.username,
       name: employee?.name || user.username,
@@ -96,9 +104,9 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
+
+// Always read live data; never pre-render this route at build time.
+export const dynamic = 'force-dynamic';

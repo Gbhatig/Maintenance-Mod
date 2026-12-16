@@ -1,7 +1,8 @@
+import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
-import { actorName } from '@/lib/request-user';
+import { actorName, requireRole } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,16 +64,15 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 /** POST /api/v1/quality-issues — creates one or multiple CTQ labels at once */
 export async function POST(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager', 'Engineer', 'Supervisor', 'Maintenance', 'Operator']);
+    if (denied) return denied;
     const body = await request.json();
     const {
       labels,
@@ -115,16 +115,15 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, count: createdIds.length, ids: createdIds }, { status: 201 });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
 
 /** DELETE /api/v1/quality-issues?ids=id1,id2 — bulk soft delete */
 export async function DELETE(request: NextRequest) {
   try {
+    const denied = requireRole(request, ['Admin', 'Manager']);
+    if (denied) return denied;
     const idsParam = new URL(request.url).searchParams.get('ids') || '';
     const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean);
     if (ids.length === 0) {
@@ -138,9 +137,6 @@ export async function DELETE(request: NextRequest) {
     }
     return NextResponse.json({ success: true, deletedCount: ids.length });
   } catch (error: any) {
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    return apiErrorResponse(error);
   }
 }
