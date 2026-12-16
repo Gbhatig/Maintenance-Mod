@@ -32,3 +32,37 @@ export function isOtherSiteContext(
   const st = resolveSiteType(activeSite);
   return st !== 'CENTRAL' && st !== 'HQ';
 }
+
+export interface WarehouseRoleLike {
+  id?: string;
+  org_role?: string | null;
+  orgRole?: string | null;
+  site?: SiteRoleLike | null;
+}
+
+/**
+ * Clear Data in Live Inventory is allowed only for Central Warehouse and HQ contexts,
+ * never for sub-sites or sub-site warehouses.
+ */
+export function canClearLiveInventory(
+  activeSiteId?: string | null,
+  activeSite?: SiteRoleLike | null,
+  selectedWarehouseId?: string | null,
+  warehouses: WarehouseRoleLike[] = []
+): boolean {
+  if (activeSiteId && activeSiteId !== 'ALL') {
+    if (!activeSite || isOtherSiteContext(activeSiteId, activeSite)) {
+      return false;
+    }
+  }
+  if (selectedWarehouseId && selectedWarehouseId !== 'ALL') {
+    const wh = warehouses.find((w) => w.id === selectedWarehouseId);
+    if (!wh) return false;
+    const isCentralWh = wh.org_role === 'CENTRAL' || wh.orgRole === 'CENTRAL';
+    const whSiteType = wh.site ? resolveSiteType(wh.site) : 'SUB_SITE';
+    if (!isCentralWh && whSiteType !== 'CENTRAL' && whSiteType !== 'HQ') {
+      return false;
+    }
+  }
+  return true;
+}

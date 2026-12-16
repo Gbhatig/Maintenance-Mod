@@ -3,6 +3,8 @@ import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
+import { resolveSiteType } from '@/lib/site-helpers';
+import { emitNotification } from '@/lib/notification-service';
 
 export async function GET(request: NextRequest) {
   try {
@@ -10,67 +12,62 @@ export async function GET(request: NextRequest) {
     const q = searchParams.get('q');
     const status = searchParams.get('status');
     const siteId = searchParams.get('site_id');
+    const sortBy = searchParams.get('sort_by') || 'created_at';
+    const sortDir: 'asc' | 'desc' = searchParams.get('sort_dir') === 'asc' ? 'asc' : 'desc';
+    const orderBy: Array<Record<string, 'asc' | 'desc'>> =
+      sortBy === 'start_date' || sortBy === 'startDate'
+        ? [{ startDate: sortDir }, { createdAt: sortDir }, { id: 'asc' }]
+        : [{ createdAt: sortDir }, { id: 'asc' }];
 
     const where: any = { isDeleted: false };
     if (status && status !== 'ALL') {
       where.status = status;
     }
 
-    // Check if the requested siteId is Central Store, HQ, or Global Site
-    let isGlobalOrCentral = false;
-    let isHqOnlyView = false;
+    // Only HQ (or global view) sees indents across all sites for approval and PO conversion.
+    // Central Warehouse and Sub-Sites only see indents raised by their own site.
+    let isHqOrGlobal = !siteId || siteId === 'ALL';
     if (siteId && siteId !== 'ALL') {
       const siteRec = await prisma.site.findUnique({
         where: { id: siteId },
-        select: { id: true, isGlobal: true },
+        select: { id: true, isGlobal: true, siteType: true },
       });
-      const siteTypeRows: Array<{ site_type: string }> = await prisma.$queryRaw`
-        SELECT site_type FROM sites WHERE id = ${siteId} LIMIT 1
-      `;
-      const siteType = siteTypeRows[0]?.site_type || 'SUB_SITE';
-      const centralCountRows: Array<{ cnt: bigint | number }> = await prisma.$queryRaw`
-        SELECT COUNT(*) as cnt FROM sites WHERE site_type = 'CENTRAL' AND is_deleted = false
-      `;
-      const hasCentralSite = Number(centralCountRows[0]?.cnt ?? 0) > 0;
+      const siteType = resolveSiteType(siteRec);
 
-      if (siteType === 'CENTRAL') {
-        // Central Warehouse sees indents from all sites for approval
-        isGlobalOrCentral = true;
-      } else if (siteType === 'HQ') {
-        isGlobalOrCentral = true;
-        // Once Central exists, HQ only sees indents approved by Central (ready for PO)
-        isHqOnlyView = hasCentralSite;
-      } else if (siteRec?.isGlobal) {
-        isGlobalOrCentral = true;
+      if (siteType === 'HQ') {
+        isHqOrGlobal = true;
       } else {
-        // Sub-site sees only its own indents
         where.siteId = siteId;
       }
     }
 
-    const hqVisibleStatuses = ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED'];
-    if (isHqOnlyView) {
-      if (status && status !== 'ALL') {
-        where.status = hqVisibleStatuses.includes(status) ? status : '__NONE__';
-      } else {
-        where.status = { in: hqVisibleStatuses };
-      }
-    }
-
-    if (q) {
+    if (q && q.trim()) {
+      const term = q.trim();
       where.OR = [
-        { indentNumber: { contains: q } },
-        { requestedBy: { contains: q } },
-        { department: { contains: q } },
-        { salesOrder: { contains: q } },
-        { indentType: { contains: q } },
+        { indentNumber: { contains: term } },
+        { requestedBy: { contains: term } },
+        { approvedBy: { contains: term } },
+        { department: { contains: term } },
+        { salesOrder: { contains: term } },
+        { indentType: { contains: term } },
+        { remarks: { contains: term } },
+        { notes: { contains: term } },
+        { site: { is: { name: { contains: term } } } },
+        { site: { is: { code: { contains: term } } } },
+        { purchaseOrders: { some: { poNumber: { contains: term } } } },
+        {
+          items: {
+            some: {
+              OR: [{ itemCode: { contains: term } }, { itemName: { contains: term } }],
+            },
+          },
+        },
       ];
     }
 
     const baseWhere: any = {
       isDeleted: false,
-      ...(siteId && siteId !== 'ALL' && !isGlobalOrCentral ? { siteId } : {}),
-      ...(isHqOnlyView ? { status: { in: hqVisibleStatuses } } : {}),
+      ...(siteId && siteId !== 'ALL' && !isHqOrGlobal ? { siteId } : {}),
     };
 
     const [allCount, forApprovalCount, approvedCount, issuedCount, partialCount, receivedCount, rejectedCount] =
@@ -134,7 +131,7 @@ export async function GET(request: NextRequest) {
           },
         },
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      orderBy,
     }),
       paging ? prisma.purchaseIndent.count({ where }) : Promise.resolve(0),
     ]);
@@ -367,6 +364,22 @@ export async function POST(request: NextRequest) {
       include: {
         items: true,
       },
+    });
+
+    const hqSite = await prisma.site.findFirst({
+      where: { siteType: 'HQ', isDeleted: false },
+      select: { id: true },
+    }).catch(() => null);
+
+    await emitNotification(prisma, {
+      siteId: hqSite?.id ?? site_id ?? null,
+      type: 'PI_APPROVAL_REQUIRED',
+      severity: 'INFO',
+      title: `PI Approval Required: ${indent.indentNumber}`,
+      message: `Purchase Indent ${indent.indentNumber} was raised and awaits HQ approval.`,
+      docType: 'PURCHASE_INDENT',
+      docId: indent.id,
+      targetRole: 'HQ',
     });
 
     return NextResponse.json({ data: indent, success: true }, { status: 201 });

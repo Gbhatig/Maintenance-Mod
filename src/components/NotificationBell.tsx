@@ -77,10 +77,14 @@ export default function NotificationBell() {
     if (n.type === 'MATERIAL_REQUISITION_REQUEST' || n.docType === 'MATERIAL_REQUISITION') {
       const reqParam = n.docId ? `&requisition_id=${encodeURIComponent(n.docId)}` : '';
       router.push(`/inventory/transactions?direction=OUTWARD${reqParam}`);
-    } else if (n.type === 'MATERIAL_REQUISITION_APPROVED' || n.docType === 'STOCK_TRANSFER') {
-      router.push('/inventory/transfers');
-    } else if (n.type === 'SITE_INWARD_TRANSFER' || n.docType === 'INVENTORY_TRANSACTION') {
+    } else if (
+      n.type === 'MATERIAL_REQUISITION_APPROVED' ||
+      n.type === 'SITE_INWARD_TRANSFER' ||
+      n.docType === 'INVENTORY_TRANSACTION'
+    ) {
       router.push('/inventory/transactions?direction=INWARD');
+    } else if (n.docType === 'STOCK_TRANSFER') {
+      router.push('/inventory/transfers');
     }
   };
 

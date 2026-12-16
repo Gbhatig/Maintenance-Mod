@@ -54,13 +54,25 @@ export async function GET(request: NextRequest) {
       andClauses.push({ vendorId });
     }
 
-    if (q) {
+    if (q && q.trim()) {
+      const term = q.trim();
       andClauses.push({
         OR: [
-          { poNumber: { contains: q } },
-          { vendor: { name: { contains: q } } },
-          { linkedIndentNo: { contains: q } },
-          { notes: { contains: q } },
+          { poNumber: { contains: term } },
+          { vendor: { name: { contains: term } } },
+          { vendor: { code: { contains: term } } },
+          { site: { is: { name: { contains: term } } } },
+          { site: { is: { code: { contains: term } } } },
+          { linkedIndentNo: { contains: term } },
+          { approvedBy: { contains: term } },
+          { notes: { contains: term } },
+          {
+            items: {
+              some: {
+                OR: [{ itemCode: { contains: term } }, { itemName: { contains: term } }],
+              },
+            },
+          },
         ],
       });
     }
@@ -132,9 +144,30 @@ export async function GET(request: NextRequest) {
 
     // If Item View is requested, flatten the items
     if (view === 'item') {
+      const term = q?.trim().toLowerCase() || '';
       const flattenedItems: any[] = [];
       orders.forEach((po) => {
+        const poMatches =
+          !term ||
+          [
+            po.poNumber,
+            po.vendor?.name,
+            po.vendor?.code,
+            po.site?.name,
+            po.site?.code,
+            po.linkedIndentNo,
+            po.approvedBy,
+            po.notes,
+          ].some((v) => v && String(v).toLowerCase().includes(term));
+
         po.items.forEach((itemLine) => {
+          const lineMatches =
+            poMatches ||
+            [itemLine.itemCode, itemLine.itemName].some(
+              (v) => v && String(v).toLowerCase().includes(term)
+            );
+          if (!lineMatches) return;
+
           flattenedItems.push({
             id: itemLine.id,
             po_id: po.id,

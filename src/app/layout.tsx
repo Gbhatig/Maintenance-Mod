@@ -23,6 +23,7 @@ import {
   Gauge,
   Truck,
   ShieldCheck,
+  History,
 } from 'lucide-react';
 import { SiteProvider, useSiteContext } from '@/context/SiteContext';
 import { isOtherSiteContext } from '@/lib/site-helpers';
@@ -204,6 +205,14 @@ export default function RootLayout({
                           <span>Employees Registry</span>
                         </Link>
                         <Link
+                          href="/audit-logs"
+                          onClick={closeAllDropdowns}
+                          className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
+                        >
+                          <History className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
+                          <span>User Audit Logs</span>
+                        </Link>
+                        <Link
                           href="/masters/shifts"
                           onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
@@ -342,6 +351,16 @@ export default function RootLayout({
                         </div>
                       )}
                     </div>
+
+                    {/* ─── AUDIT LOGS LINK ─── */}
+                    <Link
+                      href="/audit-logs"
+                      onClick={closeAllDropdowns}
+                      className="px-4 py-2.5 text-white hover:bg-white/10 border-b-2 border-transparent hover:border-[#1E63C4] flex items-center space-x-2 transition-colors flex-shrink-0"
+                    >
+                      <History className="w-4 h-4 text-cyan-300 pointer-events-none" />
+                      <span>Audit Logs</span>
+                    </Link>
                   </div>
                 </div>
               </nav>

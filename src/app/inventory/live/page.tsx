@@ -25,6 +25,7 @@ import {
 import { useSiteContext } from '@/context/SiteContext';
 import { useCurrentUser } from '@/context/UserContext';
 import { parseCsvText } from '@/lib/csv-parser';
+import { canClearLiveInventory } from '@/lib/site-helpers';
 
 interface LiveInventoryItem {
   id: string;
@@ -85,6 +86,7 @@ export default function LiveInventoryPage() {
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemModalSearch, setItemModalSearch] = useState('');
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
+  const canClearData = canClearLiveInventory(activeSiteId, activeSiteObj, selectedWarehouse, warehousesList);
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
   const [adjustTab, setAdjustTab] = useState<'single' | 'csv'>('single');
   const [csvWarehouseId, setCsvWarehouseId] = useState('');
@@ -293,6 +295,7 @@ export default function LiveInventoryPage() {
   };
 
   const handleClearInventory = async (clearAll = false) => {
+    if (!canClearData) return;
     const promptMsg = clearAll
       ? 'Are you sure you want to remove all live inventory records across all stages and warehouses?'
       : `Are you sure you want to remove live inventory for stage "${stageTab}"?`;
@@ -302,6 +305,7 @@ export default function LiveInventoryPage() {
       const params = new URLSearchParams();
       if (!clearAll) {
         params.append('stage', stageTab);
+        if (activeSiteId && activeSiteId !== 'ALL') params.append('site_id', activeSiteId);
         if (selectedWarehouse !== 'ALL') params.append('warehouse_id', selectedWarehouse);
       } else {
         // The API refuses an unfiltered delete unless it is explicitly confirmed
@@ -507,15 +511,17 @@ export default function LiveInventoryPage() {
             <span>Cutting &amp; Returns</span>
           </Link>
 
-          {/* Clear / Reset Inventory Button */}
-          <button
-            onClick={() => handleClearInventory(false)}
-            title="Remove records for this stage"
-            className="h-8 px-2.5 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-600 font-semibold rounded flex items-center gap-1 shadow-2xs transition-colors text-xs"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-            <span className="hidden sm:inline">Clear Data</span>
-          </button>
+          {/* Clear / Reset Inventory Button — only available for Central and HQ */}
+          {canClearData && (
+            <button
+              onClick={() => handleClearInventory(false)}
+              title="Remove records for this stage"
+              className="h-8 px-2.5 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-600 font-semibold rounded flex items-center gap-1 shadow-2xs transition-colors text-xs"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+              <span className="hidden sm:inline">Clear Data</span>
+            </button>
+          )}
 
           {/* Export CSV Button */}
           <button

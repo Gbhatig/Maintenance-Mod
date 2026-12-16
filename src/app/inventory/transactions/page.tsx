@@ -173,6 +173,8 @@ export default function TransactionsPage() {
   const [submittingForm, setSubmittingForm] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [approvingFolderKey, setApprovingFolderKey] = useState<string | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectingFolderKey, setRejectingFolderKey] = useState<string | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [outwardRequestNow, setOutwardRequestNow] = useState<Date>(() => new Date());
 
@@ -871,6 +873,12 @@ export default function TransactionsPage() {
   }, []);
 
   useEffect(() => {
+    if (directionTab === 'OUTWARD' && statusFilter === 'IQC_PENDING') {
+      setStatusFilter('ALL');
+    }
+  }, [directionTab, statusFilter]);
+
+  useEffect(() => {
     fetchTransactions();
   }, [directionTab, statusFilter, activeSiteId, searchQuery]);
 
@@ -897,6 +905,20 @@ export default function TransactionsPage() {
   const groupedTransactions = React.useMemo(
     () => groupTransactionsIntoFolders(transactions),
     [transactions]
+  );
+
+  const pendingCentralInwards = React.useMemo(
+    () =>
+      groupedTransactions.filter(
+        (g) =>
+          g.direction === 'INWARD' &&
+          g.items.some(
+            (it) =>
+              it.mrn_type === 'CENTRAL_TRANSFER' &&
+              (it.status === 'PENDING' || it.status === 'IQC_PENDING')
+          )
+      ),
+    [groupedTransactions]
   );
 
   const toggleFolder = (folderKey: string) => {
@@ -1038,6 +1060,83 @@ export default function TransactionsPage() {
       showNotification(err.message || 'Failed to approve folder items', 'error');
     } finally {
       setApprovingFolderKey(null);
+    }
+  };
+
+  // Handle Reject Transaction (e.g. Outward MRN request)
+  const handleRejectTransaction = async (t: Transaction) => {
+    const reason = window.prompt(
+      `Enter optional reason to reject ${t.grn_no || 'this MRN request'} (leave blank to reject without note):`,
+      ''
+    );
+    if (reason === null) return;
+
+    setRejectingId(t.id);
+    try {
+      const res = await fetch(`/api/v1/transactions/${t.id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to reject transaction');
+      }
+      showNotification(data.message || 'MRN request rejected and marked as Withdrawn.');
+      fetchTransactions();
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to reject transaction', 'error');
+    } finally {
+      setRejectingId(null);
+    }
+  };
+
+  // Handle Reject All pending items inside a request folder
+  const handleRejectFolder = async (group: TransactionFolderGroup<Transaction>) => {
+    const pendingItems = group.items.filter((it) => it.status === 'PENDING');
+    if (pendingItems.length === 0) return;
+
+    const reason = window.prompt(
+      `Enter optional reason to reject ${pendingItems.length > 1 ? `all ${pendingItems.length} pending items in ` : ''}${group.baseRef} (leave blank to reject without note):`,
+      ''
+    );
+    if (reason === null) return;
+
+    setRejectingFolderKey(group.key);
+    let rejectedCount = 0;
+    let lastError = '';
+    try {
+      for (const item of pendingItems) {
+        const res = await fetch(`/api/v1/transactions/${item.id}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          lastError = data.error?.message || `Failed to reject ${item.grn_no}`;
+        } else {
+          rejectedCount += 1;
+        }
+      }
+
+      if (rejectedCount === pendingItems.length) {
+        showNotification(
+          `Rejected ${rejectedCount} item${rejectedCount > 1 ? 's' : ''} in ${group.baseRef} and marked as Withdrawn.`
+        );
+      } else if (rejectedCount > 0) {
+        showNotification(
+          `Rejected ${rejectedCount}/${pendingItems.length} items in ${group.baseRef}. Error: ${lastError}`,
+          'error'
+        );
+      } else {
+        showNotification(lastError || 'Failed to reject folder items', 'error');
+      }
+      fetchTransactions();
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to reject folder items', 'error');
+    } finally {
+      setRejectingFolderKey(null);
     }
   };
 
@@ -1501,25 +1600,44 @@ export default function TransactionsPage() {
         )}
       </td>
 
-      <td className="py-3 px-4 text-center">
+      <td className="py-3 px-4 text-center sticky right-0 z-10 bg-white shadow-[-1px_0_0_0_#f1f5f9]">
         {t.status === 'IQC_PENDING' ? (
-          <span className="text-[11px] text-amber-600 font-semibold">
-            Awaiting IQC
-          </span>
+          <button
+            type="button"
+            onClick={() => openIqcModal(t)}
+            className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors"
+            title="Complete IQC before approving inward receipt"
+          >
+            <span>Complete IQC</span>
+          </button>
         ) : t.status === 'WITHDRAWN' ? (
           <span className="text-[11px] text-rose-600 font-semibold">
             Rejected / Withdrawn
           </span>
         ) : t.status !== 'APPROVED' ? (
-          <button
-            onClick={() => handleApproveTransaction(t.id)}
-            disabled={approvingId === t.id}
-            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors disabled:opacity-50"
-            title="Approve transaction and increment Live Inventory stock"
-          >
-            <ShieldCheck className="w-3 h-3" />
-            <span>{approvingId === t.id ? 'Syncing...' : 'Approve'}</span>
-          </button>
+          <div className="flex items-center justify-center gap-1.5">
+            <button
+              onClick={() => handleApproveTransaction(t.id)}
+              disabled={approvingId === t.id || rejectingId === t.id}
+              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 transition-colors disabled:opacity-50"
+              title="Approve transaction and sync Live Inventory stock"
+            >
+              <ShieldCheck className="w-3 h-3" />
+              <span>{approvingId === t.id ? 'Syncing...' : t.direction === 'INWARD' ? 'Inward' : 'Approve'}</span>
+            </button>
+            {t.direction === 'OUTWARD' && (
+              <button
+                type="button"
+                onClick={() => handleRejectTransaction(t)}
+                disabled={approvingId === t.id || rejectingId === t.id}
+                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-300 font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 transition-colors disabled:opacity-50"
+                title="Reject this outward MRN request"
+              >
+                <X className="w-3 h-3" />
+                <span>{rejectingId === t.id ? 'Rejecting...' : 'Reject'}</span>
+              </button>
+            )}
+          </div>
         ) : (
           <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-center gap-1">
             <CheckCircle2 className="w-3.5 h-3.5" /> Stock Synced
@@ -1710,27 +1828,55 @@ export default function TransactionsPage() {
             )}
           </td>
 
-          <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+          <td className="py-3 px-4 text-center sticky right-0 z-10 bg-slate-50 shadow-[-1px_0_0_0_#e2e8f0]" onClick={(e) => e.stopPropagation()}>
             {pendingItems.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => handleApproveFolder(group)}
-                disabled={approvingFolderKey === group.key}
-                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 mx-auto transition-colors disabled:opacity-50"
-                title="Approve all pending items in this folder"
-              >
-                <ShieldCheck className="w-3 h-3" />
-                <span>
-                  {approvingFolderKey === group.key
-                    ? 'Syncing...'
-                    : pendingItems.length > 1
-                    ? 'Approve All'
-                    : 'Approve'}
-                </span>
-              </button>
+              <div className="flex items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleApproveFolder(group)}
+                  disabled={approvingFolderKey === group.key || rejectingFolderKey === group.key}
+                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 transition-colors disabled:opacity-50"
+                  title="Approve all pending items in this folder and sync stock"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>
+                    {approvingFolderKey === group.key
+                      ? 'Syncing...'
+                      : group.direction === 'INWARD' && group.mrn_type === 'CENTRAL_TRANSFER'
+                      ? pendingItems.length > 1
+                        ? 'Inward All'
+                        : 'Inward'
+                      : pendingItems.length > 1
+                      ? 'Approve All'
+                      : 'Approve'}
+                  </span>
+                </button>
+                {group.direction === 'OUTWARD' && (
+                  <button
+                    type="button"
+                    onClick={() => handleRejectFolder(group)}
+                    disabled={approvingFolderKey === group.key || rejectingFolderKey === group.key}
+                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-300 font-bold text-[11px] rounded shadow-2xs flex items-center gap-1 transition-colors disabled:opacity-50"
+                    title="Reject pending outward MRN items in this folder"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>
+                      {rejectingFolderKey === group.key
+                        ? 'Rejecting...'
+                        : pendingItems.length > 1
+                        ? 'Reject All'
+                        : 'Reject'}
+                    </span>
+                  </button>
+                )}
+              </div>
             ) : isAllApproved ? (
               <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Stock Synced
+              </span>
+            ) : isAllWithdrawn ? (
+              <span className="text-[11px] text-rose-600 font-semibold">
+                Rejected / Withdrawn
               </span>
             ) : (
               <button
@@ -1829,13 +1975,26 @@ export default function TransactionsPage() {
               <span>+ Inward Request</span>
             </button>
           ) : (
-            <span
-              title="This site receives inward stock from Central Warehouse dispatches only"
-              className="h-8 px-3 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold rounded flex items-center gap-1.5"
+            <button
+              type="button"
+              onClick={() => {
+                setDirectionTab('INWARD');
+                setStatusFilter('ALL');
+              }}
+              title="This site receives inward stock from Central Warehouse dispatches"
+              className={`h-8 px-3 border font-semibold rounded flex items-center gap-1.5 transition-colors ${
+                pendingCentralInwards.length > 0
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              }`}
             >
-              <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Inward: Central Only</span>
-            </span>
+              <ArrowDownLeft className="w-3.5 h-3.5" />
+              <span>
+                {pendingCentralInwards.length > 0
+                  ? `Incoming from Central (${pendingCentralInwards.length})`
+                  : 'Inward: Central Only'}
+              </span>
+            </button>
           )}
 
           <button
@@ -1938,7 +2097,10 @@ export default function TransactionsPage() {
 
         {/* Status Filter Tabs */}
         <div className="flex items-center gap-1.5 text-xs">
-          {['ALL', 'PENDING', 'IQC_PENDING', 'APPROVED', 'WITHDRAWN'].map((st) => (
+          {(directionTab === 'OUTWARD'
+            ? ['ALL', 'PENDING', 'APPROVED', 'WITHDRAWN']
+            : ['ALL', 'PENDING', 'IQC_PENDING', 'APPROVED', 'WITHDRAWN']
+          ).map((st) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
@@ -1956,6 +2118,96 @@ export default function TransactionsPage() {
 
       {/* Data Table */}
       <div className="p-6 space-y-4">
+        {/* Incoming Central Warehouse Dispatches Panel in Inward Receipts */}
+        {directionTab === 'INWARD' && pendingCentralInwards.length > 0 && (
+          <div className="bg-white border border-emerald-200 rounded-lg shadow-2xs overflow-hidden">
+            <div className="px-4 py-2.5 bg-emerald-50/80 border-b border-emerald-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+                <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
+                <span>Incoming Dispatches from Central Warehouse ({pendingCentralInwards.length})</span>
+              </div>
+              <span className="text-[11px] text-emerald-700 font-medium">
+                Click &ldquo;Inward &amp; Sync Stock&rdquo; to receive dispatched items into site inventory
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {pendingCentralInwards.map((grp) => {
+                const pendingLines = grp.items.filter((i) => i.status === 'PENDING');
+                const iqcLines = grp.items.filter((i) => i.status === 'IQC_PENDING');
+                return (
+                  <div
+                    key={grp.key}
+                    className="px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center flex-wrap gap-2">
+                        <span className="font-mono font-bold text-emerald-700">{grp.baseRef}</span>
+                        {grp.sales_order && (
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-semibold">
+                            Dispatch: {grp.sales_order}
+                          </span>
+                        )}
+                        <span className="text-slate-700 font-semibold">
+                          {grp.src_warehouse_name || 'Central Warehouse'} &rarr; {grp.dest_warehouse_name || 'Site Warehouse'}
+                        </span>
+                        {grp.truck_number && (
+                          <span className="text-slate-500 text-[11px] font-mono">Truck: {grp.truck_number}</span>
+                        )}
+                        <span className="text-[11px] text-slate-500">
+                          {formatTransactionDateTime(grp.txn_date)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-700">{grp.items.length} item(s):</span>
+                        {grp.items.slice(0, 4).map((it) => (
+                          <span
+                            key={it.id}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700"
+                          >
+                            {it.item_code || it.item_name} ({it.qty} {it.unit})
+                          </span>
+                        ))}
+                        {grp.items.length > 4 && (
+                          <span className="text-slate-400">+{grp.items.length - 4} more</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {iqcLines.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openIqcModal(iqcLines[0])}
+                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded shadow-2xs transition-colors cursor-pointer"
+                        >
+                          Complete IQC ({iqcLines.length})
+                        </button>
+                      )}
+                      {pendingLines.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveFolder(grp)}
+                          disabled={approvingFolderKey === grp.key}
+                          className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {approvingFolderKey === grp.key
+                              ? 'Inwarding...'
+                              : pendingLines.length > 1
+                              ? `Inward & Sync Stock (${pendingLines.length})`
+                              : 'Inward & Sync Stock'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Pending Site Requisition Notification Banner for Central */}
         {!isSubSiteOnly && pendingRequisitions.length > 0 && directionTab === 'INWARD' && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -2076,7 +2328,7 @@ export default function TransactionsPage() {
                     {directionTab === 'OUTWARD' ? 'Person Issued / Issuer' : 'Inspected By'}
                   </th>
                   <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-center w-28">Actions</th>
+                  <th className="py-3 px-4 text-center w-44 sticky right-0 z-10 bg-slate-50 shadow-[-1px_0_0_0_#e2e8f0]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

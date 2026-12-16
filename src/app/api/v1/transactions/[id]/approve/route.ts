@@ -5,6 +5,7 @@ import { honorReservations, postMovement, stageForItemType, StockError, retryOnC
 import { consumeReservations, outstandingReserved } from '@/lib/reservation-service';
 import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
+import { extractRequestGroupNo } from '@/lib/transaction-groups';
 
 /** Thrown inside the transaction to roll it back and answer with a specific HTTP response. */
 class ApprovalError extends Error {
@@ -212,7 +213,8 @@ export async function POST(
       return { txn: found, updatedTxn: updated };
     }, { timeout: 15000, maxWait: 10000 }));
 
-    // Mark any site inward transfer notification for this transaction as read
+    // Mark any site inward transfer notification for this transaction as read,
+    // and if all lines of a Central transfer have been received, mark the linked requisition COMPLETED.
     if (txn.direction === 'INWARD' && (prisma as any).notificationLog?.updateMany) {
       try {
         await (prisma as any).notificationLog.updateMany({
@@ -221,6 +223,53 @@ export async function POST(
         });
       } catch {
         // Soft fail so approval never fails on notification cleanup
+      }
+    }
+
+    if (
+      txn.direction === 'INWARD' &&
+      txn.mrnType === 'CENTRAL_TRANSFER' &&
+      txn.srcWarehouseId &&
+      txn.destWarehouseId &&
+      typeof (prisma as any).stockTransfer?.findMany === 'function'
+    ) {
+      try {
+        const baseGroup = extractRequestGroupNo(txn.grnNo);
+        const siblingPrefix = baseGroup ? `${baseGroup}` : txn.grnNo;
+        const pendingSiblings = siblingPrefix
+          ? await prisma.inventoryTransaction.count({
+              where: {
+                direction: 'INWARD',
+                mrnType: 'CENTRAL_TRANSFER',
+                srcWarehouseId: txn.srcWarehouseId,
+                destWarehouseId: txn.destWarehouseId,
+                grnNo: { startsWith: siblingPrefix },
+                status: { not: 'APPROVED' },
+              },
+            })
+          : 0;
+        if (pendingSiblings === 0) {
+          const openTransfers = await prisma.stockTransfer.findMany({
+            where: {
+              srcWarehouseId: txn.srcWarehouseId,
+              destWarehouseId: txn.destWarehouseId,
+              status: 'APPROVED',
+            },
+            include: { lines: true },
+            orderBy: { createdAt: 'desc' },
+          });
+          const matchTransfer = openTransfers.find(
+            (tr) => !txn.itemId || tr.lines.some((l) => l.itemId === txn.itemId)
+          );
+          if (matchTransfer) {
+            await prisma.stockTransfer.update({
+              where: { id: matchTransfer.id },
+              data: { status: 'COMPLETED' },
+            });
+          }
+        }
+      } catch {
+        // Soft fail so transaction approval never aborts on transfer status sync
       }
     }
 

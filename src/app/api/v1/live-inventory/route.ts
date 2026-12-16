@@ -4,6 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { lockInventoryRow, recordLedger, round4, retryOnConflict } from '@/lib/stock-service';
 import { actorName, requireRole } from '@/lib/request-user';
+import { findCallerSite, getCallerSites } from '@/lib/caller-sites';
+import { resolveSiteType } from '@/lib/site-helpers';
 
 export async function GET(request: NextRequest) {
   try {
@@ -213,21 +215,79 @@ export async function POST(request: NextRequest) {
   }
 }
 
+function clearForbiddenResponse(message = 'Clearing live inventory is only allowed for Central Warehouse and HQ.') {
+  return NextResponse.json(
+    { error: { code: 'CLEAR_NOT_ALLOWED', message } },
+    { status: 403 }
+  );
+}
+
 export async function DELETE(request: NextRequest) {
   try {
     const denied = requireRole(request, ['admin', 'manager']);
     if (denied) return denied;
 
+    const callerSites = await getCallerSites(request, prisma);
+    if (callerSites.kind === 'user' && !findCallerSite(callerSites.sites, ['CENTRAL', 'HQ'])) {
+      return clearForbiddenResponse();
+    }
+
     const { searchParams } = new URL(request.url);
     const stage = searchParams.get('stage');
     const warehouseId = searchParams.get('warehouse_id');
+    const siteId = searchParams.get('site_id');
+    const confirmDeleteAll = searchParams.get('confirm') === 'DELETE_ALL';
 
-    const where: any = {};
-    if (stage && stage !== 'ALL') where.stage = stage;
-    if (warehouseId && warehouseId !== 'ALL') where.warehouseId = warehouseId;
+    let requestedSiteType: 'HQ' | 'CENTRAL' | 'SUB_SITE' | null = null;
+    if (siteId && siteId !== 'ALL') {
+      const site = await prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, siteType: true, isGlobal: true, isDeleted: true },
+      });
+      if (!site || site.isDeleted) {
+        return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Site not found' } }, { status: 404 });
+      }
+      requestedSiteType = resolveSiteType(site);
+      if (requestedSiteType !== 'CENTRAL' && requestedSiteType !== 'HQ') {
+        return clearForbiddenResponse('Clearing live inventory is only allowed for Central Warehouse and HQ sites.');
+      }
+    }
+
+    const whIds =
+      warehouseId && warehouseId !== 'ALL'
+        ? warehouseId.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    if (whIds.length > 0) {
+      const targetWarehouses = await prisma.warehouse.findMany({
+        where: { id: { in: whIds }, isDeleted: false },
+        select: {
+          id: true,
+          siteId: true,
+          orgRole: true,
+          site: { select: { id: true, siteType: true, isGlobal: true } },
+        },
+      });
+      if (targetWarehouses.length !== whIds.length) {
+        return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Warehouse not found' } }, { status: 404 });
+      }
+      const hasSubSiteWh = targetWarehouses.some((w) => {
+        const wSiteType = w.site ? resolveSiteType(w.site) : 'SUB_SITE';
+        return w.orgRole !== 'CENTRAL' && wSiteType !== 'CENTRAL' && wSiteType !== 'HQ';
+      });
+      if (hasSubSiteWh) {
+        return clearForbiddenResponse();
+      }
+      if (requestedSiteType === 'CENTRAL' && targetWarehouses.some((w) => w.siteId !== siteId)) {
+        return clearForbiddenResponse('Selected warehouse does not belong to the Central site.');
+      }
+    }
+
+    const hasStageFilter = Boolean(stage && stage !== 'ALL');
+    const hasSiteFilter = Boolean(siteId && siteId !== 'ALL');
+    const hasWarehouseFilter = whIds.length > 0;
 
     // Without any filter this would remove EVERY inventory record, so it has to be asked for explicitly.
-    if (Object.keys(where).length === 0 && searchParams.get('confirm') !== 'DELETE_ALL') {
+    if (!hasStageFilter && !hasSiteFilter && !hasWarehouseFilter && !confirmDeleteAll) {
       return NextResponse.json(
         {
           error: {
@@ -238,6 +298,34 @@ export async function DELETE(request: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    const where: any = {};
+    if (hasStageFilter) where.stage = stage;
+
+    if (whIds.length === 1) {
+      where.warehouseId = whIds[0];
+    } else if (whIds.length > 1) {
+      where.warehouseId = { in: whIds };
+    } else if (requestedSiteType === 'CENTRAL' && siteId) {
+      const centralSiteWhs = await prisma.warehouse.findMany({
+        where: { isDeleted: false, siteId },
+        select: { id: true },
+      });
+      where.warehouseId = { in: centralSiteWhs.length > 0 ? centralSiteWhs.map((w) => w.id) : ['__NONE__'] };
+    } else if (requestedSiteType === 'HQ' || !confirmDeleteAll) {
+      // HQ views Central Warehouses; default unfiltered stage clear also stays scoped to Central/HQ warehouses.
+      const centralWhs = await prisma.warehouse.findMany({
+        where: {
+          isDeleted: false,
+          OR: [
+            { orgRole: 'CENTRAL' },
+            { site: { siteType: { in: ['CENTRAL', 'HQ'] }, isDeleted: false } },
+          ],
+        },
+        select: { id: true },
+      });
+      where.warehouseId = { in: centralWhs.length > 0 ? centralWhs.map((w) => w.id) : ['__NONE__'] };
     }
 
     const actor = actorName(request);

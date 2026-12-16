@@ -2,6 +2,8 @@ import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
+import { findCallerSite, getCallerSites } from '@/lib/caller-sites';
+import { resolveSiteType } from '@/lib/site-helpers';
 
 export async function GET(
   request: NextRequest,
@@ -217,22 +219,39 @@ export async function PATCH(
     const body = await request.json();
     const { status, approved_by, requested_by, remarks, site_id } = body;
 
-    // If changing status (e.g. Rejecting or Approving), verify that caller is Global Site
-    if (status && site_id && site_id !== 'ALL') {
-      const callerSite = await prisma.site.findUnique({
-        where: { id: site_id },
-        select: { id: true, isGlobal: true, name: true },
-      });
-      if (callerSite && !callerSite.isGlobal) {
+    // If changing status (e.g. Approving or Rejecting), verify caller is HQ (Central Warehouse and Sub Sites cannot approve/reject PIs)
+    if (status) {
+      const statusDenied = requireRole(request, ['Admin', 'Manager']);
+      if (statusDenied) return statusDenied;
+
+      const caller = await getCallerSites(request, prisma);
+      if (caller.kind === 'user' && !findCallerSite(caller.sites, ['HQ'])) {
         return NextResponse.json(
           {
             error: {
               code: 'FORBIDDEN',
-              message: `Sub Site (${callerSite.name}) cannot change indent status. Only the Global Site can approve or reject indents.`,
+              message: 'Only Headquarters (HQ) can approve or reject Purchase Indents. Central Warehouse does not have PI approval authority.',
             },
           },
           { status: 403 }
         );
+      }
+      if (caller.kind === 'unknown' && site_id && site_id !== 'ALL') {
+        const callerSite = await prisma.site.findUnique({
+          where: { id: site_id },
+          select: { id: true, isGlobal: true, siteType: true, name: true },
+        });
+        if (callerSite && resolveSiteType(callerSite) !== 'HQ') {
+          return NextResponse.json(
+            {
+              error: {
+                code: 'FORBIDDEN',
+                message: `${callerSite.siteType === 'CENTRAL' ? 'Central Warehouse' : `Sub Site (${callerSite.name})`} cannot change indent status. Only HQ can approve or reject indents.`,
+              },
+            },
+            { status: 403 }
+          );
+        }
       }
     }
 

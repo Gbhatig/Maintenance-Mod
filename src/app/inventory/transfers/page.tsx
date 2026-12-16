@@ -24,6 +24,8 @@ import {
   Layers,
   Sparkles,
   Download,
+  ArrowDownLeft,
+  ShieldCheck,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
 import { useUserContext } from '@/context/UserContext';
@@ -110,6 +112,8 @@ export default function MaterialTransfersPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [linkingSiteId, setLinkingSiteId] = useState<string | null>(null);
+  const [pendingInwards, setPendingInwards] = useState<any[]>([]);
+  const [inwardingTransferId, setInwardingTransferId] = useState<string | null>(null);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -133,6 +137,21 @@ export default function MaterialTransfersPage() {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 5000);
   };
+
+  // Fetch pending Central-to-Site inward GRNs so site users can inward dispatched requisitions directly
+  const fetchPendingInwards = useCallback(async () => {
+    try {
+      const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${encodeURIComponent(activeSiteId)}` : '';
+      const res = await fetch(`/api/v1/transactions?direction=INWARD&status=PENDING${siteQuery}`);
+      if (res.ok) {
+        const json = await res.json();
+        const rows = (json.data || []).filter((t: any) => t.mrn_type === 'CENTRAL_TRANSFER');
+        setPendingInwards(rows);
+      }
+    } catch (err) {
+      console.error('Error fetching pending inward transfers:', err);
+    }
+  }, [activeSiteId]);
 
   // Fetch Transfers
   const fetchTransfers = useCallback(async () => {
@@ -261,11 +280,11 @@ export default function MaterialTransfersPage() {
   useEffect(() => {
     const init = async () => {
       setLoading(true);
-      await Promise.all([fetchTransfers(), fetchMetadata()]);
+      await Promise.all([fetchTransfers(), fetchMetadata(), fetchPendingInwards()]);
       setLoading(false);
     };
     init();
-  }, [fetchTransfers]);
+  }, [fetchTransfers, fetchPendingInwards]);
 
   // When source warehouse changes, refresh available inventory
   useEffect(() => {
@@ -285,10 +304,53 @@ export default function MaterialTransfersPage() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([fetchTransfers(), fetchMetadata()]);
+    await Promise.all([fetchTransfers(), fetchMetadata(), fetchPendingInwards()]);
     if (srcWarehouseId) await fetchSourceInventory(srcWarehouseId);
     if (destWarehouseId) await fetchDestInventory(destWarehouseId);
     setRefreshing(false);
+  };
+
+  const getMatchingPendingInwardsForTransfer = (t: StockTransfer) => {
+    const lineItemIds = new Set(t.lines.map((l) => l.item_id));
+    return pendingInwards.filter(
+      (tx) =>
+        tx.src_warehouse_id === t.src_warehouse_id &&
+        tx.dest_warehouse_id === t.dest_warehouse_id &&
+        (!tx.item_id || lineItemIds.has(tx.item_id))
+    );
+  };
+
+  const handleInwardForTransfer = async (t: StockTransfer) => {
+    const matching = getMatchingPendingInwardsForTransfer(t);
+    if (matching.length === 0) return;
+
+    setInwardingTransferId(t.id);
+    let okCount = 0;
+    let lastError = '';
+    try {
+      for (const tx of matching) {
+        const res = await fetch(`/api/v1/transactions/${tx.id}/approve`, { method: 'POST' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          lastError = json.error?.message || `Failed to inward ${tx.grn_no}`;
+        } else {
+          okCount += 1;
+        }
+      }
+      if (okCount === matching.length) {
+        showNotification(`Inwarded ${okCount} item(s) for ${t.transfer_no} into site stock!`);
+      } else if (okCount > 0) {
+        showNotification(`Inwarded ${okCount}/${matching.length} item(s). ${lastError}`, 'error');
+      } else {
+        showNotification(lastError || 'Could not inward dispatched items', 'error');
+      }
+      await Promise.all([fetchTransfers(), fetchPendingInwards()]);
+      if (destWarehouseId) await fetchDestInventory(destWarehouseId);
+    } catch (err: any) {
+      showNotification(err.message || 'Error inwarding dispatched stock', 'error');
+    } finally {
+      setInwardingTransferId(null);
+    }
   };
 
   // Toggle detail view for transfer row
@@ -1044,13 +1106,43 @@ export default function MaterialTransfersPage() {
                             </div>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => toggleRowExpand(t.id)}
-                              className="inline-flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-slate-100 rounded text-xs font-semibold text-slate-700 border border-slate-300 transition-colors shadow-2xs"
-                            >
-                              <span>{isExpanded ? 'Hide' : 'Lines'}</span>
-                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {t.status === 'APPROVED' && (() => {
+                                const matchingInwards = getMatchingPendingInwardsForTransfer(t);
+                                return matchingInwards.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInwardForTransfer(t)}
+                                    disabled={inwardingTransferId === t.id}
+                                    title="Accept dispatched material and add to site Live Inventory"
+                                    className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded text-xs font-bold transition-colors shadow-2xs"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>
+                                      {inwardingTransferId === t.id
+                                        ? 'Inwarding...'
+                                        : `Inward Stock (${matchingInwards.length})`}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <Link
+                                    href="/inventory/transactions?direction=INWARD"
+                                    title="Open Inward Receipts (GRN) to complete receipt"
+                                    className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded text-xs font-semibold transition-colors"
+                                  >
+                                    <ArrowDownLeft className="w-3.5 h-3.5" />
+                                    <span>Open Inward GRN</span>
+                                  </Link>
+                                );
+                              })()}
+                              <button
+                                onClick={() => toggleRowExpand(t.id)}
+                                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-slate-100 rounded text-xs font-semibold text-slate-700 border border-slate-300 transition-colors shadow-2xs"
+                              >
+                                <span>{isExpanded ? 'Hide' : 'Lines'}</span>
+                                {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              </button>
+                            </div>
                           </td>
                         </tr>
 

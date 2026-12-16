@@ -116,7 +116,7 @@ export function resolvePermissionContext(
     capability: PermissionCapability;
   }
 ): NonNullable<MovementInput['permissionContext']> | undefined {
-  if (authEnforced() && isAdmin(request)) return undefined;
+  if (isAdmin(request)) return undefined;
   const employeeUserId = getEmployeeUserId(request);
   if (!employeeUserId) {
     if (authEnforced()) {

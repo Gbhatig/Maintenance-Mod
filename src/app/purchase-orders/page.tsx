@@ -43,8 +43,12 @@ import {
   Pencil,
   ArrowDownLeft,
   Upload,
+  Mail,
+  Send,
+  Copy,
 } from 'lucide-react';
 import AddItemModal from '@/components/AddItemModal';
+import { buildPoEmailDraft, extractVendorEmail } from '@/lib/po-email';
 
 const INDIAN_STATES = [
   { code: '27', name: 'Maharashtra' },
@@ -239,17 +243,13 @@ export default function PurchaseOrdersPage() {
   const [itemsCatalog, setItemsCatalog] = useState<Item[]>([]);
   const [sites, setSites] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  // Hierarchy check: HQ vs Central Store vs Sub Site context
+  // Hierarchy check: HQ vs Sub Site / Central Store context
   const isGlobalContext = !activeSiteId || activeSiteId === 'ALL' || Boolean(activeSite?.is_global || activeSite?.isGlobal);
   const hasHqSite = sites.some((s: any) => (s.site_type || s.siteType) === 'HQ');
-  const hasCentralSite = sites.some((s: any) => (s.site_type || s.siteType) === 'CENTRAL');
   const activeSiteType = (activeSite as any)?.site_type || (activeSite as any)?.siteType;
   const isHqContext = hasHqSite
     ? !activeSiteId || activeSiteId === 'ALL' || activeSiteType === 'HQ'
     : isGlobalContext;
-  const isCentralOrGlobalContext = hasCentralSite
-    ? !activeSiteId || activeSiteId === 'ALL' || activeSiteType === 'CENTRAL'
-    : isGlobalContext || activeSiteType === 'HQ';
   const isSubSiteOnly = isOtherSiteContext(activeSiteId, activeSite);
   const [hqNotifications, setHqNotifications] = useState<any[]>([]);
 
@@ -262,7 +262,7 @@ export default function PurchaseOrdersPage() {
       const res = await fetch('/api/v1/notifications?target_role=HQ&unread_only=true');
       if (res.ok) {
         const json = await res.json();
-        setHqNotifications(json.data || []);
+        setHqNotifications((json.data || []).filter((n: any) => n.type === 'PO_CREATION_REQUIRED'));
       }
     } catch {
       // ignore
@@ -306,6 +306,11 @@ export default function PurchaseOrdersPage() {
   const [sortColumn, setSortColumn] = useState<string>('created_at');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
+  // Global search bar across Order Tracking (Indents & Purchase Orders)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [indentSortDir, setIndentSortDir] = useState<'asc' | 'desc' | null>(null);
+
   // Per-column search popovers / inputs
   const [columnSearch, setColumnSearch] = useState<Record<string, string>>({});
   const [activeSearchCol, setActiveSearchCol] = useState<string | null>(null);
@@ -322,39 +327,78 @@ export default function PurchaseOrdersPage() {
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
   const [tableScrollPos, setTableScrollPos] = useState({ left: 0, max: 0 });
 
-  const handleTableScrollUpdate = () => {
-    if (tableContainerRef.current) {
-      const { scrollLeft, scrollWidth, clientWidth } = tableContainerRef.current;
-      setTableScrollPos({
-        left: scrollLeft,
-        max: Math.max(0, scrollWidth - clientWidth),
-      });
-    }
-  };
+  const handleTableScrollUpdate = React.useCallback(() => {
+    const el = tableContainerRef.current;
+    if (!el) return;
+    const max = Math.max(0, Math.round(el.scrollWidth - el.clientWidth));
+    const left = Math.min(max, Math.max(0, Math.round(el.scrollLeft)));
+    setTableScrollPos((prev) => (prev.left === left && prev.max === max ? prev : { left, max }));
+  }, []);
 
   const handleScrollTable = (direction: 'left' | 'right') => {
-    if (tableContainerRef.current) {
-      const scrollAmount = 350;
-      tableContainerRef.current.scrollBy({
-        left: direction === 'left' ? -scrollAmount : scrollAmount,
-        behavior: 'smooth',
-      });
-    }
+    const el = tableContainerRef.current;
+    if (!el) return;
+    const scrollAmount = 350;
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    const targetLeft = Math.min(
+      max,
+      Math.max(0, el.scrollLeft + (direction === 'left' ? -scrollAmount : scrollAmount))
+    );
+    el.scrollTo({
+      left: targetLeft,
+      behavior: 'smooth',
+    });
   };
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = Number(e.target.value);
-    if (tableContainerRef.current && tableScrollPos.max > 0) {
-      const newLeft = (val / 100) * tableScrollPos.max;
-      tableContainerRef.current.scrollLeft = newLeft;
+    const el = tableContainerRef.current;
+    if (!el) return;
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (max > 0) {
+      const newLeft = Math.round((val / 100) * max);
+      el.scrollLeft = newLeft;
+      setTableScrollPos({ left: newLeft, max });
     }
   };
 
   useEffect(() => {
-    handleTableScrollUpdate();
+    const el = tableContainerRef.current;
+    if (!el) return;
+
+    const rafId = requestAnimationFrame(handleTableScrollUpdate);
     window.addEventListener('resize', handleTableScrollUpdate);
-    return () => window.removeEventListener('resize', handleTableScrollUpdate);
-  }, [orders, itemLines, indentsList, activeMainTab]);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        handleTableScrollUpdate();
+      });
+      observer.observe(el);
+      if (el.firstElementChild) {
+        observer.observe(el.firstElementChild);
+      }
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleTableScrollUpdate);
+      observer?.disconnect();
+    };
+  }, [
+    handleTableScrollUpdate,
+    orders,
+    itemLines,
+    indentsList,
+    activeMainTab,
+    loading,
+    itemViewMode,
+    columns,
+    indentStatusFilter,
+    statusFilter,
+    activeSiteId,
+    resizeMode,
+  ]);
 
   // Modals
   const [isNewPoModalOpen, setIsNewPoModalOpen] = useState(false);
@@ -364,6 +408,18 @@ export default function PurchaseOrdersPage() {
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState(false);
   const [isViewDetailsOpen, setIsViewDetailsOpen] = useState(false);
   const [activeViewPo, setActiveViewPo] = useState<PurchaseOrder | null>(null);
+  const [isEmailPoModalOpen, setIsEmailPoModalOpen] = useState(false);
+  const [emailPoTarget, setEmailPoTarget] = useState<PurchaseOrder | null>(null);
+  const [loadingEmailDraft, setLoadingEmailDraft] = useState(false);
+  const [sendingPoEmail, setSendingPoEmail] = useState(false);
+  const [emailPoForm, setEmailPoForm] = useState({
+    to: '',
+    subject: '',
+    body: '',
+    vendorName: '',
+    vendorCode: '',
+    vendorMasterEmail: '',
+  });
   const [editingSpecialInstructions, setEditingSpecialInstructions] = useState(false);
   const [specialInstructionsDraft, setSpecialInstructionsDraft] = useState('');
   const [specialInstructionsMap, setSpecialInstructionsMap] = useState<Record<string, string[]>>({});
@@ -710,6 +766,10 @@ export default function PurchaseOrdersPage() {
         params.append('sort_dir', sortDirection);
       }
 
+      if (debouncedSearchQuery.trim()) {
+        params.append('q', debouncedSearchQuery.trim());
+      }
+
       // Column filters
       Object.entries(columnSearch).forEach(([key, val]) => {
         if (val && val.trim()) {
@@ -745,6 +805,13 @@ export default function PurchaseOrdersPage() {
       }
       if (activeSiteId && activeSiteId !== 'ALL') {
         params.append('site_id', activeSiteId);
+      }
+      if (debouncedSearchQuery.trim()) {
+        params.append('q', debouncedSearchQuery.trim());
+      }
+      if (indentSortDir) {
+        params.append('sort_by', 'start_date');
+        params.append('sort_dir', indentSortDir);
       }
       const res = await fetch(`/api/v1/purchase-indents?${params.toString()}`);
       if (res.ok) {
@@ -783,12 +850,92 @@ export default function PurchaseOrdersPage() {
   }, [isSubSiteOnly, activeMainTab]);
 
   useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
     if (activeMainTab === 'PO' && !isSubSiteOnly) {
       fetchOrders();
     } else {
       fetchIndents();
     }
-  }, [activeMainTab, isSubSiteOnly, statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId, indentStatusFilter]);
+  }, [activeMainTab, isSubSiteOnly, statusFilter, itemViewMode, sortColumn, sortDirection, columnSearch, activeSiteId, indentStatusFilter, debouncedSearchQuery, indentSortDir]);
+
+  const handleOpenEmailPoModal = async (po: PurchaseOrder) => {
+    setEmailPoTarget(po);
+    setIsEmailPoModalOpen(true);
+    setLoadingEmailDraft(true);
+
+    const matchedMasterVendor = vendors.find((v) => v.id === (po.vendor_id || po.vendor?.id));
+    const fallbackEmail = extractVendorEmail(matchedMasterVendor?.email || (po.vendor as any)?.email);
+    const fallbackDraft = buildPoEmailDraft(po as any, fallbackEmail);
+
+    setEmailPoForm({
+      to: fallbackDraft.to,
+      subject: fallbackDraft.subject,
+      body: fallbackDraft.text,
+      vendorName: po.vendor?.name || matchedMasterVendor?.name || '',
+      vendorCode: po.vendor?.code || matchedMasterVendor?.code || '',
+      vendorMasterEmail: fallbackEmail,
+    });
+
+    try {
+      const res = await fetch(`/api/v1/purchase-orders/${po.id}/send-email`);
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.data) {
+        setEmailPoForm({
+          to: json.data.to || fallbackDraft.to,
+          subject: json.data.subject || fallbackDraft.subject,
+          body: json.data.text || fallbackDraft.text,
+          vendorName: json.data.vendor_name || fallbackDraft.vendor_name,
+          vendorCode: json.data.vendor_code || fallbackDraft.vendor_code,
+          vendorMasterEmail: json.data.vendor_master_email || fallbackEmail,
+        });
+      }
+    } catch {
+      // keep fallback draft populated from Vendor Master state
+    } finally {
+      setLoadingEmailDraft(false);
+    }
+  };
+
+  const handleSendPoEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailPoTarget) return;
+    setSendingPoEmail(true);
+    try {
+      const res = await fetch(`/api/v1/purchase-orders/${emailPoTarget.id}/send-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: emailPoForm.to,
+          subject: emailPoForm.subject,
+          body: emailPoForm.body,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error?.message || 'Failed to prepare PO email');
+      }
+      if (json.data?.mode === 'MAILTO' && json.data?.mailto_url) {
+        window.location.href = json.data.mailto_url;
+      }
+      showNotification(json.message || `Email prepared for ${emailPoForm.to}`);
+      setIsEmailPoModalOpen(false);
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to send PO email', 'error');
+    } finally {
+      setSendingPoEmail(false);
+    }
+  };
 
   const handleConvertToPo = async (indentId: string) => {
     setConvertingIndentId(indentId);
@@ -851,7 +998,7 @@ export default function PurchaseOrdersPage() {
       if (!res.ok) {
         throw new Error(data.error?.message || 'Failed to approve indent');
       }
-      showNotification(data.message || 'Purchase Indent approved! Notification sent to HQ for PO creation.');
+      showNotification(data.message || 'Purchase Indent approved by HQ! Ready for Purchase Order creation.');
       if (viewingIndent?.id === indentId) {
         setViewingIndent(null);
       }
@@ -875,7 +1022,7 @@ export default function PurchaseOrdersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'REJECTED_WITHDRAWN',
-          remarks: reason ? `Rejected: ${reason}` : 'Rejected by Global Site',
+          remarks: reason ? `Rejected: ${reason}` : 'Rejected by HQ',
           site_id: (activeSiteId && activeSiteId !== 'ALL') ? activeSiteId : undefined,
         }),
       });
@@ -1012,6 +1159,10 @@ export default function PurchaseOrdersPage() {
       setSortColumn(key);
       setSortDirection('asc');
     }
+  };
+
+  const handleToggleIndentStartDateSort = () => {
+    setIndentSortDir((prev) => (prev === null ? 'asc' : prev === 'asc' ? 'desc' : null));
   };
 
   // Customize Table View Handlers
@@ -1558,10 +1709,10 @@ export default function PurchaseOrdersPage() {
             }`}
           >
             <span>{isSubSiteOnly ? 'Purchase Indents (PI)' : 'Indents'}</span>
-            {isCentralOrGlobalContext && indentStatusCounts.for_approval > 0 && (
+            {isHqContext && indentStatusCounts.for_approval > 0 && (
               <span
                 className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse"
-                title={`${indentStatusCounts.for_approval} indents awaiting Central / HQ Approval`}
+                title={`${indentStatusCounts.for_approval} indents awaiting HQ Approval`}
               >
                 {indentStatusCounts.for_approval}
               </span>
@@ -1620,6 +1771,42 @@ export default function PurchaseOrdersPage() {
         </div>
 
         {/* Right Toolbar Controls */}
+        <div className="flex items-center flex-wrap gap-3 text-xs">
+          {/* Global Order Tracking Search Bar (visible on all sites for PI & PO) */}
+          <div className="relative w-56 lg:w-64">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setDebouncedSearchQuery(searchQuery);
+                }
+              }}
+              placeholder={
+                activeMainTab === 'INDENTS'
+                  ? 'Search PI no, site, dept, item, PO...'
+                  : 'Search PO no, vendor, site, item...'
+              }
+              aria-label="Search Order Tracking"
+              className="w-full h-8 pl-7 pr-7 text-xs bg-white border border-slate-300 rounded text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
+            />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2.5 pointer-events-none" />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDebouncedSearchQuery('');
+                }}
+                title="Clear search"
+                className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
         {activeMainTab === 'INDENTS' ? (
           <div className="flex items-center flex-wrap gap-3 text-xs">
             {canWritePo ? (
@@ -1747,6 +1934,7 @@ export default function PurchaseOrdersPage() {
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Status Filter Pills */}
@@ -1760,7 +1948,7 @@ export default function PurchaseOrdersPage() {
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <span>{Math.max(0, indentStatusCounts.all - indentStatusCounts.issued)}</span>
+            <span>{indentStatusCounts.all}</span>
             <span>All Active</span>
           </button>
           <button
@@ -1928,8 +2116,8 @@ export default function PurchaseOrdersPage() {
           <button
             type="button"
             onClick={() => handleScrollTable('left')}
-            disabled={tableScrollPos.left <= 0}
-            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors"
+            disabled={tableScrollPos.max <= 0 || tableScrollPos.left <= 1}
+            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer disabled:cursor-default"
             title="Scroll table left"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1941,14 +2129,20 @@ export default function PurchaseOrdersPage() {
               type="range"
               min="0"
               max="100"
-              value={tableScrollPos.max > 0 ? Math.round((tableScrollPos.left / tableScrollPos.max) * 100) : 0}
+              value={
+                tableScrollPos.max > 0
+                  ? Math.min(100, Math.max(0, Math.round((tableScrollPos.left / tableScrollPos.max) * 100)))
+                  : 0
+              }
               onChange={handleSliderChange}
               disabled={tableScrollPos.max <= 0}
-              className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 disabled:opacity-40"
+              className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 disabled:opacity-40 disabled:cursor-default"
               title="Slide across columns"
             />
-            <span className="text-[11px] font-mono text-slate-500 w-9 text-right">
-              {tableScrollPos.max > 0 ? `${Math.round((tableScrollPos.left / tableScrollPos.max) * 100)}%` : '100%'}
+            <span className="text-[11px] font-mono text-slate-500 w-11 text-right">
+              {tableScrollPos.max > 0
+                ? `${Math.min(100, Math.max(0, Math.round((tableScrollPos.left / tableScrollPos.max) * 100)))}%`
+                : 'Fits'}
             </span>
           </div>
 
@@ -1956,8 +2150,8 @@ export default function PurchaseOrdersPage() {
           <button
             type="button"
             onClick={() => handleScrollTable('right')}
-            disabled={tableScrollPos.left >= tableScrollPos.max}
-            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors"
+            disabled={tableScrollPos.max <= 0 || tableScrollPos.left >= tableScrollPos.max - 1}
+            className="p-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer disabled:cursor-default"
             title="Scroll table right"
           >
             <ChevronRight className="w-4 h-4" />
@@ -1971,7 +2165,7 @@ export default function PurchaseOrdersPage() {
         onScroll={handleTableScrollUpdate}
         className="flex-1 px-6 py-4 overflow-x-auto table-scrollbar"
       >
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden min-w-[1200px]">
+        <div className="bg-white border border-slate-200 rounded-lg shadow-sm min-w-full w-max">
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-600" />
@@ -1980,8 +2174,12 @@ export default function PurchaseOrdersPage() {
               </span>
             </div>
           ) : activeMainTab === 'INDENTS' ? (() => {
-            const displayedIndents = indentStatusFilter === 'ALL'
-              ? indentsList.filter((ind) => ind.status !== 'ISSUED' && !ind.linked_po_id)
+            const displayedIndents = indentSortDir
+              ? [...indentsList].sort((a, b) => {
+                  const ta = new Date(a.start_date || a.startDate || 0).getTime();
+                  const tb = new Date(b.start_date || b.startDate || 0).getTime();
+                  return indentSortDir === 'asc' ? ta - tb : tb - ta;
+                })
               : indentsList;
 
             return displayedIndents.length === 0 ? (
@@ -1989,10 +2187,10 @@ export default function PurchaseOrdersPage() {
                 <div className="w-20 h-20 mb-3 flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-100 shadow-inner">
                   <FileText className="w-10 h-10 text-slate-300" />
                 </div>
-                <h3 className="text-sm font-semibold text-slate-700">No active purchase indents</h3>
+                <h3 className="text-sm font-semibold text-slate-700">No purchase indents found</h3>
                 <p className="text-xs text-slate-400 mt-1 max-w-sm">
                   {indentStatusFilter === 'ALL'
-                    ? 'All approved indents have been moved to Purchase Orders. Indents waiting for action will appear here.'
+                    ? 'No purchase indents have been raised for this view yet.'
                     : 'No indents match this status filter.'}
                 </p>
                 <Link
@@ -2006,12 +2204,34 @@ export default function PurchaseOrdersPage() {
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none whitespace-nowrap">
                     <th className="px-3.5 py-3 border-r border-slate-200 sticky left-0 z-20 bg-slate-50 shadow-[1px_0_0_0_#e2e8f0]">Indent Number</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Site (Plant Unit)</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Linked PO</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Type</th>
-                    <th className="px-3.5 py-3 border-r border-slate-200">Start Date</th>
+                    <th className="px-3.5 py-3 border-r border-slate-200 hover:bg-slate-100 transition-colors group">
+                      <button
+                        type="button"
+                        onClick={handleToggleIndentStartDateSort}
+                        title={
+                          indentSortDir === 'asc'
+                            ? 'Sorted by Start Date: Oldest first (click for Newest first)'
+                            : indentSortDir === 'desc'
+                            ? 'Sorted by Start Date: Newest first (click to reset)'
+                            : 'Sort by Start Date'
+                        }
+                        className="flex items-center justify-between gap-1.5 w-full text-left cursor-pointer hover:text-slate-900"
+                      >
+                        <span>Start Date</span>
+                        {indentSortDir === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        ) : indentSortDir === 'desc' ? (
+                          <ArrowDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-50 group-hover:opacity-100 shrink-0" />
+                        )}
+                      </button>
+                    </th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Expected Delivery Date</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Department</th>
                     <th className="px-3.5 py-3 border-r border-slate-200">Sales Order</th>
@@ -2118,7 +2338,7 @@ export default function PurchaseOrdersPage() {
                             <span>View</span>
                           </button>
                           {ind.status === 'FOR_APPROVAL' && (
-                            isCentralOrGlobalContext ? (
+                            isHqContext ? (
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
@@ -2142,9 +2362,9 @@ export default function PurchaseOrdersPage() {
                             ) : (
                               <span
                                 className="px-2 py-1 bg-amber-50 text-amber-700 rounded border border-amber-200 text-[11px] font-medium"
-                                title="Sub Sites cannot approve or reject. Awaiting Global HQ approval."
+                                title="Only HQ can approve or reject Purchase Indents"
                               >
-                                Awaiting Global Approval
+                                Awaiting HQ Approval
                               </span>
                             )
                           )}
@@ -2225,7 +2445,7 @@ export default function PurchaseOrdersPage() {
             /* ITEM VIEW TABLE (Flattened line items) */
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none whitespace-nowrap">
                   <th className="px-3.5 py-3 border-r border-slate-200">PO Number</th>
                   <th className="px-3.5 py-3 border-r border-slate-200">Vendor</th>
                   <th className="px-3.5 py-3 border-r border-slate-200">Item Details</th>
@@ -2276,7 +2496,7 @@ export default function PurchaseOrdersPage() {
             /* HEADER VIEW TABLE (Reference: media_1789984944803.png) */
             <table className={`w-full text-left border-collapse text-xs ${resizeMode ? 'table-fixed' : ''}`}>
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold select-none whitespace-nowrap">
                   {/* Checkbox (Sticky Left) */}
                   <th className="w-10 px-3 py-3 text-center border-r border-slate-200 sticky left-0 z-20 bg-slate-50 shadow-[1px_0_0_0_#e2e8f0]">
                     <input
@@ -2471,6 +2691,20 @@ export default function PurchaseOrdersPage() {
                             className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Email PO to Vendor */}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEmailPoModal(po)}
+                            title={
+                              extractVendorEmail((po.vendor as any)?.email)
+                                ? `Send PO via Email to ${extractVendorEmail((po.vendor as any)?.email)}`
+                                : 'Send PO via Email (Vendor Master)'
+                            }
+                            className="p-1 rounded text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
                           </button>
 
                           {/* Inward Request (Open Inward Request Page with Associated PO) */}
@@ -3889,6 +4123,19 @@ export default function PurchaseOrdersPage() {
                   </button>
                 )}
                 <button
+                  type="button"
+                  onClick={() => handleOpenEmailPoModal(activeViewPo)}
+                  title={
+                    extractVendorEmail((activeViewPo.vendor as any)?.email)
+                      ? `Send PO via Email to ${extractVendorEmail((activeViewPo.vendor as any)?.email)}`
+                      : 'Send PO via Email to Vendor'
+                  }
+                  className="p-1.5 border border-emerald-300 rounded text-emerald-700 bg-emerald-50 hover:bg-emerald-100 flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 cursor-pointer transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-emerald-600" />
+                  <span>Email PO</span>
+                </button>
+                <button
                   onClick={() => window.print()}
                   title="Print PO"
                   className="p-1.5 border border-slate-300 rounded text-slate-600 hover:bg-slate-50 flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 bg-white"
@@ -3904,12 +4151,14 @@ export default function PurchaseOrdersPage() {
 
             {/* Official PO Document Body */}
             <div className="flex-1 overflow-y-auto px-8 py-6 space-y-4 text-xs text-slate-900 bg-white po-print-body">
+              {/* Letterhead + Metadata + Parties (keep intact on A4) */}
+              <div className="space-y-3 po-print-avoid-break">
               {/* Letterhead */}
               <div className="flex items-center gap-4 pb-2">
                 <img
                   src="/dev-group-logo.png"
                   alt="Dev Group Dhanbad"
-                  className="w-16 h-16 object-contain shrink-0"
+                  className="w-24 h-24 object-contain shrink-0"
                 />
                 <div className="flex-1 text-center">
                   <h1 className="text-xl font-extrabold tracking-wide text-[#9B1C1C]">
@@ -3925,12 +4174,12 @@ export default function PurchaseOrdersPage() {
               </div>
 
               {/* Blue Rule + PURCHASE ORDER + GSTIN */}
-              <div className="border-t-2 border-[#3B82F6] pt-1.5 flex items-center justify-between">
-                <div className="w-36" />
-                <span className="text-base font-extrabold tracking-wider text-[#9B1C1C]">
+              <div className="border-t-2 border-[#3B82F6] pt-1.5 grid grid-cols-[1fr_auto_1fr] items-center">
+                <div />
+                <span className="text-base font-extrabold tracking-wider text-[#9B1C1C] text-center">
                   PURCHASE ORDER
                 </span>
-                <span className="text-[11px] font-bold text-[#1D4ED8]">
+                <span className="text-[11px] font-bold text-[#1D4ED8] text-right">
                   GSTIN No. -20AAECB2652A2ZK
                 </span>
               </div>
@@ -3999,19 +4248,20 @@ export default function PurchaseOrdersPage() {
                   </div>
                 </div>
               </div>
+              </div>
 
               {/* 8-Column PO Items Table */}
-              <table className="w-full border border-slate-700 border-collapse text-[11px]">
+              <table className="w-full border border-slate-700 border-collapse text-[11px] po-print-table">
                 <thead>
                   <tr className="border-b border-slate-700 bg-slate-50 font-bold text-slate-900 text-center">
-                    <th className="p-2 border-r border-slate-700 w-10">S.No.</th>
-                    <th className="p-2 border-r border-slate-700 text-left">Description</th>
-                    <th className="p-2 border-r border-slate-700">Item Code</th>
-                    <th className="p-2 border-r border-slate-700">Quantity</th>
-                    <th className="p-2 border-r border-slate-700">Price (Unit)</th>
-                    <th className="p-2 border-r border-slate-700 text-right">Total Price</th>
-                    <th className="p-2 border-r border-slate-700">Discount</th>
-                    <th className="p-2 text-right">AMOUNT</th>
+                    <th className="p-2 border-r border-slate-700 w-[5%]">S.No.</th>
+                    <th className="p-2 border-r border-slate-700 text-left w-[26%]">Description</th>
+                    <th className="p-2 border-r border-slate-700 w-[12%]">Item Code</th>
+                    <th className="p-2 border-r border-slate-700 w-[11%]">Quantity</th>
+                    <th className="p-2 border-r border-slate-700 w-[14%]">Price (Unit)</th>
+                    <th className="p-2 border-r border-slate-700 text-right w-[12%]">Total Price</th>
+                    <th className="p-2 border-r border-slate-700 w-[7%]">Discount</th>
+                    <th className="p-2 text-right w-[13%]">AMOUNT</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4064,7 +4314,8 @@ export default function PurchaseOrdersPage() {
                 </tbody>
               </table>
 
-              {/* Tax Breakdown & Grand Total */}
+              {/* Tax Breakdown & Grand Total + Amount in Words */}
+              <div className="space-y-3 po-print-avoid-break">
               {(() => {
                 const taxable = Number((activeViewPo.item_value || 0) - (activeViewPo.discount || 0));
                 const halfTax = Number(activeViewPo.tax_value || 0) / 2;
@@ -4094,13 +4345,14 @@ export default function PurchaseOrdersPage() {
               })()}
 
               {/* Amount in Words */}
-              <div className="border border-slate-400 rounded px-3 py-2 flex items-center justify-between text-[11px]">
-                <span className="text-slate-600">Amount in words:</span>
-                <span className="font-bold text-slate-900">{numberToIndianWords(activeViewPo.po_total)}</span>
+              <div className="border border-slate-400 rounded px-3 py-2 flex items-center justify-between gap-4 text-[11px]">
+                <span className="text-slate-600 shrink-0">Amount in words:</span>
+                <span className="font-bold text-slate-900 text-right">{numberToIndianWords(activeViewPo.po_total)}</span>
+              </div>
               </div>
 
               {/* Terms & Special Instructions */}
-              <div className="space-y-2 pt-1 text-[11px]">
+              <div className="space-y-2 pt-1 text-[11px] po-print-avoid-break">
                 <div className="font-bold text-slate-900 uppercase">PURCHASE ORDER TERMS</div>
                 <div className="grid grid-cols-[130px_1fr] gap-y-0.5">
                   <span className="font-bold">FREIGHT</span>
@@ -4186,7 +4438,8 @@ export default function PurchaseOrdersPage() {
               </div>
 
               {/* Signatory & Footer */}
-              <div className="pt-8 grid grid-cols-3 items-end text-[11px]">
+              <div className="space-y-2 po-print-avoid-break">
+              <div className="pt-8 grid grid-cols-3 items-end text-[11px] po-print-signatory">
                 <div>
                   <div className="text-slate-500">Created By</div>
                   <div className="font-bold text-slate-900 mt-0.5">{activeViewPo.created_by || 'Admin'}</div>
@@ -4209,6 +4462,7 @@ export default function PurchaseOrdersPage() {
                   <span>☎ Appa Rao- 9770473660</span>
                 </div>
               </div>
+              </div>
             </div>
 
             <div className="px-6 py-3 border-t border-slate-200 flex justify-end gap-2 no-print bg-slate-50">
@@ -4227,6 +4481,129 @@ export default function PurchaseOrdersPage() {
                 Close Preview
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ========================================================================= */}
+      {/* SEND PO VIA EMAIL TO VENDOR MODAL                                         */}
+      {/* ========================================================================= */}
+      {isEmailPoModalOpen && emailPoTarget && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden">
+            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                  <Mail className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Send Purchase Order via Email ({emailPoTarget.po_number})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Vendor: <span className="font-semibold text-slate-700">{emailPoForm.vendorName || emailPoTarget.vendor?.name}</span>
+                    {emailPoForm.vendorCode ? ` (${emailPoForm.vendorCode})` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEmailPoModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendPoEmail} className="p-6 space-y-4 text-xs">
+              {loadingEmailDraft ? (
+                <div className="py-10 text-center text-slate-500">
+                  Fetching vendor email from Vendor Master and preparing PO...
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="font-bold text-slate-700">
+                        Vendor Email (To) <span className="text-rose-500">*</span>
+                      </label>
+                      {emailPoForm.vendorMasterEmail ? (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Fetched from Vendor Master
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                          No email saved in Vendor Master — enter manually
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="email"
+                      required
+                      value={emailPoForm.to}
+                      onChange={(e) => setEmailPoForm((prev) => ({ ...prev, to: e.target.value }))}
+                      placeholder="vendor@example.com"
+                      className="w-full h-9 px-3 border border-slate-300 rounded text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Subject *</label>
+                    <input
+                      type="text"
+                      required
+                      value={emailPoForm.subject}
+                      onChange={(e) => setEmailPoForm((prev) => ({ ...prev, subject: e.target.value }))}
+                      className="w-full h-9 px-3 border border-slate-300 rounded text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Message Body *</label>
+                    <textarea
+                      rows={10}
+                      required
+                      value={emailPoForm.body}
+                      onChange={(e) => setEmailPoForm((prev) => ({ ...prev, body: e.target.value }))}
+                      className="w-full p-3 border border-slate-300 rounded font-mono text-[11px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(emailPoForm.body);
+                        showNotification('PO email body copied to clipboard');
+                      }}
+                      className="px-3 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Body</span>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsEmailPoModalOpen(false)}
+                        className="px-4 py-2 border border-slate-300 text-slate-700 rounded font-semibold hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={sendingPoEmail}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded font-bold inline-flex items-center gap-1.5 shadow-sm"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{sendingPoEmail ? 'Preparing...' : 'Send Email'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </form>
           </div>
         </div>,
         document.body
@@ -4407,7 +4784,7 @@ export default function PurchaseOrdersPage() {
             {/* Modal Actions */}
             <div className="flex items-center justify-between border-t border-slate-200 pt-3">
               <div className="flex items-center gap-2">
-                {isCentralOrGlobalContext ? (
+                {isHqContext ? (
                   <>
                     {viewingIndent.status === 'FOR_APPROVAL' && (
                       <>
@@ -4429,7 +4806,7 @@ export default function PurchaseOrdersPage() {
                         </button>
                       </>
                     )}
-                    {isHqContext && !viewingIndent.linked_po_id && viewingIndent.status === 'APPROVED' && (
+                    {!viewingIndent.linked_po_id && viewingIndent.status === 'APPROVED' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -4448,10 +4825,10 @@ export default function PurchaseOrdersPage() {
                     <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
                     <span>
                       {viewingIndent.status === 'FOR_APPROVAL'
-                        ? 'Awaiting Global HQ Approval & PO Creation'
+                        ? 'Awaiting HQ Approval & PO Creation'
                         : viewingIndent.status === 'APPROVED'
-                        ? 'Approved — Awaiting Global HQ to issue Purchase Order'
-                        : 'Indent status managed by Global HQ'}
+                        ? 'Approved — Awaiting HQ to issue Purchase Order'
+                        : 'Indent status managed by HQ'}
                     </span>
                   </div>
                 )}

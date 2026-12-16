@@ -665,16 +665,42 @@ export async function POST(request: NextRequest) {
         const centralCount = Number(centralCountRows[0]?.cnt ?? 0);
         const isCentralWh = targetWh.org_role === 'CENTRAL' || targetWh.site_type === 'CENTRAL';
         if (centralCount > 0 && !isCentralWh) {
-          return NextResponse.json(
-            {
-              error: {
-                code: 'CENTRAL_RECEIPT_ONLY',
-                message:
-                  'All vendor and direct inward receipts must be received at the Central Warehouse. Site warehouses receive inward stock only from Central Warehouse.',
+          let isValidCentralTransfer = false;
+          if (mrn_type === 'CENTRAL_TRANSFER' && src_warehouse_id) {
+            const srcWh = await prisma.warehouse.findUnique({
+              where: { id: src_warehouse_id },
+              include: { site: true },
+            });
+            const srcIsCentral = Boolean(
+              srcWh &&
+                !srcWh.isDeleted &&
+                (srcWh.orgRole === 'CENTRAL' || (srcWh.site as any)?.siteType === 'CENTRAL')
+            );
+            if (srcIsCentral && sales_order) {
+              const approvedDispatch = await prisma.inventoryTransaction.findFirst({
+                where: {
+                  direction: 'OUTWARD',
+                  grnNo: String(sales_order),
+                  srcWarehouseId: src_warehouse_id,
+                  status: 'APPROVED',
+                },
+                select: { id: true },
+              });
+              isValidCentralTransfer = Boolean(approvedDispatch);
+            }
+          }
+          if (!isValidCentralTransfer) {
+            return NextResponse.json(
+              {
+                error: {
+                  code: 'CENTRAL_RECEIPT_ONLY',
+                  message:
+                    'All vendor and direct inward receipts must be received at the Central Warehouse. Site warehouses receive inward stock only from an approved Central Warehouse dispatch.',
+                },
               },
-            },
-            { status: 403 }
-          );
+              { status: 403 }
+            );
+          }
         }
       }
     }

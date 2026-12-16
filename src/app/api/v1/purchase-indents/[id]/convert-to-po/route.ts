@@ -52,7 +52,7 @@ export async function POST(
 
     if (indent.status === 'FOR_APPROVAL' || indent.status === 'REJECTED_WITHDRAWN') {
       return NextResponse.json(
-        { error: { code: 'INDENT_NOT_APPROVED', message: 'Indent must be approved by Central Warehouse before HQ can create a Purchase Order.' } },
+        { error: { code: 'INDENT_NOT_APPROVED', message: 'Indent must be approved by HQ before creating a Purchase Order.' } },
         { status: 400 }
       );
     }
