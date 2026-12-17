@@ -215,3 +215,60 @@ test('resolvePermissionContext does not restrict Admin even when AUTH_ENFORCE=fa
     process.env.AUTH_ENFORCE = saved;
   }
 });
+
+test('POST /api/v1/transactions refuses a site receipt above what Central dispatched, or a second receipt of the same dispatch', async () => {
+  const s = db.state;
+  const p: any = db.prisma;
+
+  s.txns.set('out-approved-2', {
+    id: 'out-approved-2',
+    direction: 'OUTWARD',
+    grnNo: 'MRN-3001',
+    srcWarehouseId: 'wh-cen',
+    destWarehouseId: 'wh-sub',
+    itemId: 'it-1',
+    qty: 5,
+    status: 'APPROVED',
+  });
+
+  p.$queryRaw = async (strings: TemplateStringsArray) => {
+    const sql = strings.join(' ');
+    if (sql.includes('SELECT w.id, w.org_role')) {
+      return [{ id: 'wh-sub', org_role: 'SUB_WAREHOUSE', is_stock_holding: true, site_type: 'SUB_SITE' }];
+    }
+    if (sql.includes('SELECT COUNT(*) as cnt')) return [{ cnt: 1 }];
+    return [];
+  };
+
+  const receive = (qty: number, itemId = 'it-1') =>
+    createTxn(
+      new NextRequest('http://localhost/api/v1/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction: 'INWARD',
+          mrn_type: 'CENTRAL_TRANSFER',
+          partner_name: 'Central Depot',
+          sales_order: 'MRN-3001',
+          src_warehouse_id: 'wh-cen',
+          dest_warehouse_id: 'wh-sub',
+          item_id: itemId,
+          qty,
+        }),
+      })
+    );
+
+  const tooMuch = await receive(1000);
+  assert.equal(tooMuch.status, 400);
+  assert.equal((await tooMuch.json()).error.code, 'RECEIPT_EXCEEDS_DISPATCH');
+
+  const wrongItem = await receive(1, 'it-other');
+  assert.equal(wrongItem.status, 400);
+
+  const first = await receive(5);
+  assert.equal(first.status, 200);
+
+  const again = await receive(5);
+  assert.equal(again.status, 400);
+  assert.equal((await again.json()).error.code, 'RECEIPT_EXCEEDS_DISPATCH');
+});

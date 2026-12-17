@@ -298,6 +298,50 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * Check a site's receipt against the approved Central dispatch it points to.
+ * Receipts already booked for that dispatch (the automatic one included) count
+ * towards the dispatched quantity, unless they were withdrawn or rejected.
+ */
+async function checkCentralDispatchReceipt(
+  dispatch: { id: string; itemId: string | null; qty: number; destWarehouseId: string | null },
+  receipt: { grnNo: string; srcWarehouseId: string; destWarehouseId: string; lines: Array<{ itemId: string; qty: number }> }
+): Promise<NextResponse | null> {
+  const refuse = (code: string, message: string) =>
+    NextResponse.json({ error: { code, message } }, { status: 400 });
+
+  if (dispatch.destWarehouseId && dispatch.destWarehouseId !== receipt.destWarehouseId) {
+    return refuse('DISPATCH_MISMATCH', `Dispatch ${receipt.grnNo} was sent to a different warehouse.`);
+  }
+  const newQty = receipt.lines.reduce((sum, l) => sum + (Number.isFinite(l.qty) ? l.qty : 0), 0);
+  if (receipt.lines.some((l) => dispatch.itemId && l.itemId !== dispatch.itemId)) {
+    return refuse('DISPATCH_MISMATCH', `Dispatch ${receipt.grnNo} does not contain this item.`);
+  }
+
+  const earlier = await prisma.inventoryTransaction.findMany({
+    where: {
+      direction: 'INWARD',
+      salesOrder: receipt.grnNo,
+      srcWarehouseId: receipt.srcWarehouseId,
+      ...(dispatch.itemId ? { itemId: dispatch.itemId } : {}),
+    },
+    select: { qty: true, status: true },
+  });
+  const alreadyBooked = earlier
+    .filter((t) => !['WITHDRAWN', 'REJECTED', 'REJECTED_WITHDRAWN', 'CANCELLED'].includes(String(t.status)))
+    .reduce((sum, t) => sum + Number(t.qty || 0), 0);
+  const remaining = Number(dispatch.qty || 0) - alreadyBooked;
+  if (newQty > remaining + RECEIPT_EPSILON) {
+    return refuse(
+      'RECEIPT_EXCEEDS_DISPATCH',
+      remaining <= RECEIPT_EPSILON
+        ? `Dispatch ${receipt.grnNo} has already been fully received (${alreadyBooked} of ${dispatch.qty}).`
+        : `Cannot receive ${newQty}: only ${remaining} of dispatch ${receipt.grnNo} (${dispatch.qty} sent) is left to receive.`
+    );
+  }
+  return null;
+}
+
 /** Small tolerance for rounding on decimal quantities. */
 const RECEIPT_EPSILON = 1e-6;
 
@@ -684,9 +728,23 @@ export async function POST(request: NextRequest) {
                   srcWarehouseId: src_warehouse_id,
                   status: 'APPROVED',
                 },
-                select: { id: true },
+                select: { id: true, itemId: true, qty: true, destWarehouseId: true },
               });
-              isValidCentralTransfer = Boolean(approvedDispatch);
+              if (approvedDispatch) {
+                // A site may only receive what Central actually sent: same item, same
+                // destination, and in total no more than the dispatched quantity.
+                const receiptError = await checkCentralDispatchReceipt(approvedDispatch, {
+                  grnNo: String(sales_order),
+                  srcWarehouseId: src_warehouse_id,
+                  destWarehouseId: dest_warehouse_id,
+                  lines:
+                    Array.isArray(body.items) && body.items.length > 0
+                      ? body.items.map((it: any) => ({ itemId: it.item_id || it.itemId, qty: parseFloat(it.qty) }))
+                      : [{ itemId: item_id, qty: parseFloat(qty) }],
+                });
+                if (receiptError) return receiptError;
+                isValidCentralTransfer = true;
+              }
             }
           }
           if (!isValidCentralTransfer) {

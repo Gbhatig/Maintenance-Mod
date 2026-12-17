@@ -7,6 +7,7 @@ import {
   assertRoutePermission,
   requireRole,
   resolvePermissionContext,
+  getRequestUser,
 } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 import { recordAuditLog } from '@/lib/audit-log';
@@ -149,12 +150,16 @@ export async function POST(
       }
     }
 
-    await recordAuditLog(prisma, {
+    // audit_log.actor_id must be a users.id (it was given the person's name, so the
+    // entry was silently refused by the foreign key). Without a signed-in user, skip it.
+    const signedInUser = getRequestUser(request);
+    if (signedInUser?.id) await recordAuditLog(prisma, {
       entityName: 'INVENTORY_TRANSACTION',
       entityId: txn.id,
       action: 'TRANSACTION_REJECTED',
-      actorId: actor,
+      actorId: signedInUser.id,
       diff: {
+        actorName: actor,
         grnNo: txn.grnNo,
         direction: txn.direction,
         siteId: siteIdForPerm || null,

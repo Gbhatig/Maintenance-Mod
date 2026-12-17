@@ -65,13 +65,35 @@ export async function POST(
             ...(found.srcWarehouseId ? { srcWarehouseId: found.srcWarehouseId } : {}),
             ...(found.itemId ? { itemId: found.itemId } : {}),
           },
-          select: { status: true },
+          select: { status: true, qty: true },
         });
         if (dispatches.length === 0 || dispatches.some((d) => d.status !== 'APPROVED')) {
           throw new ApprovalError(400, {
             error: {
               code: 'DISPATCH_NOT_APPROVED',
               message: `Central has not approved dispatch ${found.salesOrder} yet, so this receipt cannot be accepted.`,
+            },
+          });
+        }
+
+        // Never accept more in total than Central dispatched (defence in depth).
+        const sent = dispatches.reduce((sum, d) => sum + Number(d.qty || 0), 0);
+        const accepted = await tx.inventoryTransaction.findMany({
+          where: {
+            direction: 'INWARD',
+            salesOrder: found.salesOrder,
+            status: 'APPROVED',
+            ...(found.srcWarehouseId ? { srcWarehouseId: found.srcWarehouseId } : {}),
+            ...(found.itemId ? { itemId: found.itemId } : {}),
+          },
+          select: { qty: true },
+        });
+        const acceptedQty = accepted.reduce((sum, t) => sum + Number(t.qty || 0), 0);
+        if (acceptedQty + Number(found.qty || 0) > sent + 1e-6) {
+          throw new ApprovalError(400, {
+            error: {
+              code: 'RECEIPT_EXCEEDS_DISPATCH',
+              message: `Dispatch ${found.salesOrder} sent ${sent}; ${acceptedQty} already received, so ${found.qty} more cannot be accepted.`,
             },
           });
         }

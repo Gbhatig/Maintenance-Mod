@@ -410,7 +410,8 @@ model AuditLog {
   entityId   String   @map("entity_id")
   action     String
   actorId    String   @map("actor_id")
-  diff       String?  @default("{}")
+  /// JSON text. Long enough for sign-in details (sites, browser); VARCHAR(191) silently dropped them.
+  diff       String?  @db.Text
   createdAt  DateTime @default(now()) @map("created_at")
 
   actor      User     @relation(fields: [actorId], references: [id])

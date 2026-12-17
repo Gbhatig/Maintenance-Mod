@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { apiErrorResponse } from '@/lib/api-error';
 import { withoutSecrets } from '@/lib/sanitize';
 import { findCallerSite, getCallerSites } from '@/lib/caller-sites';
+import { requireRole } from '@/lib/request-user';
 import { parseAuditJson, type AuditSource, type UnifiedAuditEvent } from '@/lib/audit-log';
 
 function parseDateParam(raw: string | null, endOfDay = false): Date | null {
@@ -25,6 +26,11 @@ function clampInt(raw: string | null, fallback: number, min: number, max: number
 
 export async function GET(request: NextRequest) {
   try {
+    // Audit logs include who signed in, from which IP and device. Shop-floor Operators
+    // (read-only) cannot see them; other roles see only their own sites (below).
+    const denied = requireRole(request, ['Admin', 'Manager', 'Supervisor', 'Storekeeper']);
+    if (denied) return denied;
+
     const { searchParams } = new URL(request.url);
     const requestedSiteId = searchParams.get('site_id');
     const sourceFilter = (searchParams.get('source') || 'ALL').toUpperCase() as 'ALL' | AuditSource;

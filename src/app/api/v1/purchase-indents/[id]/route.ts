@@ -266,6 +266,33 @@ export async function PATCH(
       );
     }
 
+    // This route can only REJECT an indent. Approval goes through /approve (which checks
+    // the approver and notifies HQ); later statuses are set by PO creation and receipts.
+    if (status) {
+      if (status !== 'REJECTED_WITHDRAWN') {
+        return NextResponse.json(
+          {
+            error: {
+              code: 'INVALID_STATUS_CHANGE',
+              message: `Status cannot be set to ${status} here. Use Approve to approve an indent; later statuses follow the Purchase Order.`,
+            },
+          },
+          { status: 400 }
+        );
+      }
+      if (indent.status !== 'FOR_APPROVAL' && indent.status !== 'APPROVED') {
+        return NextResponse.json(
+          {
+            error: {
+              code: 'INVALID_STATUS_CHANGE',
+              message: `Indent ${indent.indentNumber} is ${indent.status} and can no longer be rejected.`,
+            },
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const updateData: any = {};
     if (status) updateData.status = status;
     if (approved_by) updateData.approvedBy = approved_by;

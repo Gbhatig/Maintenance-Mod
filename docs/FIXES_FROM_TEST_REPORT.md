@@ -47,3 +47,15 @@ This branch fixes what that testing found.
 - Live API tests through the full flow (85 checks, sign-in on): all pass.
 - Concurrency: 10 parallel dispatch approvals against limited stock give exactly the
   right number of successes and clean 400 refusals, 0 server errors; stock never goes negative.
+
+## Second round (after the audit log / HQ approval / site inward update)
+
+The new features were tested end to end (98 live checks, 118 unit tests). These problems were found and fixed:
+
+| # | Problem | Fix |
+|---|---|---|
+| 22 | A site could book its own receipt of **any** quantity against an approved Central dispatch, or receive the same dispatch twice. In testing, 30 dispatched bearings became 1,060 at the site. | A site receipt must match the dispatch's item and warehouse, and all receipts together cannot exceed the dispatched quantity. Approval checks this again. |
+| 23 | Every sign-in audit entry was lost: `audit_log.diff` was `VARCHAR(191)`, too short for the sign-in details. | `diff` is now `TEXT`. **Needs a schema update on deploy** (`npx prisma db push` or a migration). |
+| 24 | Every "MRN rejected" audit entry was lost: the person's name was saved as `actor_id` (must be a user id). | Logs the signed-in user's id; the name goes in the details. |
+| 25 | `PATCH /purchase-indents/:id` could set any status (e.g. APPROVED without the approval checks, or back to FOR_APPROVAL after a PO). | Only rejection (REJECTED_WITHDRAWN) is allowed there, and only before a PO exists. Approval uses `/approve`. |
+| 26 | Read-only Operators could open the audit log (sign-in IPs and devices). | Admin, Manager, Supervisor and Storekeeper only (still limited to their own sites). |
