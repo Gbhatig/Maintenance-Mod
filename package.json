@@ -10,18 +10,19 @@
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
     "user:set-password": "ts-node prisma/set-password.ts",
+    "user:seed-roles": "ts-node prisma/seed-role-credentials.ts",
     "test": "node -r ./tests/helpers/test-env.js -r ts-node/register/transpile-only --test \"tests/*.test.ts\""
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
   },
   "dependencies": {
-    "@prisma/client": "^5.19.0",
+    "@prisma/client": "5.22.0",
     "clsx": "^2.1.1",
     "es-abstract": "^1.23.3",
     "framer-motion": "^14.9.0",
     "lucide-react": "^0.439.0",
-    "next": "14.2.5",
+    "next": "^14.2.35",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "read-excel-file": "^9.3.23",
@@ -33,10 +34,10 @@
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "autoprefixer": "^10.4.19",
-    "eslint": "^8.57.0",
-    "eslint-config-next": "14.2.5",
+    "eslint": "^10.17.0",
+    "eslint-config-next": "^16.5.3",
     "postcss": "^8.4.39",
-    "prisma": "^5.22.0",
+    "prisma": "5.22.0",
     "tailwindcss": "^3.4.6",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.4"

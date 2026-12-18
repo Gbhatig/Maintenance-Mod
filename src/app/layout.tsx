@@ -1,8 +1,9 @@
-'use client';
+﻿'use client';
 
 import './globals.css';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   Building2,
   Users,
@@ -56,6 +57,8 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const pathname = usePathname();
+  const isLoginPage = pathname === '/login';
   const [isFormatModalOpen, setIsFormatModalOpen] = useState(false);
   const [formatting, setFormatting] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<'masters' | 'orderTracking' | 'inventory' | null>(null);
@@ -116,6 +119,7 @@ export default function RootLayout({
         <UserProvider>
           <SiteProvider>
             {/* TOP BRAND NAV BAR */}
+            {!isLoginPage && (
             <header className="bg-[#2E3A87] text-white shadow-md sticky top-0 z-40">
               <div className="w-full px-4 lg:px-6 h-14 flex items-center justify-between">
                 {/* Logo */}
@@ -149,7 +153,7 @@ export default function RootLayout({
               <nav className="bg-[#232d69] border-t border-white/10 relative z-30">
                 <div className="w-full px-4 lg:px-6 flex items-center text-xs font-semibold">
 
-                  {/* ─── INVENTORY / ERP DASHBOARD ─── */}
+                  {/* â”€â”€â”€ INVENTORY / ERP DASHBOARD â”€â”€â”€ */}
                   <Link
                     href="/"
                     onClick={closeAllDropdowns}
@@ -159,7 +163,7 @@ export default function RootLayout({
                     <span>Dashboard</span>
                   </Link>
 
-                  {/* ─── MASTERS DROPDOWN ─── */}
+                  {/* â”€â”€â”€ MASTERS DROPDOWN â”€â”€â”€ */}
                   <div ref={mastersRef} className="relative flex-shrink-0">
                     <button
                       type="button"
@@ -257,10 +261,10 @@ export default function RootLayout({
                     )}
                   </div>
 
-                  {/* ─── TOP-LEVEL NAV ITEMS ─── */}
+                  {/* â”€â”€â”€ TOP-LEVEL NAV ITEMS â”€â”€â”€ */}
                   <div className="flex items-center space-x-1 flex-1 min-w-0">
 
-                    {/* ─── ORDER TRACKING DROPDOWN ─── */}
+                    {/* â”€â”€â”€ ORDER TRACKING DROPDOWN â”€â”€â”€ */}
                     <div ref={orderTrackingRef} className="relative flex-shrink-0">
                       <button
                         type="button"
@@ -295,7 +299,7 @@ export default function RootLayout({
                     </div>
 
 
-                    {/* ─── INVENTORY DROPDOWN ─── */}
+                    {/* â”€â”€â”€ INVENTORY DROPDOWN â”€â”€â”€ */}
                     <div ref={inventoryRef} className="relative flex-shrink-0">
                       <button
                         type="button"
@@ -352,7 +356,7 @@ export default function RootLayout({
                       )}
                     </div>
 
-                    {/* ─── AUDIT LOGS LINK ─── */}
+                    {/* â”€â”€â”€ AUDIT LOGS LINK â”€â”€â”€ */}
                     <Link
                       href="/audit-logs"
                       onClick={closeAllDropdowns}
@@ -365,6 +369,7 @@ export default function RootLayout({
                 </div>
               </nav>
             </header>
+            )}
 
             {/* MAIN CONTENT AREA */}
             <main className="flex-1">{children}</main>
@@ -404,9 +409,11 @@ export default function RootLayout({
             )}
 
             {/* FOOTER */}
+            {!isLoginPage && (
             <footer className="bg-white border-t border-[#E0E3E8] py-3 text-center text-xs text-slate-400">
-              Manufacturing Module Masters Foundation v2.0 • Full Editability &amp; Formatting Enabled
+              Manufacturing Module Masters Foundation v2.0 â€¢ Full Editability &amp; Formatting Enabled
             </footer>
+            )}
             <GlobalModalResizer />
             <GlobalSearchableSelects />
           </SiteProvider>

@@ -21,10 +21,17 @@ export type PermissionCapability =
   | 'canBulkCsvImportExport';
 
 export type RoleTemplateCode =
+  | 'SUPER_ADMIN'
+  | 'ADMIN'
+  | 'PLANT_MANAGER'
+  | 'INVENTORY_HEAD'
+  | 'PRODUCTION_ENGINEER'
+  | 'QUALITY_INSPECTOR'
+  | 'MAINTENANCE_LEAD'
+  | 'OPERATOR'
   | 'PLANT_ADMIN'
   | 'PROCUREMENT_OFFICER'
   | 'STORE_KEEPER'
-  | 'PRODUCTION_ENGINEER'
   | 'MAINTENANCE_TECH'
   | 'AUDITOR_READONLY';
 
@@ -114,6 +121,111 @@ const readWriteGrant = (extra: Partial<ModulePermissionFlags> = {}) =>
   emptyPermissionFlags({ canAccess: true, canRead: true, canWrite: true, ...extra });
 
 export const ROLE_TEMPLATE_DEFINITIONS: RoleTemplateSpec[] = [
+  {
+    code: 'SUPER_ADMIN',
+    name: 'Super Administrator',
+    description: 'Global multi-site unrestricted access across all plants, masters, and IAM.',
+    grants: {
+      MASTERS_ITEMS: fullPermissionFlags(),
+      MASTERS_VENDORS: fullPermissionFlags(),
+      MASTERS_SITES: fullPermissionFlags(),
+      MASTERS_EMPLOYEES: fullPermissionFlags(),
+      PURCHASE_ORDERS: fullPermissionFlags(),
+      INVENTORY_LIVE: fullPermissionFlags(),
+      CUTTING_PLANS: fullPermissionFlags(),
+      MAINTENANCE: fullPermissionFlags(),
+    },
+  },
+  {
+    code: 'ADMIN',
+    name: 'Site Administrator',
+    description: 'Full administrative access scoped to assigned dedicated site(s).',
+    grants: {
+      MASTERS_ITEMS: fullPermissionFlags(),
+      MASTERS_VENDORS: fullPermissionFlags(),
+      MASTERS_SITES: readWriteGrant(),
+      MASTERS_EMPLOYEES: fullPermissionFlags(),
+      PURCHASE_ORDERS: fullPermissionFlags(),
+      INVENTORY_LIVE: fullPermissionFlags(),
+      CUTTING_PLANS: fullPermissionFlags(),
+      MAINTENANCE: fullPermissionFlags(),
+    },
+  },
+  {
+    code: 'PLANT_MANAGER',
+    name: 'Plant Manager',
+    description: 'Site-level operations oversight, PO approvals, inventory, and maintenance.',
+    grants: {
+      MASTERS_ITEMS: readWriteGrant({ canBulkCsvImportExport: true }),
+      MASTERS_VENDORS: readWriteGrant({ canBulkCsvImportExport: true }),
+      MASTERS_SITES: readOnlyGrant(),
+      MASTERS_EMPLOYEES: readOnlyGrant(),
+      PURCHASE_ORDERS: readWriteGrant({ canApprovePO: true, canBulkCsvImportExport: true }),
+      INVENTORY_LIVE: readWriteGrant({ canPostStockMovement: true, canBulkCsvImportExport: true }),
+      CUTTING_PLANS: readWriteGrant({ canExecuteCuttingPlan: true, canRunMaterialConversion: true, canProcessVendorReturn: true }),
+      MAINTENANCE: readWriteGrant({ canPostStockMovement: true }),
+    },
+  },
+  {
+    code: 'INVENTORY_HEAD',
+    name: 'Inventory Head',
+    description: 'Site inventory, stock movements, GRN/MRN posting, and vendor returns.',
+    grants: {
+      MASTERS_ITEMS: readWriteGrant({ canBulkCsvImportExport: true }),
+      MASTERS_VENDORS: readOnlyGrant(),
+      MASTERS_SITES: readOnlyGrant(),
+      MASTERS_EMPLOYEES: emptyPermissionFlags(),
+      PURCHASE_ORDERS: readWriteGrant({ canApprovePO: true }),
+      INVENTORY_LIVE: readWriteGrant({ canPostStockMovement: true, canBulkCsvImportExport: true }),
+      CUTTING_PLANS: readWriteGrant({ canPostStockMovement: true, canProcessVendorReturn: true }),
+      MAINTENANCE: readOnlyGrant(),
+    },
+  },
+  {
+    code: 'QUALITY_INSPECTOR',
+    name: 'Quality Inspector',
+    description: 'Quality inspections, vendor returns, and read-only inventory visibility.',
+    grants: {
+      MASTERS_ITEMS: readOnlyGrant(),
+      MASTERS_VENDORS: readOnlyGrant(),
+      MASTERS_SITES: readOnlyGrant(),
+      MASTERS_EMPLOYEES: emptyPermissionFlags(),
+      PURCHASE_ORDERS: readOnlyGrant(),
+      INVENTORY_LIVE: readOnlyGrant(),
+      CUTTING_PLANS: readWriteGrant({ canProcessVendorReturn: true }),
+      MAINTENANCE: readOnlyGrant(),
+    },
+  },
+  {
+    code: 'MAINTENANCE_LEAD',
+    name: 'Maintenance Lead',
+    description: 'Work orders, downtime logging, PM schedules, spares, and vehicle life.',
+    grants: {
+      MASTERS_ITEMS: readOnlyGrant(),
+      MASTERS_VENDORS: emptyPermissionFlags(),
+      MASTERS_SITES: readOnlyGrant(),
+      MASTERS_EMPLOYEES: emptyPermissionFlags(),
+      PURCHASE_ORDERS: readWriteGrant(),
+      INVENTORY_LIVE: readOnlyGrant(),
+      CUTTING_PLANS: emptyPermissionFlags(),
+      MAINTENANCE: fullPermissionFlags(),
+    },
+  },
+  {
+    code: 'OPERATOR',
+    name: 'Operator',
+    description: 'Shopfloor execution, downtime reporting, and basic inventory/maintenance view.',
+    grants: {
+      MASTERS_ITEMS: readOnlyGrant(),
+      MASTERS_VENDORS: emptyPermissionFlags(),
+      MASTERS_SITES: readOnlyGrant(),
+      MASTERS_EMPLOYEES: emptyPermissionFlags(),
+      PURCHASE_ORDERS: emptyPermissionFlags(),
+      INVENTORY_LIVE: readOnlyGrant(),
+      CUTTING_PLANS: readOnlyGrant({ canExecuteCuttingPlan: true }),
+      MAINTENANCE: readWriteGrant(),
+    },
+  },
   {
     code: 'PLANT_ADMIN',
     name: 'Plant Administrator',

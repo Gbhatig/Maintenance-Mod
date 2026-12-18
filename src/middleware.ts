@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from 'next/server';
+﻿import { NextResponse, type NextRequest } from 'next/server';
 import { SESSION_COOKIE, verifyToken } from './lib/auth';
 import { isAuthEnforced } from './lib/auth-mode';
 
@@ -63,6 +63,13 @@ export async function middleware(request: NextRequest) {
     loginUrl.pathname = '/login';
     loginUrl.search = '';
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (enforce && claims && pathname === '/login') {
+    const homeUrl = request.nextUrl.clone();
+    homeUrl.pathname = '/';
+    homeUrl.search = '';
+    return NextResponse.redirect(homeUrl);
   }
 
   return NextResponse.next({ request: { headers } });

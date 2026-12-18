@@ -41,8 +41,17 @@ export function apiErrorResponse(error: any, fallbackMessage = 'Something went w
       );
   }
   console.error('[api] unexpected error:', error);
+  const isInternalRuntimeError =
+    error instanceof TypeError ||
+    error instanceof ReferenceError ||
+    /Cannot read properties of|is not a function|is not defined/i.test(String(error?.message || ''));
   return NextResponse.json(
-    { error: { code: 'SERVER_ERROR', message: isDatabaseError(error) ? fallbackMessage : error?.message || fallbackMessage } },
+    {
+      error: {
+        code: 'SERVER_ERROR',
+        message: isDatabaseError(error) || isInternalRuntimeError ? fallbackMessage : error?.message || fallbackMessage,
+      },
+    },
     { status: 500 }
   );
 }

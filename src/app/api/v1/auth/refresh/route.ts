@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
     // Permission checks use employee_users.id, not users.id. Carry it in the token
     // so the middleware can pass it on (see lib/request-user.ts).
     const employeeLogin = employee
-      ? await prisma.employeeUser.findUnique({ where: { employeeId: employee.id }, select: { id: true } })
+      ? await prisma.employeeUser?.findUnique({ where: { employeeId: employee.id }, select: { id: true } })
       : null;
 
     const newClaims = {
@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
-    return apiErrorResponse(error);
+    return apiErrorResponse(error, 'Authentication service is temporarily unavailable. Please try again.');
   }
 }
 

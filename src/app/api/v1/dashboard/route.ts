@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getCallerSites } from '@/lib/caller-sites';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,16 +8,31 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
-    const isSiteScoped = Boolean(siteId && siteId !== 'ALL');
+    const callerSites = await getCallerSites(request, prisma);
 
-    const poWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
-    const empWhere: any = { isDeleted: false, ...(isSiteScoped ? { sites: { some: { siteId } } } : {}) };
-    const machineWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
-    const itemWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
-    const vendorWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
-    const invWhere: any = isSiteScoped ? { warehouse: { siteId } } : {};
-    const txWhere: any = isSiteScoped ? { OR: [{ destWarehouse: { siteId } }, { srcWarehouse: { siteId } }] } : {};
-    const indentWhere: any = { isDeleted: false, ...(isSiteScoped ? { siteId } : {}) };
+    let scopedSiteIds: string[] | null = null;
+    if (callerSites.kind === 'user') {
+      const allowedIds = callerSites.sites.map((s) => s.id);
+      if (siteId && siteId !== 'ALL' && allowedIds.includes(siteId)) {
+        scopedSiteIds = [siteId];
+      } else {
+        scopedSiteIds = allowedIds.length > 0 ? allowedIds : ['__no_assigned_site__'];
+      }
+    } else if (siteId && siteId !== 'ALL') {
+      scopedSiteIds = [siteId];
+    }
+
+    const isSiteScoped = scopedSiteIds !== null;
+    const siteFilter = scopedSiteIds ? { in: scopedSiteIds } : undefined;
+
+    const poWhere: any = { isDeleted: false, ...(siteFilter ? { siteId: siteFilter } : {}) };
+    const empWhere: any = { isDeleted: false, ...(siteFilter ? { sites: { some: { siteId: siteFilter } } } : {}) };
+    const machineWhere: any = { isDeleted: false, ...(siteFilter ? { siteId: siteFilter } : {}) };
+    const itemWhere: any = { isDeleted: false, ...(siteFilter ? { siteId: siteFilter } : {}) };
+    const vendorWhere: any = { isDeleted: false, ...(siteFilter ? { siteId: siteFilter } : {}) };
+    const invWhere: any = siteFilter ? { warehouse: { siteId: siteFilter } } : {};
+    const txWhere: any = siteFilter ? { OR: [{ destWarehouse: { siteId: siteFilter } }, { srcWarehouse: { siteId: siteFilter } }] } : {};
+    const indentWhere: any = { isDeleted: false, ...(siteFilter ? { siteId: siteFilter } : {}) };
 
     // ── KPI counts ──────────────────────────────────────────────
     const [
@@ -27,7 +43,7 @@ export async function GET(request: NextRequest) {
       totalVendors,
       totalInventoryRecords,
     ] = await Promise.all([
-      isSiteScoped ? 1 : prisma.site.count({ where: { isDeleted: false } }),
+      scopedSiteIds ? scopedSiteIds.filter((id) => id !== '__no_assigned_site__').length : prisma.site.count({ where: { isDeleted: false } }),
       prisma.employee.count({ where: empWhere }),
       prisma.machine.count({ where: machineWhere }),
       prisma.item.count({ where: itemWhere }),

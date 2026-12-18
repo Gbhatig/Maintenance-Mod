@@ -13,10 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { useCurrentUser } from '@/context/UserContext';
 
 export default function SiteSelector() {
+  const { isSuperAdmin } = useCurrentUser();
   const {
     sites,
+    loading,
     selectedSiteId,
     selectedSite,
     selectedWarehouse,
@@ -73,7 +76,7 @@ export default function SiteSelector() {
         <div className="flex items-center gap-1.5 max-w-[170px] truncate text-left">
           <span className="text-blue-200 text-[11px] uppercase font-bold tracking-wider">Site:</span>
           <span className="font-semibold truncate">
-            {selectedSite ? selectedSite.name : 'All Sites'}
+            {selectedSite ? selectedSite.name : (isSuperAdmin ? 'All Sites' : (loading ? 'Loading...' : 'No Dedicated Site'))}
           </span>
         </div>
 
@@ -212,7 +215,7 @@ export default function SiteSelector() {
                       </span>
                       {Boolean(site.is_global || site.isGlobal) && (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex-shrink-0 flex items-center gap-0.5">
-                          <span>👑</span>
+                          <span>ðŸ‘‘</span>
                           <span>GLOBAL</span>
                         </span>
                       )}

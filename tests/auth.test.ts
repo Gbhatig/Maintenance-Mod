@@ -98,3 +98,90 @@ test('with AUTH_ENFORCE=true anonymous API calls get 401 and pages redirect to /
     process.env.AUTH_ENFORCE = 'false';
   }
 });
+
+import { USER_ROLES, isSuperAdminRole, isAdminRole } from '../src/lib/roles';
+import { getCallerSites } from '../src/lib/caller-sites';
+import { requireRole } from '../src/lib/request-user';
+
+test('USER_ROLES contains all 8 canonical roles and isSuperAdminRole only matches SUPER_ADMIN', () => {
+  assert.equal(USER_ROLES.length, 8);
+  assert.equal(isSuperAdminRole('SUPER_ADMIN'), true);
+  assert.equal(isSuperAdminRole('super_admin'), true);
+  assert.equal(isSuperAdminRole('ADMIN'), false);
+  assert.equal(isSuperAdminRole('PLANT_MANAGER'), false);
+  assert.equal(isSuperAdminRole('OPERATOR'), false);
+
+  assert.equal(isAdminRole('SUPER_ADMIN'), true);
+  assert.equal(isAdminRole('ADMIN'), true);
+  assert.equal(isAdminRole('Admin'), true);
+  assert.equal(isAdminRole('PLANT_MANAGER'), false);
+});
+
+test('requireRole handles canonical roles case-insensitively', () => {
+  process.env.AUTH_ENFORCE = 'true';
+  try {
+    const okReq = new NextRequest('http://localhost/api/v1/sites', {
+      headers: { 'x-user-id': 'u1', 'x-user-role': 'SUPER_ADMIN' },
+    });
+    assert.equal(requireRole(okReq, ['SUPER_ADMIN', 'ADMIN']), null);
+
+    const deniedReq = new NextRequest('http://localhost/api/v1/sites', {
+      headers: { 'x-user-id': 'u2', 'x-user-role': 'OPERATOR' },
+    });
+    const res = requireRole(deniedReq, ['SUPER_ADMIN', 'ADMIN']);
+    assert.equal(res?.status, 403);
+  } finally {
+    process.env.AUTH_ENFORCE = 'false';
+  }
+});
+
+test('getCallerSites grants all sites only to SUPER_ADMIN and scopes other roles to DB dedicated sites', async () => {
+  process.env.AUTH_ENFORCE = 'true';
+  try {
+    const superAdminDb = {
+      user: {
+        findUnique: async () => ({
+          employee: {
+            role: { name: 'SUPER_ADMIN' },
+            sites: [],
+            employeeUser: null,
+          },
+        }),
+      },
+    };
+    const superRes = await getCallerSites(
+      new NextRequest('http://localhost/api/v1/sites', {
+        headers: { 'x-user-id': 'u-super', 'x-user-role': 'SUPER_ADMIN' },
+      }),
+      superAdminDb
+    );
+    assert.equal(superRes.kind, 'admin');
+
+    const plantManagerDb = {
+      user: {
+        findUnique: async () => ({
+          employee: {
+            role: { name: 'PLANT_MANAGER' },
+            sites: [
+              { site: { id: 'site-1', name: 'Plant 1', siteType: 'SUB_SITE', isGlobal: false, isDeleted: false } },
+            ],
+            employeeUser: null,
+          },
+        }),
+      },
+    };
+    const pmRes = await getCallerSites(
+      new NextRequest('http://localhost/api/v1/sites', {
+        headers: { 'x-user-id': 'u-pm', 'x-user-role': 'PLANT_MANAGER' },
+      }),
+      plantManagerDb
+    );
+    assert.equal(pmRes.kind, 'user');
+    if (pmRes.kind === 'user') {
+      assert.equal(pmRes.sites.length, 1);
+      assert.equal(pmRes.sites[0].id, 'site-1');
+    }
+  } finally {
+    process.env.AUTH_ENFORCE = 'false';
+  }
+});

@@ -1,3 +1,6 @@
+import { USER_ROLES } from '../src/lib/roles';
+import { ensureRoleTemplates } from '../src/lib/employee-provisioning-service';
+import { getRoleTemplateSpec } from '../src/lib/iam-constants';
 import { PrismaClient } from '@prisma/client';
 import { hashPassword } from '../src/lib/password';
 
@@ -178,7 +181,7 @@ async function main() {
       name: 'Shopfloor Operator',
       mobile: '+919876543210',
       departmentId: depts['Production'],
-      roleId: roles['Operator'],
+      roleId: roles['OPERATOR'],
       status: 'ACTIVE',
     },
   });
@@ -195,7 +198,8 @@ async function main() {
   console.log(' - Fresh clean Site: Plant 1 (Main Facility)');
   console.log(' - Fresh clean Warehouse: Central Warehouse');
   console.log(' - Clean standard Item Groups (Raw Materials, FG, Consumables, Spares)');
-  console.log(' - Admin User: "admin" / "admin12345"');
+  console.log(' - Super Admin User: "superadmin" / "admin12345" (All Sites)');
+  console.log(' - Site Admin User: "admin" / "admin12345" (Plant 1)');
   console.log(' - Shopfloor OTP User: "+919876543210" / "123456"');
 }
 

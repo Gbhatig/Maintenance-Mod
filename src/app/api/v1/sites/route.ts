@@ -1,6 +1,7 @@
 import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/request-user';
+import { getCallerSites } from '@/lib/caller-sites';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: NextRequest) {
@@ -15,6 +16,10 @@ export async function GET(request: NextRequest) {
     const qName = searchParams.get('q_name');
 
     const whereClause: any = { isDeleted: false };
+    const callerSites = await getCallerSites(request, prisma);
+    if (callerSites.kind === 'user') {
+      whereClause.id = { in: callerSites.sites.map((s) => s.id) };
+    }
     if (qCity) whereClause.city = { contains: qCity };
     if (qName) whereClause.name = { contains: qName };
 
@@ -94,7 +99,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const denied = requireRole(request, ['Admin']);
+    const denied = requireRole(request, ['SUPER_ADMIN', 'ADMIN']);
     if (denied) return denied;
     const body = await request.json();
     const {

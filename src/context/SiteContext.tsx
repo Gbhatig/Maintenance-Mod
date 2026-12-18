@@ -1,6 +1,7 @@
-'use client';
+﻿'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { useCurrentUser } from './UserContext';
 
 export interface PreApprovalParam {
   id?: string;
@@ -116,6 +117,7 @@ interface SiteContextType {
 const SiteContext = createContext<SiteContextType | undefined>(undefined);
 
 export function SiteProvider({ children }: { children: React.ReactNode }) {
+  const { isSuperAdmin, loading: userLoading, isAuthenticated } = useCurrentUser();
   const [sites, setSites] = useState<Site[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSiteId, setSelectedSiteIdState] = useState<string>('ALL');

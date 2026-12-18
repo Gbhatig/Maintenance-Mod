@@ -203,7 +203,7 @@ type TabType = 'overview' | 'ageing' | 'deadstock' | 'comparison' | 'billing';
 
 // ─── MAIN PAGE COMPONENT ──────────────────────────────────────────────────────
 export default function DashboardPage() {
-  const { activeSiteId } = useSiteContext();
+  const { activeSiteId, loading: siteLoading } = useSiteContext();
   const [activeTab, setActiveTab] = useState<TabType>('overview');
 
   // Executive Overview State
@@ -309,8 +309,8 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    loadOverview();
-  }, [activeSiteId]);
+    if (!siteLoading) loadOverview();
+  }, [activeSiteId, siteLoading]);
 
   useEffect(() => {
     if (activeTab === 'ageing' && !ageingData) loadAgeing();
