@@ -1,4 +1,4 @@
-﻿import { isSuperAdminRole, normalizeUserRole } from './roles';
+import { isAdminRole, isSuperAdminRole, normalizeUserRole } from './roles';
 import { isAuthEnforced } from './auth-mode';
 import { NextRequest, NextResponse } from 'next/server';
 import { assertPermission, PermissionError } from './employee-provisioning-service';
@@ -73,8 +73,10 @@ export function requireRole(request: NextRequest, allowedRoles: string[]): NextR
     );
   }
 
-  const allowed = allowedRoles.map((r) => r.toLowerCase());
-  if (!allowed.includes(user.role.toLowerCase())) {
+  if (isSuperAdminRole(user.role)) return null;
+
+  const allowed = allowedRoles.map((r) => normalizeUserRole(r));
+  if (!allowed.includes(normalizeUserRole(user.role))) {
     return NextResponse.json(
       { error: { code: 'FORBIDDEN', message: 'Your role cannot perform this action' } },
       { status: 403 }
@@ -102,7 +104,7 @@ export function getEmployeeUserId(request: NextRequest): string | null {
 
 /** Admins are not scoped by IAM site grants. */
 function isAdmin(request: NextRequest): boolean {
-  return (getRequestUser(request)?.role || '').toLowerCase() === 'admin';
+  return isAdminRole(getRequestUser(request)?.role);
 }
 
 /**
