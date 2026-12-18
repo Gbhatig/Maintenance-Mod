@@ -46,6 +46,16 @@ interface LiveInventoryItem {
   max_level: number;
   unit: string;
   is_reorder: boolean;
+  rejection_reason?: string | null;
+  rejection_reasons?: Array<{
+    reason: string;
+    qty?: number;
+    unit?: string;
+    grn_no?: string | null;
+    remarks?: string | null;
+    inspected_by?: string | null;
+    date?: string;
+  }>;
   updated_at: string;
 }
 
@@ -82,6 +92,7 @@ export default function LiveInventoryPage() {
     subcon_qty: '' as any,
     reorder_level: '' as any,
     max_level: '' as any,
+    reason: '',
   });
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemModalSearch, setItemModalSearch] = useState('');
@@ -211,6 +222,7 @@ export default function LiveInventoryPage() {
       'Reorder Level',
       'Max Level',
       'Unit',
+      ...(stageTab === 'REJECTED' ? ['Rejection Reason'] : []),
       'Alert',
     ];
 
@@ -226,7 +238,8 @@ export default function LiveInventoryPage() {
       r.reorder_level,
       r.max_level,
       `"${r.unit}"`,
-      r.is_reorder ? '"LOW STOCK"' : '"NORMAL"',
+      ...(stageTab === 'REJECTED' ? [`"${(r.rejection_reason || '').replace(/"/g, '""')}"`] : []),
+      r.stage === 'REJECTED' ? '"REJECTED"' : r.is_reorder ? '"LOW STOCK"' : '"NORMAL"',
     ]);
 
     const timestamp = new Date().toISOString().split('T')[0];
@@ -478,6 +491,7 @@ export default function LiveInventoryPage() {
                 subcon_qty: '' as any,
                 reorder_level: '' as any,
                 max_level: '' as any,
+                reason: '',
               });
               setIsAdjustModalOpen(true);
             }}
@@ -635,19 +649,22 @@ export default function LiveInventoryPage() {
                       </button>
                     </th>
                   ))}
+                  {stageTab === 'REJECTED' && (
+                    <th className="py-3 px-4 min-w-[240px]">Rejection Reason</th>
+                  )}
                   <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-400">
+                    <td colSpan={stageTab === 'REJECTED' ? 11 : 10} className="py-12 text-center text-slate-400">
                       Loading inventory records...
                     </td>
                   </tr>
                 ) : displayedInventory.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-16 text-center">
+                    <td colSpan={stageTab === 'REJECTED' ? 11 : 10} className="py-16 text-center">
                       <Package className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <div className="text-slate-500 font-semibold">No inventory records found</div>
                       <p className="text-slate-400 text-[11px] mt-0.5">
@@ -665,6 +682,7 @@ export default function LiveInventoryPage() {
                             subcon_qty: '' as any,
                             reorder_level: '' as any,
                             max_level: '' as any,
+                            reason: '',
                           });
                           setIsAdjustModalOpen(true);
                         }}
@@ -680,7 +698,7 @@ export default function LiveInventoryPage() {
                     <tr
                       key={row.id}
                       className={`hover:bg-slate-50/80 transition-colors ${
-                        row.is_reorder ? 'bg-amber-50/40' : ''
+                        row.is_reorder && row.stage !== 'REJECTED' ? 'bg-amber-50/40' : ''
                       }`}
                     >
                       <td className="py-3 px-4 font-mono font-bold text-blue-700">{row.item_code}</td>
@@ -701,8 +719,49 @@ export default function LiveInventoryPage() {
                       <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{row.on_hand}</td>
                       <td className="py-3 px-4 text-right font-mono text-slate-500">{row.reorder_level}</td>
                       <td className="py-3 px-4 text-right font-mono text-slate-500">{row.max_level}</td>
+                      {stageTab === 'REJECTED' && (
+                        <td className="py-3 px-4 align-top">
+                          {row.rejection_reasons && row.rejection_reasons.length > 0 ? (
+                            <div className="space-y-1">
+                              {row.rejection_reasons.map((rej, rIdx) => (
+                                <div
+                                  key={rIdx}
+                                  className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-[11px] text-rose-900 mr-1"
+                                >
+                                  <span className="font-semibold">{rej.reason}</span>
+                                  {typeof rej.qty === 'number' && rej.qty > 0 && (
+                                    <span className="font-mono text-[10px] text-rose-700">
+                                      ({rej.qty} {rej.unit || row.unit})
+                                    </span>
+                                  )}
+                                  {rej.grn_no && (
+                                    <span className="font-mono text-[10px] px-1 rounded bg-white/80 border border-rose-200 text-rose-700">
+                                      {rej.grn_no}
+                                    </span>
+                                  )}
+                                  {rej.remarks && (
+                                    <span className="text-[10px] text-slate-600 italic">
+                                      — {rej.remarks}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : row.rejection_reason ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-[11px] font-medium text-rose-800">
+                              {row.rejection_reason}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">No reason recorded</span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-3 px-4 text-center">
-                        {row.is_reorder ? (
+                        {row.stage === 'REJECTED' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                            <span>REJECTED</span>
+                          </span>
+                        ) : row.is_reorder ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                             <AlertTriangle className="w-3 h-3 text-amber-600" />
                             <span>REORDER</span>
@@ -1096,6 +1155,23 @@ export default function LiveInventoryPage() {
                   />
                 </div>
               </div>
+
+              {adjustFormData.stage === 'REJECTED' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Rejection Reason
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Damaged on arrival, Wrong specification..."
+                    value={adjustFormData.reason || ''}
+                    onChange={(e) =>
+                      setAdjustFormData({ ...adjustFormData, reason: e.target.value })
+                    }
+                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-200">
                 <button

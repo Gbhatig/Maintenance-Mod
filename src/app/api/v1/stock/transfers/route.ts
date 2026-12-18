@@ -27,7 +27,8 @@ export async function GET(request: NextRequest) {
 
     const where: any = {};
     if (status && status !== 'ALL') {
-      where.status = status;
+      const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
+      where.status = statuses.length === 1 ? statuses[0] : { in: statuses };
     }
     if (warehouseId && warehouseId !== 'ALL') {
       where.OR = [{ srcWarehouseId: warehouseId }, { destWarehouseId: warehouseId }];
@@ -70,6 +71,24 @@ export async function GET(request: NextRequest) {
     const whMap = new Map(warehouses.map((w) => [w.id, w]));
     const itemMap = new Map(items.map((i) => [i.id, i]));
 
+    // Read fulfilled_qty directly via raw SQL so it works even before `prisma generate`
+    const fulfilledMap = new Map<string, number>();
+    const lineIds = rows.flatMap((r) => r.lines.map((l) => l.id));
+    if (lineIds.length > 0 && typeof (prisma as any).$queryRawUnsafe === 'function') {
+      try {
+        const placeholders = lineIds.map(() => '?').join(',');
+        const rawRows: Array<{ id: string; fulfilled_qty: any }> = await (prisma as any).$queryRawUnsafe(
+          `SELECT id, fulfilled_qty FROM stock_transfer_lines WHERE id IN (${placeholders})`,
+          ...lineIds
+        );
+        for (const r of rawRows) {
+          fulfilledMap.set(r.id, Number(r.fulfilled_qty ?? 0));
+        }
+      } catch {
+        // Ignore if column doesn't exist yet or in mocked DB
+      }
+    }
+
     const data = rows.map((t) => {
       const srcWh = whMap.get(t.srcWarehouseId);
       const destWh = whMap.get(t.destWarehouseId);
@@ -88,15 +107,23 @@ export async function GET(request: NextRequest) {
         notes: t.notes,
         actor: t.actor,
         created_at: t.createdAt,
-        lines: t.lines.map((l) => ({
-          id: l.id,
-          item_id: l.itemId,
-          item_code: itemMap.get(l.itemId)?.itemCode ?? null,
-          item_name: itemMap.get(l.itemId)?.name ?? null,
-          unit: itemMap.get(l.itemId)?.unit ?? null,
-          stage: l.stage,
-          qty: Number(l.qty),
-        })),
+        lines: t.lines.map((l) => {
+          const qty = Number(l.qty);
+          const fulfilledQty = fulfilledMap.has(l.id)
+            ? fulfilledMap.get(l.id)!
+            : Number((l as any).fulfilledQty ?? 0);
+          return {
+            id: l.id,
+            item_id: l.itemId,
+            item_code: itemMap.get(l.itemId)?.itemCode ?? null,
+            item_name: itemMap.get(l.itemId)?.name ?? null,
+            unit: itemMap.get(l.itemId)?.unit ?? null,
+            stage: l.stage,
+            qty,
+            fulfilled_qty: fulfilledQty,
+            remaining_qty: Math.max(0, round4(qty - fulfilledQty)),
+          };
+        }),
       };
     });
 

@@ -25,6 +25,7 @@ import {
   Sparkles,
   Download,
   ArrowDownLeft,
+  ArrowUpRight,
   ShieldCheck,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
@@ -40,6 +41,8 @@ interface TransferLine {
   unit?: string | null;
   stage: string;
   qty: number;
+  fulfilled_qty?: number;
+  remaining_qty?: number;
 }
 
 interface StockTransfer {
@@ -114,6 +117,7 @@ export default function MaterialTransfersPage() {
   const [linkingSiteId, setLinkingSiteId] = useState<string | null>(null);
   const [pendingInwards, setPendingInwards] = useState<any[]>([]);
   const [inwardingTransferId, setInwardingTransferId] = useState<string | null>(null);
+  const [cancellingTransferId, setCancellingTransferId] = useState<string | null>(null);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -610,6 +614,38 @@ export default function MaterialTransfersPage() {
   };
 
   // Submit Material Requisition & Transfer
+  const handleCancelTransfer = async (t: StockTransfer) => {
+    const isPartial = t.status === 'PARTIALLY_APPROVED';
+    const confirmMsg = isPartial
+      ? `Cancel the remaining unfulfilled items of ${t.transfer_no}? Already dispatched items will remain valid.`
+      : `Cancel material requisition ${t.transfer_no}?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setCancellingTransferId(t.id);
+    try {
+      const res = await fetch(`/api/v1/stock/transfers/${t.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error?.message || 'Failed to cancel requisition');
+      }
+      showNotification(
+        isPartial
+          ? `Remaining items of ${t.transfer_no} cancelled.`
+          : `Requisition ${t.transfer_no} cancelled.`,
+        'success'
+      );
+      await fetchTransfers();
+    } catch (err: any) {
+      showNotification(err.message || 'Error cancelling requisition', 'error');
+    } finally {
+      setCancellingTransferId(null);
+    }
+  };
+
   const handleSubmitTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorBanner(null);
@@ -771,25 +807,6 @@ export default function MaterialTransfersPage() {
     });
   }, [transfers, searchQuery]);
 
-  // Aggregate Metrics
-  const metrics = useMemo(() => {
-    const totalTransfers = transfers.length;
-    let totalQty = 0;
-    transfers.forEach((t) => {
-      t.lines.forEach((l) => {
-        totalQty += Number(l.qty) || 0;
-      });
-    });
-    const uniqueSupplying = new Set(transfers.map((t) => t.src_warehouse_id)).size;
-    const uniqueSites = new Set(transfers.map((t) => t.dest_warehouse_id)).size;
-    return {
-      totalTransfers,
-      totalQty,
-      uniqueSupplying,
-      uniqueSites,
-    };
-  }, [transfers]);
-
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
       {/* Toast Notification */}
@@ -905,65 +922,6 @@ export default function MaterialTransfersPage() {
 
       {/* Main Content Area */}
       <div className="p-6 space-y-5">
-        {/* KPI Cards Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Transfers</p>
-                <h3 className="text-2xl font-extrabold text-slate-900 mt-0.5 font-mono">{metrics.totalTransfers}</h3>
-                <p className="text-[10px] text-blue-600 font-medium mt-0.5">Processed orders</p>
-              </div>
-              <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
-                <Truck className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Units Moved</p>
-                <h3 className="text-2xl font-extrabold text-emerald-600 mt-0.5 font-mono">{metrics.totalQty.toLocaleString()}</h3>
-                <p className="text-[10px] text-slate-500 mt-0.5">Parts delivered</p>
-              </div>
-              <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-                <Boxes className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Supplying Hubs</p>
-                <h3 className="text-2xl font-extrabold text-indigo-600 mt-0.5 font-mono">
-                  {warehouses.filter((w) => w.type === 'MAIN').length || 1}
-                </h3>
-                <p className="text-[10px] text-slate-500 mt-0.5">Central warehouses</p>
-              </div>
-              <div className="w-10 h-10 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-                <Building2 className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Site Warehouses</p>
-                <h3 className="text-2xl font-extrabold text-purple-600 mt-0.5 font-mono">
-                  {warehouses.filter((w) => w.type !== 'MAIN').length || warehouses.length}
-                </h3>
-                <p className="text-[10px] text-slate-500 mt-0.5">Field receiving yards</p>
-              </div>
-              <div className="w-10 h-10 rounded-lg bg-purple-50 border border-purple-100 flex items-center justify-center text-purple-600">
-                <Layers className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-        </div>
-
         {/* Workflow Explainer Banner */}
         <div className="p-3.5 rounded-lg bg-blue-50/70 border border-blue-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
           <div className="flex items-center space-x-2.5">
@@ -1025,7 +983,7 @@ export default function MaterialTransfersPage() {
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-600 font-bold tracking-wider">
-                    <th className="py-3 px-4">Transfer #</th>
+                    <th className="py-3 px-4">Transfer # ({filteredTransfers.length})</th>
                     <th className="py-3 px-4">Supplying (Source)</th>
                     <th className="py-3 px-4 text-center">Route</th>
                     <th className="py-3 px-4">Requesting (Site)</th>
@@ -1078,15 +1036,78 @@ export default function MaterialTransfersPage() {
                             </span>
                           </td>
                           <td className="py-3 px-4">
-                            {t.status === 'PENDING' ? (
-                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                <Clock className="w-3 h-3" />
-                                <span>PENDING CENTRAL</span>
-                              </span>
+                            {t.status === 'PENDING' || t.status === 'PARTIALLY_APPROVED' ? (
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                {t.status === 'PARTIALLY_APPROVED' ? (
+                                  <>
+                                    <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                      <Truck className="w-3 h-3" />
+                                      <span>PARTIAL APPROVED</span>
+                                    </span>
+                                    <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                      <Clock className="w-3 h-3" />
+                                      <span>REST PENDING</span>
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                    <Clock className="w-3 h-3" />
+                                    <span>PENDING CENTRAL</span>
+                                  </span>
+                                )}
+                                {!isSubSiteOnly && (
+                                  <>
+                                    <Link
+                                      href={`/inventory/transactions?direction=OUTWARD&requisition_id=${encodeURIComponent(t.id)}`}
+                                      title="Open in Central Outward Dispatches (MRN) to view and approve"
+                                      className="inline-flex items-center space-x-1 px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-300 rounded text-[11px] font-semibold transition-colors"
+                                    >
+                                      <span>Outward (MRN)</span>
+                                      <ArrowUpRight className="w-3 h-3" />
+                                    </Link>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCancelTransfer(t)}
+                                      disabled={cancellingTransferId === t.id}
+                                      title={
+                                        t.status === 'PARTIALLY_APPROVED'
+                                          ? 'Cancel remaining unfulfilled items'
+                                          : 'Cancel this requisition'
+                                      }
+                                      className="inline-flex items-center space-x-1 px-2 py-0.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-300 rounded text-[11px] font-semibold transition-colors"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>
+                                        {cancellingTransferId === t.id
+                                          ? 'Cancelling...'
+                                          : t.status === 'PARTIALLY_APPROVED'
+                                          ? 'Cancel Rest'
+                                          : 'Cancel'}
+                                      </span>
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             ) : t.status === 'APPROVED' ? (
                               <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                                 <Truck className="w-3 h-3" />
                                 <span>APPROVED / DISPATCHED</span>
+                              </span>
+                            ) : t.status === 'CLOSED' ? (
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                  <Truck className="w-3 h-3" />
+                                  <span>PARTIAL APPROVED</span>
+                                </span>
+                                <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                  <X className="w-3 h-3" />
+                                  <span>REST CANCELLED</span>
+                                </span>
+                              </div>
+                            ) : t.status === 'CANCELLED' ? (
+                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                <X className="w-3 h-3" />
+                                <span>CANCELLED</span>
                               </span>
                             ) : (
                               <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -1107,7 +1128,7 @@ export default function MaterialTransfersPage() {
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {t.status === 'APPROVED' && (() => {
+                              {(t.status === 'APPROVED' || t.status === 'PARTIALLY_APPROVED' || t.status === 'CLOSED') && (() => {
                                 const matchingInwards = getMatchingPendingInwardsForTransfer(t);
                                 return matchingInwards.length > 0 ? (
                                   <button
@@ -1124,7 +1145,7 @@ export default function MaterialTransfersPage() {
                                         : `Inward Stock (${matchingInwards.length})`}
                                     </span>
                                   </button>
-                                ) : (
+                                ) : t.status === 'APPROVED' ? (
                                   <Link
                                     href="/inventory/transactions?direction=INWARD"
                                     title="Open Inward Receipts (GRN) to complete receipt"
@@ -1133,7 +1154,7 @@ export default function MaterialTransfersPage() {
                                     <ArrowDownLeft className="w-3.5 h-3.5" />
                                     <span>Open Inward GRN</span>
                                   </Link>
-                                );
+                                ) : null;
                               })()}
                               <button
                                 onClick={() => toggleRowExpand(t.id)}
@@ -1160,46 +1181,74 @@ export default function MaterialTransfersPage() {
                                 </div>
                                 <div className="overflow-x-auto">
                                   <table className="w-full text-left text-xs">
-                                    <thead>
-                                      <tr className="border-b border-slate-200 text-slate-500 font-bold bg-slate-50 text-[10px] uppercase">
-                                        <th className="py-1.5 px-3">Item Code</th>
-                                        <th className="py-1.5 px-3">Item Description</th>
-                                        <th className="py-1.5 px-3 text-center">Stage</th>
-                                        <th className="py-1.5 px-3 text-right">Transferred Quantity</th>
-                                        <th className="py-1.5 px-3">Unit</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                      {t.lines.map((l, lIdx) => (
-                                        <tr key={l.id || lIdx} className="hover:bg-slate-50/80">
-                                          <td className="py-1.5 px-3 font-mono text-blue-600 font-bold">
-                                            {l.item_code || l.item_id}
-                                          </td>
-                                          <td className="py-1.5 px-3 text-slate-800 font-medium">
-                                            {l.item_name || 'Standard Spare Part'}
-                                          </td>
-                                          <td className="py-1.5 px-3 text-center">
-                                            <span
-                                              className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                                l.stage === 'RM'
-                                                  ? 'bg-blue-100 text-blue-800'
-                                                  : l.stage === 'WIP'
-                                                  ? 'bg-amber-100 text-amber-800'
-                                                  : l.stage === 'FG'
-                                                  ? 'bg-emerald-100 text-emerald-800'
-                                                  : 'bg-rose-100 text-rose-800'
-                                              }`}
-                                            >
-                                              {l.stage}
-                                            </span>
-                                          </td>
-                                          <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
-                                            {Number(l.qty).toLocaleString()}
-                                          </td>
-                                          <td className="py-1.5 px-3 text-slate-500">{l.unit || 'EA'}</td>
+                                      <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500 font-bold bg-slate-50 text-[10px] uppercase">
+                                          <th className="py-1.5 px-3">Item Code</th>
+                                          <th className="py-1.5 px-3">Item Description</th>
+                                          <th className="py-1.5 px-3 text-center">Stage</th>
+                                          <th className="py-1.5 px-3 text-right">Requested</th>
+                                          <th className="py-1.5 px-3 text-right">Approved</th>
+                                          <th className="py-1.5 px-3 text-right">Pending</th>
+                                          <th className="py-1.5 px-3 text-right">Cancelled</th>
+                                          <th className="py-1.5 px-3">Unit</th>
                                         </tr>
-                                      ))}
-                                    </tbody>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-100">
+                                        {t.lines.map((l, lIdx) => {
+                                          const reqQty = Number(l.qty) || 0;
+                                          const isRestCancelled = t.status === 'CLOSED' || t.status === 'CANCELLED';
+                                          const fulQty =
+                                            t.status === 'APPROVED' || t.status === 'COMPLETED'
+                                              ? reqQty
+                                              : Number(l.fulfilled_qty ?? 0) || 0;
+                                          const remQty =
+                                            t.status === 'APPROVED' || t.status === 'COMPLETED'
+                                              ? 0
+                                              : l.remaining_qty !== undefined
+                                              ? Number(l.remaining_qty)
+                                              : Math.max(0, reqQty - fulQty);
+                                          const pendingQty = isRestCancelled ? 0 : remQty;
+                                          const cancelledQty = isRestCancelled ? remQty : 0;
+                                          return (
+                                            <tr key={l.id || lIdx} className="hover:bg-slate-50/80">
+                                              <td className="py-1.5 px-3 font-mono text-blue-600 font-bold">
+                                                {l.item_code || l.item_id}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-slate-800 font-medium">
+                                                {l.item_name || 'Standard Spare Part'}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-center">
+                                                <span
+                                                  className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                                    l.stage === 'RM'
+                                                      ? 'bg-blue-100 text-blue-800'
+                                                      : l.stage === 'WIP'
+                                                      ? 'bg-amber-100 text-amber-800'
+                                                      : l.stage === 'FG'
+                                                      ? 'bg-emerald-100 text-emerald-800'
+                                                      : 'bg-rose-100 text-rose-800'
+                                                  }`}
+                                                >
+                                                  {l.stage}
+                                                </span>
+                                              </td>
+                                              <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
+                                                {reqQty.toLocaleString()}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-right font-mono font-semibold text-emerald-700">
+                                                {fulQty.toLocaleString()}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-right font-mono font-semibold text-amber-700">
+                                                {pendingQty.toLocaleString()}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-right font-mono font-semibold text-rose-700">
+                                                {cancelledQty.toLocaleString()}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-slate-500">{l.unit || 'EA'}</td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
                                   </table>
                                 </div>
                               </div>
@@ -1577,6 +1626,7 @@ export default function MaterialTransfersPage() {
                             value={line.itemId}
                             placeholder="Search / Select Central Inventory Item"
                             emptyLabel="(No items found in Central Warehouse inventory)"
+                            showStock={false}
                             onChange={(found) => {
                               setLines((prev) => {
                                 const updated = [...prev];

@@ -23,6 +23,7 @@ interface SearchableItemSelectProps {
   placeholder?: string;
   emptyLabel?: string;
   disabled?: boolean;
+  showStock?: boolean;
 }
 
 const MAX_RENDERED_OPTIONS = 120;
@@ -34,6 +35,7 @@ export default function SearchableItemSelect({
   placeholder = 'Search / Select Item',
   emptyLabel = '(No live stock available)',
   disabled = false,
+  showStock = true,
 }: SearchableItemSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -154,10 +156,15 @@ export default function SearchableItemSelect({
           <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           {selectedItem ? (
             <span className="truncate">
-              <span className="font-semibold">{selectedItem.item_code}</span> - {selectedItem.name}{' '}
-              <span className="text-slate-500">
-                (Stock: {selectedItem.available_stock} {selectedItem.unit || ''})
-              </span>
+              <span className="font-semibold">{selectedItem.item_code}</span> - {selectedItem.name}
+              {showStock && (
+                <>
+                  {' '}
+                  <span className="text-slate-500">
+                    (Stock: {selectedItem.available_stock} {selectedItem.unit || ''})
+                  </span>
+                </>
+              )}
             </span>
           ) : (
             <span className="text-slate-500 truncate">
@@ -277,15 +284,17 @@ export default function SearchableItemSelect({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                            hasStock
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-500 border border-slate-200'
-                          }`}
-                        >
-                          {it.available_stock} {it.unit || ''}
-                        </span>
+                        {showStock && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                              hasStock
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-slate-100 text-slate-500 border border-slate-200'
+                            }`}
+                          >
+                            {it.available_stock} {it.unit || ''}
+                          </span>
+                        )}
                         {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                       </div>
                     </button>

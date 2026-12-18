@@ -4753,10 +4753,10 @@ export default function PurchaseOrdersPage() {
                                 <span
                                   key={sb.site_id}
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px]"
-                                  title={`${sb.site_name}: ${sb.stock} ${unit} available`}
+                                  title={`${sb.site_name || sb.site_code}${sb.site_code ? ` (${sb.site_code})` : ''}: ${sb.stock} ${unit} available`}
                                 >
                                   <span className="font-semibold text-slate-700">
-                                    {sb.site_code || sb.site_name}:
+                                    {sb.site_name || sb.site_code}:
                                   </span>
                                   <span
                                     className={`font-mono font-bold ${

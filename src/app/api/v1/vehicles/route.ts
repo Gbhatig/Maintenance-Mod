@@ -1,7 +1,8 @@
 import { apiErrorResponse } from '@/lib/api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getRequestUser, requireRole } from '@/lib/request-user';
+import { actorName, requireRole } from '@/lib/request-user';
+import { resolveSiteType } from '@/lib/site-helpers';
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,7 +12,15 @@ export async function GET(request: NextRequest) {
     const q = searchParams.get('q');
 
     const where: any = { isDeleted: false };
-    if (siteId && siteId !== 'ALL') where.siteId = siteId;
+    if (siteId && siteId !== 'ALL') {
+      const siteRec = await prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, isGlobal: true, siteType: true },
+      });
+      if (!siteRec || resolveSiteType(siteRec) !== 'HQ') {
+        where.siteId = siteId;
+      }
+    }
     if (status && status !== 'ALL') where.status = status;
     if (q) {
       where.OR = [
@@ -29,6 +38,7 @@ export async function GET(request: NextRequest) {
           select: {
             installations: { where: { status: 'IN_SERVICE' } },
             hourLogs: true,
+            statusLogs: true,
           },
         },
       },
@@ -47,28 +57,74 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { vehicle_number, name, model, type = 'HEAVY_EQUIPMENT', site_id, current_meter_reading = 0, meter_unit = 'HOURS' } = body;
+    const {
+      vehicle_number,
+      name,
+      model,
+      type = 'HEAVY_EQUIPMENT',
+      site_id,
+      current_meter_reading,
+      meter_unit = 'HOURS',
+    } = body;
 
-    if (!vehicle_number) {
+    const trimmedNumber = typeof vehicle_number === 'string' ? vehicle_number.trim() : '';
+    if (!trimmedNumber) {
       return NextResponse.json(
         { error: { code: 'BAD_REQUEST', message: 'Vehicle number is required' } },
         { status: 400 }
       );
     }
 
-    const vehicle = await prisma.vehicle.create({
-      data: {
-        vehicleNumber: vehicle_number.toUpperCase().trim(),
-        name,
-        model,
-        type,
-        siteId: site_id || null,
-        currentMeterReading: Number(current_meter_reading) || 0,
-        meterUnit: meter_unit,
-      },
-      include: {
-        site: { select: { id: true, name: true, code: true } },
-      },
+    if (
+      current_meter_reading === undefined ||
+      current_meter_reading === null ||
+      current_meter_reading === ''
+    ) {
+      return NextResponse.json(
+        { error: { code: 'BAD_REQUEST', message: 'Starting meter reading is required' } },
+        { status: 400 }
+      );
+    }
+
+    const parsedMeter = Number(current_meter_reading);
+    if (!Number.isFinite(parsedMeter) || parsedMeter < 0) {
+      return NextResponse.json(
+        { error: { code: 'BAD_REQUEST', message: 'Meter reading must be a valid non-negative number' } },
+        { status: 400 }
+      );
+    }
+
+    const actor = actorName(request);
+    const vehicle = await prisma.$transaction(async (tx) => {
+      const created = await tx.vehicle.create({
+        data: {
+          vehicleNumber: trimmedNumber.toUpperCase(),
+          name: typeof name === 'string' ? name.trim() || null : null,
+          model: typeof model === 'string' ? model.trim() || null : null,
+          type,
+          siteId: site_id || null,
+          currentMeterReading: parsedMeter,
+          meterUnit: meter_unit,
+        },
+        include: {
+          site: { select: { id: true, name: true, code: true } },
+        },
+      });
+
+      if ((tx as any).vehicleStatusLog?.create) {
+        await (tx as any).vehicleStatusLog.create({
+          data: {
+            vehicleId: created.id,
+            previousStatus: 'NEW',
+            newStatus: created.status || 'ACTIVE',
+            reason: 'Initial vehicle registration',
+            changedBy: actor,
+            siteId: created.siteId,
+          },
+        });
+      }
+
+      return created;
     });
 
     return NextResponse.json({ success: true, data: vehicle }, { status: 201 });

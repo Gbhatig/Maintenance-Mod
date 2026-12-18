@@ -26,13 +26,21 @@ import {
   Check,
   X,
   History,
+  Pencil,
+  Power,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
+import { resolveSiteType } from '@/lib/site-helpers';
 import SearchableItemSelect from '@/components/SearchableItemSelect';
 import { getVehicleSameDayIssuedItems, toLocalDateKey } from '@/lib/vehicle-outward-items';
 
 export default function VehicleItemLifePage() {
-  const { activeSiteId } = useSiteContext();
+  const { activeSiteId, activeSite, sites } = useSiteContext();
+  const hasHqSite = sites.some((s: any) => resolveSiteType(s) === 'HQ');
+  const activeSiteType = activeSite ? resolveSiteType(activeSite) : 'HQ';
+  const isHqContext = hasHqSite
+    ? !activeSiteId || activeSiteId === 'ALL' || activeSiteType === 'HQ'
+    : !activeSiteId || activeSiteId === 'ALL';
 
   const [activeTab, setActiveTab] = useState<
     'ACTIVE_ITEMS' | 'METER_READINGS' | 'PREMATURE_FAILURES' | 'RELIABILITY_REPORT' | 'VEHICLES'
@@ -61,7 +69,19 @@ export default function VehicleItemLifePage() {
   const [isReplaceModalOpen, setIsReplaceModalOpen] = useState(false);
   const [isInvestigateModalOpen, setIsInvestigateModalOpen] = useState(false);
   const [isAddVehicleModalOpen, setIsAddVehicleModalOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState<any>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [statusLogs, setStatusLogs] = useState<any[]>([]);
+  const [statusLogFilterVehicle, setStatusLogFilterVehicle] = useState<string>('ALL');
+  const [statusToggleTarget, setStatusToggleTarget] = useState<{
+    vehicle: any;
+    nextStatus: 'ACTIVE' | 'INACTIVE';
+  } | null>(null);
+  const [statusToggleReason, setStatusToggleReason] = useState('');
+  const [submittingStatusToggle, setSubmittingStatusToggle] = useState(false);
+  const [statusLogVehicle, setStatusLogVehicle] = useState<any>(null);
+  const [vehicleStatusHistory, setVehicleStatusHistory] = useState<any[]>([]);
+  const [loadingVehicleLogs, setLoadingVehicleLogs] = useState(false);
 
   // Selected records for modals
   const [selectedInstallation, setSelectedInstallation] = useState<any>(null);
@@ -131,7 +151,8 @@ export default function VehicleItemLifePage() {
     name: '',
     model: '',
     type: 'EXCAVATOR',
-    currentMeterReading: '0',
+    siteId: '',
+    currentMeterReading: '',
     meterUnit: 'HOURS',
   });
 
@@ -152,7 +173,7 @@ export default function VehicleItemLifePage() {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `?site_id=${activeSiteId}` : '';
 
-      const [metricsRes, instRes, vehRes, itemsRes, outTxnsRes, failRes, relRes] = await Promise.all([
+      const [metricsRes, instRes, vehRes, itemsRes, outTxnsRes, failRes, relRes, statusLogsRes] = await Promise.all([
         fetch(`/api/v1/reports/vehicle-item-life-dashboard${siteQuery}`),
         fetch(`/api/v1/installations${siteQuery}`),
         fetch(`/api/v1/vehicles${siteQuery}`),
@@ -160,6 +181,7 @@ export default function VehicleItemLifePage() {
         fetch(`/api/v1/transactions?direction=OUTWARD${activeSiteId && activeSiteId !== 'ALL' ? `&site_id=${activeSiteId}` : ''}`),
         fetch(`/api/v1/reports/premature-failures${siteQuery}`),
         fetch(`/api/v1/reports/item-reliability${siteQuery}`),
+        fetch(`/api/v1/vehicles/status-logs${siteQuery}`),
       ]);
 
       if (metricsRes.ok) {
@@ -193,6 +215,10 @@ export default function VehicleItemLifePage() {
       if (relRes.ok) {
         const d = await relRes.json();
         setReliabilityReport(d.data?.report || []);
+      }
+      if (statusLogsRes && statusLogsRes.ok) {
+        const d = await statusLogsRes.json();
+        setStatusLogs(d.data || []);
       }
     } catch (err: any) {
       showNotification(err.message || 'Error loading dashboard data', 'error');
@@ -370,31 +396,134 @@ export default function VehicleItemLifePage() {
     }
   };
 
+  const openAddVehicleModal = () => {
+    setEditingVehicle(null);
+    setVehicleForm({
+      vehicleNumber: '',
+      name: '',
+      model: '',
+      type: 'EXCAVATOR',
+      siteId: activeSiteId && activeSiteId !== 'ALL' && !isHqContext ? activeSiteId : '',
+      currentMeterReading: '',
+      meterUnit: 'HOURS',
+    });
+    setIsAddVehicleModalOpen(true);
+  };
+
+  const openEditVehicleModal = (v: any) => {
+    setEditingVehicle(v);
+    setVehicleForm({
+      vehicleNumber: v.vehicleNumber || '',
+      name: v.name || '',
+      model: v.model || '',
+      type: v.type || 'EXCAVATOR',
+      siteId: v.siteId || v.site?.id || '',
+      currentMeterReading:
+        v.currentMeterReading !== undefined && v.currentMeterReading !== null
+          ? String(v.currentMeterReading)
+          : '',
+      meterUnit: v.meterUnit || 'HOURS',
+    });
+    setIsAddVehicleModalOpen(true);
+  };
+
   const handleAddVehicleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedNumber = vehicleForm.vehicleNumber.trim();
+    if (!trimmedNumber) {
+      showNotification('Vehicle Number is required', 'error');
+      return;
+    }
+    if (vehicleForm.currentMeterReading === '' || vehicleForm.currentMeterReading === null) {
+      showNotification('Meter Reading is required', 'error');
+      return;
+    }
+    const parsedMeter = parseFloat(vehicleForm.currentMeterReading);
+    if (!Number.isFinite(parsedMeter) || parsedMeter < 0) {
+      showNotification('Meter Reading must be a valid non-negative number', 'error');
+      return;
+    }
+
+    const effectiveSiteId =
+      vehicleForm.siteId || (activeSiteId && activeSiteId !== 'ALL' && !isHqContext ? activeSiteId : undefined);
+
     try {
-      const res = await fetch('/api/v1/vehicles', {
-        method: 'POST',
+      const isEdit = Boolean(editingVehicle);
+      const url = isEdit ? `/api/v1/vehicles/${editingVehicle.id}` : '/api/v1/vehicles';
+      const res = await fetch(url, {
+        method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          vehicle_number: vehicleForm.vehicleNumber,
+          vehicle_number: trimmedNumber,
           name: vehicleForm.name,
           model: vehicleForm.model,
           type: vehicleForm.type,
-          site_id: activeSiteId !== 'ALL' ? activeSiteId : undefined,
-          current_meter_reading: parseFloat(vehicleForm.currentMeterReading) || 0,
+          site_id: effectiveSiteId || null,
+          current_meter_reading: parsedMeter,
           meter_unit: vehicleForm.meterUnit,
         }),
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || 'Failed to add vehicle');
+      if (!res.ok) throw new Error(data.error?.message || `Failed to ${isEdit ? 'update' : 'add'} vehicle`);
 
-      showNotification(`Vehicle ${data.data.vehicleNumber} created successfully`);
+      showNotification(
+        `Vehicle ${data.data.vehicleNumber} ${isEdit ? 'updated' : 'created'} successfully`
+      );
       setIsAddVehicleModalOpen(false);
+      setEditingVehicle(null);
       loadAllData();
     } catch (err: any) {
       showNotification(err.message, 'error');
+    }
+  };
+
+  const handleConfirmStatusToggle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!statusToggleTarget) return;
+    setSubmittingStatusToggle(true);
+    try {
+      const { vehicle, nextStatus } = statusToggleTarget;
+      const res = await fetch(`/api/v1/vehicles/${vehicle.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus,
+          status_reason: statusToggleReason.trim() || undefined,
+          caller_site_id: activeSiteId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to update vehicle status');
+      }
+      showNotification(
+        `Vehicle ${vehicle.vehicleNumber} marked ${nextStatus === 'ACTIVE' ? 'Active' : 'Non-Active'}`
+      );
+      setStatusToggleTarget(null);
+      setStatusToggleReason('');
+      loadAllData();
+    } catch (err: any) {
+      showNotification(err.message, 'error');
+    } finally {
+      setSubmittingStatusToggle(false);
+    }
+  };
+
+  const openVehicleStatusLogModal = async (v: any) => {
+    setStatusLogVehicle(v);
+    setVehicleStatusHistory([]);
+    setLoadingVehicleLogs(true);
+    try {
+      const res = await fetch(`/api/v1/vehicles/${v.id}/status-logs`);
+      if (res.ok) {
+        const d = await res.json();
+        setVehicleStatusHistory(d.data || []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch vehicle status logs:', err);
+    } finally {
+      setLoadingVehicleLogs(false);
     }
   };
 
@@ -1261,58 +1390,220 @@ export default function VehicleItemLifePage() {
       {/* TAB 5: VEHICLES MASTER */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {activeTab === 'VEHICLES' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Vehicles & Heavy Equipment Fleet</h3>
-              <p className="text-xs text-slate-500">Fleet master and current running-hour meter status</p>
+        <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Vehicles &amp; Heavy Equipment Fleet</h3>
+                <p className="text-xs text-slate-500">
+                  Fleet master and current running-hour meter status
+                  {isHqContext ? ' • HQ controls vehicle Active / Non-Active status' : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openAddVehicleModal}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add New Vehicle
+              </button>
             </div>
-            <button
-              onClick={() => setIsAddVehicleModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add New Vehicle
-            </button>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm text-slate-600">
+                <thead className="bg-slate-50 text-slate-700 text-xs uppercase font-semibold border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 px-4">Vehicle Number</th>
+                    <th className="py-3 px-4">Name &amp; Model</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Plant Site</th>
+                    <th className="py-3 px-4 text-right">Current Meter</th>
+                    <th className="py-3 px-4 text-center">Active Items</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {vehicles.map((v) => {
+                    const isActive = v.status === 'ACTIVE';
+                    return (
+                      <tr key={v.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-bold text-slate-900 font-mono">{v.vehicleNumber}</td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-800">{v.name || '—'}</div>
+                          <span className="text-slate-400">{v.model}</span>
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-700">{v.type}</td>
+                        <td className="py-3 px-4">{v.site?.name || 'All Sites'}</td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-sm">
+                          {v.currentMeterReading} {v.meterUnit}
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold text-blue-600">
+                          {v._count?.installations || 0}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                              isActive
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : v.status === 'INACTIVE'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-amber-50 text-amber-700 border-amber-200'
+                            }`}
+                          >
+                            {v.status === 'INACTIVE' ? 'NON-ACTIVE' : v.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditVehicleModal(v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-300 rounded text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                              title="Edit vehicle details"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+
+                            {isHqContext && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatusToggleTarget({
+                                    vehicle: v,
+                                    nextStatus: isActive ? 'INACTIVE' : 'ACTIVE',
+                                  });
+                                  setStatusToggleReason('');
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                  isActive
+                                    ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                }`}
+                                title={isActive ? 'Make vehicle Non-Active (HQ)' : 'Make vehicle Active (HQ)'}
+                              >
+                                <Power className="w-3 h-3" />
+                                <span>{isActive ? 'Make Non-Active' : 'Make Active'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => openVehicleStatusLogModal(v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100 rounded text-[11px] font-semibold transition-colors cursor-pointer"
+                              title="View Active / Non-Active Status Log"
+                            >
+                              <History className="w-3 h-3" />
+                              <span>Status Log</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
-              <thead className="bg-slate-50 text-slate-700 text-xs uppercase font-semibold border-b border-slate-200">
-                <tr>
-                  <th className="py-3 px-4">Vehicle Number</th>
-                  <th className="py-3 px-4">Name & Model</th>
-                  <th className="py-3 px-4">Type</th>
-                  <th className="py-3 px-4">Plant Site</th>
-                  <th className="py-3 px-4 text-right">Current Meter</th>
-                  <th className="py-3 px-4 text-center">Active Items</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+          {/* Active / Non-Active Status Log Section */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <History className="w-4 h-4 text-blue-600" />
+                  <span>Vehicle Active / Non-Active Status Log</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Audit trail of vehicle activation and deactivation actions
+                </p>
+              </div>
+              <select
+                value={statusLogFilterVehicle}
+                onChange={(e) => setStatusLogFilterVehicle(e.target.value)}
+                className="h-8 px-2.5 border border-slate-200 rounded-lg text-xs bg-white text-slate-700"
+              >
+                <option value="ALL">All Vehicles</option>
                 {vehicles.map((v) => (
-                  <tr key={v.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-bold text-slate-900 font-mono">{v.vehicleNumber}</td>
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-slate-800">{v.name || '—'}</div>
-                      <span className="text-slate-400">{v.model}</span>
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-slate-700">{v.type}</td>
-                    <td className="py-3 px-4">{v.site?.name || 'All Sites'}</td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-sm">
-                      {v.currentMeterReading} {v.meterUnit}
-                    </td>
-                    <td className="py-3 px-4 text-center font-bold text-blue-600">
-                      {v._count?.installations || 0}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {v.status}
-                      </span>
-                    </td>
-                  </tr>
+                  <option key={v.id} value={v.id}>
+                    {v.vehicleNumber} ({v.name || v.model || 'Vehicle'})
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 text-slate-700 uppercase font-semibold border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-4">Date &amp; Time</th>
+                    <th className="py-2.5 px-4">Vehicle</th>
+                    <th className="py-2.5 px-4">Plant Site</th>
+                    <th className="py-2.5 px-4">Status Change</th>
+                    <th className="py-2.5 px-4">Reason</th>
+                    <th className="py-2.5 px-4">Changed By</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(() => {
+                    const filteredLogs = statusLogs.filter(
+                      (l) => statusLogFilterVehicle === 'ALL' || l.vehicleId === statusLogFilterVehicle
+                    );
+                    if (filteredLogs.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            No vehicle Active / Non-Active status transitions logged yet.
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return filteredLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono font-bold text-slate-900">
+                          {log.vehicle?.vehicleNumber || '—'}
+                          {log.vehicle?.name ? (
+                            <span className="font-sans font-normal text-slate-500 ml-1.5">
+                              ({log.vehicle.name})
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="py-2.5 px-4">{log.vehicle?.site?.name || 'All Sites'}</td>
+                        <td className="py-2.5 px-4">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                              {log.previousStatus === 'INACTIVE' ? 'NON-ACTIVE' : log.previousStatus}
+                            </span>
+                            <span className="text-slate-400">&rarr;</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-semibold text-[10px] border ${
+                                log.newStatus === 'ACTIVE'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {log.newStatus === 'INACTIVE' ? 'NON-ACTIVE' : log.newStatus}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">{log.reason || '—'}</td>
+                        <td className="py-2.5 px-4 font-medium text-slate-800">{log.changedBy}</td>
+                      </tr>
+                    ));
+                  })()}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -1348,11 +1639,13 @@ export default function VehicleItemLifePage() {
                   className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Select Vehicle...</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.vehicleNumber} (Current: {v.currentMeterReading} hrs)
-                    </option>
-                  ))}
+                  {vehicles
+                    .filter((v) => v.status === 'ACTIVE')
+                    .map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.vehicleNumber} (Current: {v.currentMeterReading} hrs)
+                      </option>
+                    ))}
                 </select>
               </div>
 
@@ -1455,11 +1748,13 @@ export default function VehicleItemLifePage() {
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Select Vehicle...</option>
-                    {vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.vehicleNumber} ({v.currentMeterReading} hrs)
-                      </option>
-                    ))}
+                    {vehicles
+                      .filter((v) => v.status === 'ACTIVE')
+                      .map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.vehicleNumber} ({v.currentMeterReading} hrs)
+                        </option>
+                      ))}
                   </select>
                 </div>
 
@@ -1870,21 +2165,32 @@ export default function VehicleItemLifePage() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* MODAL 5: ADD VEHICLE */}
+      {/* MODAL 5: ADD / EDIT VEHICLE */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {isAddVehicleModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-slate-900">Add New Vehicle / Machine</h3>
-              <button onClick={() => setIsAddVehicleModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <h3 className="font-bold text-slate-900">
+                {editingVehicle ? `Edit Vehicle: ${editingVehicle.vehicleNumber}` : 'Add New Vehicle / Machine'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddVehicleModalOpen(false);
+                  setEditingVehicle(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleAddVehicleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle Number</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Vehicle Number <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   required
@@ -1935,22 +2241,62 @@ export default function VehicleItemLifePage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Starting Meter Reading (Hours)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  required
-                  value={vehicleForm.currentMeterReading}
-                  onChange={(e) => setVehicleForm({ ...vehicleForm, currentMeterReading: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
-                />
+              {sites.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Plant Site</label>
+                  <select
+                    value={vehicleForm.siteId}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, siteId: e.target.value })}
+                    disabled={!editingVehicle && !isHqContext && Boolean(activeSiteId && activeSiteId !== 'ALL')}
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50"
+                  >
+                    <option value="">All Sites / Unassigned</option>
+                    {sites.map((s: any) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {editingVehicle ? 'Current Meter Reading' : 'Starting Meter Reading'}{' '}
+                    <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    placeholder="Enter meter reading"
+                    value={vehicleForm.currentMeterReading}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, currentMeterReading: e.target.value })}
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
+                  <select
+                    value={vehicleForm.meterUnit}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, meterUnit: e.target.value })}
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="HOURS">HOURS</option>
+                    <option value="KM">KM</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddVehicleModalOpen(false)}
+                  onClick={() => {
+                    setIsAddVehicleModalOpen(false);
+                    setEditingVehicle(null);
+                  }}
                   className="px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-50"
                 >
                   Cancel
@@ -1959,10 +2305,178 @@ export default function VehicleItemLifePage() {
                   type="submit"
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium"
                 >
-                  Add Vehicle
+                  {editingVehicle ? 'Save Changes' : 'Add Vehicle'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5b: HQ MAKE ACTIVE / NON-ACTIVE VEHICLE */}
+      {statusToggleTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-bold text-slate-900">
+                {statusToggleTarget.nextStatus === 'ACTIVE'
+                  ? `Activate Vehicle: ${statusToggleTarget.vehicle.vehicleNumber}`
+                  : `Deactivate Vehicle: ${statusToggleTarget.vehicle.vehicleNumber}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStatusToggleTarget(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmStatusToggle} className="space-y-4">
+              <p className="text-xs text-slate-600">
+                {statusToggleTarget.nextStatus === 'INACTIVE'
+                  ? 'Marking this vehicle as Non-Active will record this change in the Vehicle Status Log and exclude it from new site outward issues and meter/component entries.'
+                  : 'Marking this vehicle as Active will record this change in the Vehicle Status Log and re-enable it across operations.'}
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reason / Remarks
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder={
+                    statusToggleTarget.nextStatus === 'INACTIVE'
+                      ? 'e.g. Under major engine overhaul, Sent to central workshop...'
+                      : 'e.g. Maintenance completed, Back in operation...'
+                  }
+                  value={statusToggleReason}
+                  onChange={(e) => setStatusToggleReason(e.target.value)}
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStatusToggleTarget(null)}
+                  className="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingStatusToggle}
+                  className={`px-4 py-2 text-white rounded-lg text-xs font-semibold disabled:opacity-50 ${
+                    statusToggleTarget.nextStatus === 'ACTIVE'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {submittingStatusToggle
+                    ? 'Updating...'
+                    : statusToggleTarget.nextStatus === 'ACTIVE'
+                    ? 'Confirm Make Active'
+                    : 'Confirm Make Non-Active'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5c: VEHICLE ACTIVE / NON-ACTIVE STATUS LOG MODAL */}
+      {statusLogVehicle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl max-w-2xl w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                  <History className="w-4 h-4 text-blue-600" />
+                  <span>Status History: {statusLogVehicle.vehicleNumber}</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {statusLogVehicle.name || statusLogVehicle.model || 'Vehicle'} • Current:{' '}
+                  <strong>
+                    {statusLogVehicle.status === 'INACTIVE' ? 'NON-ACTIVE' : statusLogVehicle.status}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatusLogVehicle(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loadingVehicleLogs ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                Loading status history...
+              </div>
+            ) : vehicleStatusHistory.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No Active / Non-Active status changes recorded yet for this vehicle.
+              </div>
+            ) : (
+              <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">Date &amp; Time</th>
+                      <th className="py-2.5 px-3">Transition</th>
+                      <th className="py-2.5 px-3">Reason</th>
+                      <th className="py-2.5 px-3">Changed By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {vehicleStatusHistory.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                              {log.previousStatus === 'INACTIVE' ? 'NON-ACTIVE' : log.previousStatus}
+                            </span>
+                            <span>&rarr;</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-semibold text-[10px] border ${
+                                log.newStatus === 'ACTIVE'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {log.newStatus === 'INACTIVE' ? 'NON-ACTIVE' : log.newStatus}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">{log.reason || '—'}</td>
+                        <td className="py-2.5 px-3 font-medium text-slate-800">{log.changedBy}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setStatusLogVehicle(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

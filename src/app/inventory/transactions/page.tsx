@@ -26,9 +26,12 @@ import {
   Trash2,
   Layers,
   Sparkles,
+  Upload,
+  Info,
 } from 'lucide-react';
 import { useSiteContext } from '@/context/SiteContext';
-import { isOtherSiteContext } from '@/lib/site-helpers';
+import { isOtherSiteContext, resolveSiteType } from '@/lib/site-helpers';
+import { INDIAN_STATES } from '@/lib/vendor-csv';
 import SelectItemsModal, { CatalogItem } from '@/components/SelectItemsModal';
 import SearchableItemSelect from '@/components/SearchableItemSelect';
 import { ModalSizeControls, ModalSize, MODAL_SIZE_CLASSES } from '@/components/ModalSizeControls';
@@ -65,7 +68,6 @@ export default function TransactionsPage() {
   const [iqcRemarks, setIqcRemarks] = useState('');
   const [iqcShowRemarks, setIqcShowRemarks] = useState(false);
   const [submittingIqc, setSubmittingIqc] = useState(false);
-  const [inwardModalSize, setInwardModalSize] = useState<ModalSize>('xl');
   const [iqcModalSize, setIqcModalSize] = useState<ModalSize>('lg');
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemGroupsList, setItemGroupsList] = useState<any[]>([]);
@@ -73,11 +75,30 @@ export default function TransactionsPage() {
   const [allWarehousesList, setAllWarehousesList] = useState<any[]>([]);
   const [vendorsList, setVendorsList] = useState<any[]>([]);
   const [purchaseOrdersList, setPurchaseOrdersList] = useState<any[]>([]);
+  const [indentsList, setIndentsList] = useState<any[]>([]);
   const [employeesList, setEmployeesList] = useState<any[]>([]);
   const [liveInventoryList, setLiveInventoryList] = useState<any[]>([]);
   const [siteVehiclesList, setSiteVehiclesList] = useState<any[]>([]);
   const [pendingRequisitions, setPendingRequisitions] = useState<any[]>([]);
   const [pendingRequisitionIdFromUrl, setPendingRequisitionIdFromUrl] = useState<string | null>(null);
+  const [cancellingReqId, setCancellingReqId] = useState<string | null>(null);
+  const [inwardAddRowsCount, setInwardAddRowsCount] = useState<number>(1);
+  const [isAddVendorModalOpen, setIsAddVendorModalOpen] = useState(false);
+  const [submittingVendor, setSubmittingVendor] = useState(false);
+  const [newVendorData, setNewVendorData] = useState({
+    name: '',
+    code: '',
+    contact_person: '',
+    phone: '',
+    email: '',
+    gstin: '',
+    pan: '',
+    state: '',
+    city: '',
+    address: '',
+    payment_terms: '',
+    currency: '',
+  });
 
   // Inward Form Data
   interface InwardItemRow {
@@ -85,21 +106,51 @@ export default function TransactionsPage() {
     item_code: string;
     item_name: string;
     unit: string;
+    qty_alt: number | string;
     ordered_qty: number;
-    unit_price: number;
+    unit_price: number | string;
+    discount_percent: number | string;
     total_price: number;
     hsn_sac_code: string;
-    gst_rate: number;
+    gst_rate: number | string;
     tax_amount: number;
     total_with_gst: number;
     inward_qty: number | string;
+    remarks: string;
+    document: string;
   }
 
+  const createBlankInwardRow = (): InwardItemRow => ({
+    item_id: '',
+    item_code: '',
+    item_name: '',
+    unit: 'Pcs',
+    qty_alt: '' as any,
+    ordered_qty: 0,
+    unit_price: '' as any,
+    discount_percent: 0,
+    total_price: 0,
+    hsn_sac_code: '',
+    gst_rate: 18,
+    tax_amount: 0,
+    total_with_gst: 0,
+    inward_qty: '' as any,
+    remarks: '',
+    document: '',
+  });
+
   const [inwardForm, setInwardForm] = useState<{
+    item_type: string;
+    vendor_id: string;
     partner_name: string;
     po_id: string;
+    linked_indent_id: string;
+    linked_indent_no: string;
     sales_order: string;
     dest_warehouse_id: string;
+    delivery_address: string;
+    inward_date: string;
+    po_remark: string;
     item_id: string;
     qty: number | string;
     unit: string;
@@ -109,10 +160,17 @@ export default function TransactionsPage() {
     mrn_type: string;
     items: InwardItemRow[];
   }>({
+    item_type: 'RM',
+    vendor_id: '',
     partner_name: '',
     po_id: '',
+    linked_indent_id: '',
+    linked_indent_no: '',
     sales_order: '',
     dest_warehouse_id: '',
+    delivery_address: '',
+    inward_date: new Date().toISOString().split('T')[0],
+    po_remark: '',
     item_id: '',
     qty: '' as any,
     unit: '',
@@ -120,7 +178,7 @@ export default function TransactionsPage() {
     truck_number: '',
     invoice_number: '',
     mrn_type: '',
-    items: [],
+    items: [createBlankInwardRow()],
   });
 
   // Workshops list & Create Workshop Modal state
@@ -184,14 +242,16 @@ export default function TransactionsPage() {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Warehouse-scoped Quality and General Employees for Inward GRN
+  // Employees for Inspected By selector in Inward Request
   const inwardWarehouseEmployees = React.useMemo(() => {
-    if (!inwardForm.dest_warehouse_id) return [];
-    return employeesList.filter(
+    const whId = inwardForm.dest_warehouse_id;
+    if (!whId) return employeesList;
+    const assigned = employeesList.filter(
       (e) =>
         Array.isArray(e.warehouses) &&
-        e.warehouses.some((w: any) => w.id === inwardForm.dest_warehouse_id)
+        e.warehouses.some((w: any) => w.id === whId)
     );
+    return assigned.length > 0 ? assigned : employeesList;
   }, [employeesList, inwardForm.dest_warehouse_id]);
 
   const qualityEmployees = React.useMemo(() => {
@@ -205,28 +265,6 @@ export default function TransactionsPage() {
   const otherEmployees = React.useMemo(() => {
     return inwardWarehouseEmployees.filter((e) => !qualityEmployees.some((q) => q.id === e.id));
   }, [inwardWarehouseEmployees, qualityEmployees]);
-
-  // All approved POs across current site for awaiting inward banner
-  const approvedPurchaseOrders = React.useMemo(() => {
-    return purchaseOrdersList.filter(
-      (po) => po.status === 'ISSUED' || po.status === 'APPROVED' || po.status === 'PARTIALLY_RECEIVED'
-    );
-  }, [purchaseOrdersList]);
-
-  // Approved POs filtered by selected vendor
-  const vendorApprovedPOs = React.useMemo(() => {
-    return purchaseOrdersList.filter((po) => {
-      const isApproved = po.status === 'ISSUED' || po.status === 'APPROVED' || po.status === 'PARTIALLY_RECEIVED';
-      if (!isApproved) return false;
-      if (!inwardForm.partner_name) return true;
-      const vName = inwardForm.partner_name.toLowerCase().trim();
-      return (
-        (po.vendor?.name && po.vendor.name.toLowerCase().trim() === vName) ||
-        po.vendor_id === inwardForm.partner_name ||
-        po.vendorId === inwardForm.partner_name
-      );
-    });
-  }, [purchaseOrdersList, inwardForm.partner_name]);
 
   // Group all available warehouses across all sites for Destination Warehouse selection
   const destinationWarehousesGrouped = React.useMemo(() => {
@@ -244,76 +282,28 @@ export default function TransactionsPage() {
     return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
   }, [allWarehousesList, warehousesList]);
 
-  // Items associated strictly with the selected vendor
-  const vendorAssociatedItems = React.useMemo(() => {
-    if (!inwardForm.partner_name) {
-      return [];
-    }
-
-    const vendorNameLower = inwardForm.partner_name.toLowerCase().trim();
-    const vendorObj = vendorsList.find(
-      (v) => v.name?.toLowerCase().trim() === vendorNameLower || v.id === inwardForm.partner_name
-    );
-    const vendorCodeLower = vendorObj?.code ? vendorObj.code.toLowerCase().trim() : '';
-    const vendorId = vendorObj?.id || '';
-
-    // 1. If a specific PO is selected, show only items present in that PO
-    if (inwardForm.po_id) {
-      const selectedPo = purchaseOrdersList.find((p) => p.id === inwardForm.po_id);
-      if (selectedPo && Array.isArray(selectedPo.items) && selectedPo.items.length > 0) {
-        return selectedPo.items.map((it: any) => {
-          const matchCatalog = itemsCatalog.find(
-            (c) => c.id === (it.itemId || it.item_id) || c.item_code === (it.itemCode || it.item_code)
-          );
-          return (
-            matchCatalog || {
-              id: it.itemId || it.item_id,
-              item_code: it.itemCode || it.item_code,
-              name: it.itemName || it.item_name || it.item?.name || 'Item',
-              unit: it.unit || it.item?.unit || 'Pcs',
-              ordered_quantity: it.orderedQuantity || it.ordered_quantity,
-            }
-          );
-        });
+  // Keep Delivery Address & receiving Central warehouse synced if opened before prerequisites finish loading
+  useEffect(() => {
+    if (!isInwardModalOpen || isSubSiteOnly) return;
+    setInwardForm((prev) => {
+      const nextDelivery =
+        prev.delivery_address ||
+        (activeSiteId && activeSiteId !== 'ALL'
+          ? activeSiteId
+          : sites.find((s: any) => resolveSiteType(s) === 'CENTRAL')?.id ||
+            sites[0]?.id ||
+            '');
+      const nextWh = prev.dest_warehouse_id || resolveReceivingWarehouseId(nextDelivery);
+      if (nextDelivery === prev.delivery_address && nextWh === prev.dest_warehouse_id) {
+        return prev;
       }
-    }
-
-    // 2. Otherwise find items associated with this vendor:
-    // a) From purchase orders of this vendor
-    const matchingPos = purchaseOrdersList.filter(
-      (p) =>
-        (p.vendor?.name && p.vendor.name.toLowerCase().trim() === vendorNameLower) ||
-        (vendorId && (p.vendor_id === vendorId || p.vendorId === vendorId)) ||
-        (vendorCodeLower && p.vendor?.code && p.vendor.code.toLowerCase().trim() === vendorCodeLower)
-    );
-
-    const vendorItemIds = new Set<string>();
-    const vendorItemCodes = new Set<string>();
-
-    matchingPos.forEach((p) => {
-      (p.items || []).forEach((it: any) => {
-        const iId = it.itemId || it.item_id;
-        const iCode = (it.itemCode || it.item_code || '').toLowerCase().trim();
-        if (iId) vendorItemIds.add(iId);
-        if (iCode) vendorItemCodes.add(iCode);
-      });
+      return {
+        ...prev,
+        delivery_address: nextDelivery,
+        dest_warehouse_id: nextWh,
+      };
     });
-
-    // b) From itemsCatalog where linked_partners mentions this vendor
-    const matched = itemsCatalog.filter((item) => {
-      if (vendorItemIds.has(item.id)) return true;
-      if (item.item_code && vendorItemCodes.has(item.item_code.toLowerCase().trim())) return true;
-      if (item.linked_partners) {
-        const lp = item.linked_partners.toLowerCase();
-        if (lp.includes(vendorNameLower)) return true;
-        if (vendorCodeLower && lp.includes(vendorCodeLower)) return true;
-        if (vendorId && lp.includes(vendorId.toLowerCase())) return true;
-      }
-      return false;
-    });
-
-    return matched;
-  }, [inwardForm.partner_name, inwardForm.po_id, itemsCatalog, purchaseOrdersList, vendorsList]);
+  }, [isInwardModalOpen, isSubSiteOnly, activeSiteId, sites, allWarehousesList, warehousesList]);
 
   // Warehouses strictly belonging to the currently active site
   const outwardSiteWarehouses = React.useMemo(() => {
@@ -523,44 +513,263 @@ export default function TransactionsPage() {
       const hsnSacCode =
         it.item?.hsnSacCode ||
         it.item?.hsn_sac_code ||
+        it.hsn ||
         matchCat?.hsn_sac_code ||
         matchCat?.hsnSacCode ||
-        '—';
+        '';
 
       return {
         item_id: itemId,
         item_code: itemCode,
         item_name: itemName,
         unit,
+        qty_alt: it.qtyAlt ?? it.qty_alt ?? ('' as any),
         ordered_qty: orderedQty,
         unit_price: unitPrice,
+        discount_percent: Number(it.discountPercent ?? it.discount_percent ?? 0),
         total_price: totalPrice,
         hsn_sac_code: hsnSacCode,
         gst_rate: gstRate,
         tax_amount: taxAmount,
         total_with_gst: totalWithGst,
         inward_qty: orderedQty, // Inward quantity strictly equal to quantity of items in PO
+        remarks: it.remarks || '',
+        document: '',
       };
     });
   };
 
-  const handleVendorChangeInward = (vendorName: string) => {
-    // If current po_id doesn't belong to new vendor, reset po_id
+  const formatINR = (amount: number) =>
+    `₹${Number(amount || 0).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
+  const inwardComputedTotals = React.useMemo(() => {
+    let subtotal = 0;
+    let taxTotal = 0;
+    for (const line of inwardForm.items) {
+      const q = parseFloat(line.inward_qty as any) || 0;
+      const p = parseFloat(line.unit_price as any) || 0;
+      const d = parseFloat(line.discount_percent as any) || 0;
+      const g = parseFloat(line.gst_rate as any) || 0;
+      const taxable = Math.max(0, q * p * (1 - d / 100));
+      subtotal += taxable;
+      taxTotal += taxable * (g / 100);
+    }
+    return {
+      subtotal,
+      taxTotal,
+      total: subtotal + taxTotal,
+    };
+  }, [inwardForm.items]);
+
+  const resolveReceivingWarehouseId = (
+    deliverySiteId?: string,
+    customWarehouses?: any[]
+  ): string => {
+    const whs =
+      customWarehouses && customWarehouses.length > 0
+        ? customWarehouses
+        : allWarehousesList.length > 0
+        ? allWarehousesList
+        : warehousesList;
+    const stockHolding = whs.filter(
+      (w: any) => !w.isDeleted && w.isStockHolding !== false && w.orgRole !== 'HQ' && w.org_role !== 'HQ'
+    );
+    const isCentralWh = (w: any) =>
+      w.org_role === 'CENTRAL' ||
+      w.orgRole === 'CENTRAL' ||
+      w.site?.siteType === 'CENTRAL' ||
+      w.site?.site_type === 'CENTRAL';
+
+    if (deliverySiteId) {
+      const siteCentralWh = stockHolding.find(
+        (w: any) => (w.site_id === deliverySiteId || w.siteId === deliverySiteId) && isCentralWh(w)
+      );
+      if (siteCentralWh) return siteCentralWh.id;
+    }
+
+    const centralWh = stockHolding.find(isCentralWh);
+    if (centralWh) return centralWh.id;
+    return stockHolding[0]?.id || '';
+  };
+
+  const handleOpenNewInwardModal = () => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const defaultDeliverySite =
+      activeSiteId && activeSiteId !== 'ALL'
+        ? activeSiteId
+        : sites.find((s: any) => resolveSiteType(s) === 'CENTRAL')?.id ||
+          sites[0]?.id ||
+          '';
+    const resolvedWhId = resolveReceivingWarehouseId(defaultDeliverySite);
+
+    setInwardAddRowsCount(1);
+    setInwardForm({
+      item_type: 'RM',
+      vendor_id: '',
+      partner_name: '',
+      po_id: '',
+      linked_indent_id: '',
+      linked_indent_no: '',
+      sales_order: '',
+      dest_warehouse_id: resolvedWhId,
+      delivery_address: defaultDeliverySite,
+      inward_date: todayStr,
+      po_remark: '',
+      item_id: '',
+      qty: '' as any,
+      unit: '',
+      inspected_by: '',
+      truck_number: '',
+      invoice_number: '',
+      mrn_type: '',
+      items: [createBlankInwardRow()],
+    });
+    setIsInwardModalOpen(true);
+  };
+
+  const handleIndentSelectionInward = (indentId: string) => {
+    const selectedIndent = indentsList.find((i: any) => i.id === indentId);
+    if (selectedIndent) {
+      const indentNo = selectedIndent.indent_number || selectedIndent.indentNumber || '';
+      const mappedRows: InwardItemRow[] =
+        Array.isArray(selectedIndent.items) && selectedIndent.items.length > 0
+          ? selectedIndent.items.map((it: any) => {
+              const cat = itemsCatalog.find(
+                (c: any) =>
+                  c.id === (it.itemId || it.item_id) ||
+                  (it.itemCode && c.item_code?.toLowerCase() === it.itemCode.toLowerCase()) ||
+                  (it.item_code && c.item_code?.toLowerCase() === it.item_code.toLowerCase())
+              );
+              const qtyVal =
+                it.qtyPrimary || it.qty_primary || it.qtyAlt || it.qty_alt || ('' as any);
+              return {
+                item_id: it.itemId || it.item_id || cat?.id || '',
+                item_code: it.itemCode || it.item_code || cat?.item_code || '',
+                item_name: it.itemName || it.item_name || cat?.name || 'Standard Item',
+                unit: it.unit || cat?.unit || 'Pcs',
+                qty_alt: it.qtyAlt ?? it.qty_alt ?? ('' as any),
+                ordered_qty: Number(qtyVal) || 0,
+                unit_price: '' as any,
+                discount_percent: 0,
+                total_price: 0,
+                hsn_sac_code: it.hsn || cat?.hsn_sac_code || cat?.hsn_sac || '',
+                gst_rate: it.gst_rate ?? cat?.gst_rate ?? 18,
+                tax_amount: 0,
+                total_with_gst: 0,
+                inward_qty: qtyVal,
+                remarks: it.remarks || '',
+                document: '',
+              };
+            })
+          : [createBlankInwardRow()];
+
+      const indentSiteId = selectedIndent.site_id || selectedIndent.siteId || '';
+      setInwardForm((prev) => ({
+        ...prev,
+        linked_indent_id: indentId,
+        linked_indent_no: indentNo,
+        item_type: selectedIndent.indentType || selectedIndent.indent_type || prev.item_type || 'RM',
+        po_remark: selectedIndent.remarks || selectedIndent.notes || prev.po_remark,
+        delivery_address: prev.delivery_address || indentSiteId,
+        items: mappedRows,
+      }));
+    } else {
+      setInwardForm((prev) => ({
+        ...prev,
+        linked_indent_id: '',
+        linked_indent_no: '',
+      }));
+    }
+  };
+
+  const handleSaveNewVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newVendorData.name.trim()) {
+      showNotification('Vendor legal name is required', 'error');
+      return;
+    }
+    if (!newVendorData.state) {
+      showNotification('State is required for Indian tax compliance', 'error');
+      return;
+    }
+    setSubmittingVendor(true);
+    try {
+      const res = await fetch('/api/v1/vendors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...newVendorData,
+          site_id: activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error?.message || 'Failed to create vendor');
+      }
+      const created = await res.json();
+      const createdVendor = created.data || created;
+      showNotification(`Vendor "${createdVendor.name}" registered successfully!`);
+
+      const resVendors = await fetch('/api/v1/vendors');
+      if (resVendors.ok) {
+        const d = await resVendors.json();
+        setVendorsList(d.data || []);
+      }
+
+      setInwardForm((prev) => ({
+        ...prev,
+        vendor_id: createdVendor.id || '',
+        partner_name: createdVendor.name || '',
+      }));
+      setIsAddVendorModalOpen(false);
+      setNewVendorData({
+        name: '',
+        code: '',
+        contact_person: '',
+        phone: '',
+        email: '',
+        gstin: '',
+        pan: '',
+        state: '',
+        city: '',
+        address: '',
+        payment_terms: '',
+        currency: '',
+      });
+    } catch (err: any) {
+      showNotification(err.message || 'Failed to create vendor', 'error');
+    } finally {
+      setSubmittingVendor(false);
+    }
+  };
+
+  const handleVendorChangeInward = (vendorValue: string) => {
+    const matchedVendor = vendorsList.find(
+      (v) => v.id === vendorValue || v.name === vendorValue
+    );
+    const vendorName = matchedVendor?.name || vendorValue;
+    const vendorId = matchedVendor?.id || '';
     const matchingPo = purchaseOrdersList.find(
       (p) =>
         p.id === inwardForm.po_id &&
         ((p.vendor?.name && p.vendor.name.toLowerCase().trim() === vendorName.toLowerCase().trim()) ||
-          p.vendor_id === vendorName)
+          p.vendor_id === vendorName ||
+          p.vendor_id === vendorId)
     );
 
     setInwardForm((prev) => ({
       ...prev,
+      vendor_id: vendorId,
       partner_name: vendorName,
       po_id: matchingPo ? prev.po_id : '',
-      item_id: matchingPo ? prev.item_id : '',
-      unit: matchingPo ? prev.unit : '',
-      qty: matchingPo ? prev.qty : ('' as any),
-      items: matchingPo ? prev.items : [],
+      items: matchingPo
+        ? prev.items
+        : prev.items.length > 0
+        ? prev.items
+        : [createBlankInwardRow()],
     }));
   };
 
@@ -572,24 +781,25 @@ export default function TransactionsPage() {
   ) => {
     const mappedItems = mapPoItemsToInward(po, customCatalog);
     const firstItem = mappedItems[0] || po.items?.[0];
-    const sourceList =
-      customWarehouses && customWarehouses.length > 0
-        ? customWarehouses
-        : allWarehousesList.length > 0
-        ? allWarehousesList
-        : warehousesList;
-    const warehouseMatch = po.site_id
-      ? sourceList.find((w) => w.site_id === po.site_id)
-      : sourceList[0];
+    const resolvedWhId = resolveReceivingWarehouseId(po.site_id, customWarehouses);
 
     const vList = customVendors && customVendors.length > 0 ? customVendors : vendorsList;
     const matchedVendor = vList.find((v) => v.id === po.vendor_id || v.name === po.vendor?.name);
+    const todayStr = new Date().toISOString().split('T')[0];
 
+    setInwardAddRowsCount(1);
     setInwardForm({
+      item_type: po.item_type || 'RM',
+      vendor_id: matchedVendor?.id || po.vendor_id || '',
       partner_name: matchedVendor?.name || po.vendor?.name || '',
       po_id: po.id,
+      linked_indent_id: po.linked_indent_id || po.linkedIndentId || '',
+      linked_indent_no: po.linked_indent_no || po.linkedIndentNo || '',
       sales_order: '',
-      dest_warehouse_id: warehouseMatch?.id || '',
+      dest_warehouse_id: resolvedWhId,
+      delivery_address: po.site_id || (activeSiteId && activeSiteId !== 'ALL' ? activeSiteId : ''),
+      inward_date: todayStr,
+      po_remark: po.notes || '',
       item_id: firstItem ? (firstItem.item_id || (firstItem as any).itemId || '') : '',
       qty: firstItem ? (firstItem.ordered_qty ?? (firstItem as any).orderedQuantity ?? '') : '',
       unit: firstItem?.unit || '',
@@ -597,7 +807,7 @@ export default function TransactionsPage() {
       truck_number: '',
       invoice_number: po.po_number ? `INV-${po.po_number}` : '',
       mrn_type: '',
-      items: mappedItems,
+      items: mappedItems.length > 0 ? mappedItems : [createBlankInwardRow()],
     });
     setDirectionTab('INWARD');
     setIsInwardModalOpen(true);
@@ -608,45 +818,28 @@ export default function TransactionsPage() {
     if (selectedPo) {
       const mappedItems = mapPoItemsToInward(selectedPo);
       const firstItem = mappedItems[0] || selectedPo.items?.[0];
-      const sourceList = allWarehousesList.length > 0 ? allWarehousesList : warehousesList;
-      const warehouseMatch = selectedPo.site_id
-        ? sourceList.find((w) => w.site_id === selectedPo.site_id)
-        : null;
+      const resolvedWhId = resolveReceivingWarehouseId(selectedPo.site_id);
 
       setInwardForm((prev) => ({
         ...prev,
         po_id: poId,
+        vendor_id: selectedPo.vendor_id || prev.vendor_id,
         partner_name: selectedPo.vendor?.name || prev.partner_name,
-        dest_warehouse_id: warehouseMatch?.id || prev.dest_warehouse_id,
+        dest_warehouse_id: resolvedWhId || prev.dest_warehouse_id,
+        delivery_address: selectedPo.site_id || prev.delivery_address,
+        po_remark: selectedPo.notes || prev.po_remark,
         item_id: firstItem ? (firstItem.item_id || (firstItem as any).itemId || '') : '',
         qty: firstItem ? (firstItem.ordered_qty ?? (firstItem as any).orderedQuantity ?? '') : '',
         unit: firstItem?.unit || '',
         invoice_number: prev.invoice_number || (selectedPo.po_number ? `INV-${selectedPo.po_number}` : ''),
-        items: mappedItems,
+        items: mappedItems.length > 0 ? mappedItems : prev.items,
       }));
     } else {
       setInwardForm((prev) => ({
         ...prev,
         po_id: '',
-        item_id: '',
-        unit: '',
-        qty: '' as any,
-        items: [],
       }));
     }
-  };
-
-  const handleItemChangeInward = (itemId: string) => {
-    const selectedItem =
-      vendorAssociatedItems.find((i: any) => i.id === itemId) ||
-      itemsCatalog.find((i) => i.id === itemId);
-
-    setInwardForm((prev) => ({
-      ...prev,
-      item_id: itemId,
-      unit: selectedItem?.unit || prev.unit || '',
-      qty: selectedItem?.ordered_quantity || prev.qty || '',
-    }));
   };
 
   const fetchTransactions = async () => {
@@ -679,12 +872,21 @@ export default function TransactionsPage() {
   const fetchPrerequisites = async () => {
     try {
       const siteQuery = activeSiteId && activeSiteId !== 'ALL' ? `site_id=${activeSiteId}` : '';
+      const activeSiteType = activeSite ? resolveSiteType(activeSite) : 'HQ';
+      const itemsUrl =
+        !isSubSiteOnly && (activeSiteType === 'HQ' || !siteQuery)
+          ? '/api/v1/items?all_sites=true&page_size=5000&compact=true'
+          : `/api/v1/items?page_size=5000${siteQuery ? `&${siteQuery}` : ''}`;
+      const vendorsUrl = !isSubSiteOnly
+        ? '/api/v1/vendors'
+        : `/api/v1/vendors${siteQuery ? `?${siteQuery}` : ''}`;
+
       const [itRes, igRes, whRes, allWhRes, vnRes, poRes, empRes, invRes, wsRes, vehRes] = await Promise.all([
-        fetch(`/api/v1/items?page_size=5000${siteQuery ? `&${siteQuery}` : ''}`),
+        fetch(itemsUrl),
         fetch(`/api/v1/item-groups${siteQuery ? `?${siteQuery}` : ''}`),
         fetch(`/api/v1/warehouses${siteQuery ? `?${siteQuery}` : ''}`),
         fetch('/api/v1/warehouses'),
-        fetch(`/api/v1/vendors${siteQuery ? `?${siteQuery}` : ''}`),
+        fetch(vendorsUrl),
         fetch(`/api/v1/purchase-orders?page_size=100${siteQuery ? `&${siteQuery}` : ''}`),
         fetch(`/api/v1/employees?page_size=200`),
         fetch(`/api/v1/live-inventory${siteQuery ? `?${siteQuery}` : ''}`),
@@ -702,12 +904,19 @@ export default function TransactionsPage() {
       if (wsRes && wsRes.ok) setWorkshopsList((await wsRes.json()).data || []);
       if (vehRes && vehRes.ok) setSiteVehiclesList((await vehRes.json()).data || []);
       if (!isSubSiteOnly) {
-        const reqRes = await fetch('/api/v1/stock/transfers?status=PENDING&page_size=50');
+        const [reqRes, indRes] = await Promise.all([
+          fetch('/api/v1/stock/transfers?status=PENDING,PARTIALLY_APPROVED&page_size=50'),
+          fetch(`/api/v1/purchase-indents${siteQuery ? `?${siteQuery}` : ''}`),
+        ]);
         if (reqRes.ok) {
           setPendingRequisitions((await reqRes.json()).data || []);
         }
+        if (indRes.ok) {
+          setIndentsList((await indRes.json()).data || []);
+        }
       } else {
         setPendingRequisitions([]);
+        setIndentsList([]);
       }
     } catch (err) {
       console.error('Error fetching prerequisites:', err);
@@ -720,7 +929,7 @@ export default function TransactionsPage() {
       return;
     }
     try {
-      const reqRes = await fetch('/api/v1/stock/transfers?status=PENDING&page_size=50');
+      const reqRes = await fetch('/api/v1/stock/transfers?status=PENDING,PARTIALLY_APPROVED&page_size=50');
       if (reqRes.ok) {
         setPendingRequisitions((await reqRes.json()).data || []);
       }
@@ -729,17 +938,51 @@ export default function TransactionsPage() {
     }
   };
 
+  const handleCancelRequisition = async (req: any) => {
+    const isPartial = req.status === 'PARTIALLY_APPROVED';
+    const confirmMsg = isPartial
+      ? `Cancel the remaining unfulfilled items of ${req.transfer_no}? Already dispatched items will remain valid.`
+      : `Cancel material requisition ${req.transfer_no}?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setCancellingReqId(req.id);
+    try {
+      const res = await fetch(`/api/v1/stock/transfers/${req.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error?.message || 'Failed to cancel requisition');
+      }
+      showNotification(
+        isPartial
+          ? `Remaining items of ${req.transfer_no} cancelled.`
+          : `Requisition ${req.transfer_no} cancelled.`
+      );
+      await fetchPendingRequisitions();
+    } catch (err: any) {
+      showNotification(err.message || 'Error cancelling requisition', 'error');
+    } finally {
+      setCancellingReqId(null);
+    }
+  };
+
   const handleOpenOutwardForRequisition = (req: any, customEmployees?: any[]) => {
     const emps = customEmployees && customEmployees.length > 0 ? customEmployees : employeesList;
     const whEmp = emps.find((e) =>
       e.warehouses?.some((w: any) => w.id === req.src_warehouse_id)
     );
-    const reqLines = Array.isArray(req.lines) && req.lines.length > 0
-      ? req.lines.map((l: any) => ({
+    const openLines = Array.isArray(req.lines)
+      ? req.lines.filter((l: any) => (l.remaining_qty !== undefined ? Number(l.remaining_qty) : Number(l.qty)) > 0)
+      : [];
+    const reqLines = openLines.length > 0
+      ? openLines.map((l: any) => ({
           item_id: l.item_id || '',
           item_code: l.item_code || '',
           item_name: l.item_name || '',
-          qty: l.qty ?? '',
+          qty: l.remaining_qty !== undefined ? l.remaining_qty : (l.qty ?? ''),
           unit: l.unit || 'Pcs',
           warehouse_id: req.src_warehouse_id,
         }))
@@ -859,15 +1102,15 @@ export default function TransactionsPage() {
             if (poData) {
               handleOpenInwardForPo(poData, loadedWhs, loadedVns, loadedItems);
             } else {
-              setIsInwardModalOpen(true);
+              handleOpenNewInwardModal();
             }
           } catch (err) {
             console.error('Error auto-loading PO for inward:', err);
-            setIsInwardModalOpen(true);
+            handleOpenNewInwardModal();
           }
         })();
       } else {
-        setIsInwardModalOpen(true);
+        handleOpenNewInwardModal();
       }
     }
   }, []);
@@ -1144,97 +1387,80 @@ export default function TransactionsPage() {
   const handleSaveInward = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inwardForm.partner_name?.trim()) {
-      showNotification('Supplier / Vendor is required', 'error');
-      return;
-    }
-    if (!inwardForm.dest_warehouse_id) {
-      showNotification('Destination warehouse is required', 'error');
+      showNotification('Vendor selection is required', 'error');
       return;
     }
 
-    // 1. Inward against Purchase Order with full line items
-    if (inwardForm.po_id && inwardForm.items && inwardForm.items.length > 0) {
-      for (const it of inwardForm.items) {
-        const inQty = parseFloat(it.inward_qty as any);
-        if (isNaN(inQty) || inQty <= 0) {
-          showNotification(
-            `Inward quantity for ${it.item_name || 'item'} must be greater than 0`,
-            'error'
-          );
-          return;
-        }
-      }
+    const resolvedWhId =
+      inwardForm.dest_warehouse_id || resolveReceivingWarehouseId(inwardForm.delivery_address);
+    if (!resolvedWhId) {
+      showNotification('Central receiving warehouse could not be resolved', 'error');
+      return;
+    }
 
-      setSubmittingForm(true);
-      try {
-        const payload = {
-          direction: 'INWARD',
-          partner_name: inwardForm.partner_name.trim(),
-          po_id: inwardForm.po_id,
-          sales_order: inwardForm.sales_order || null,
-          dest_warehouse_id: inwardForm.dest_warehouse_id,
-          inspected_by: inwardForm.inspected_by || null,
-          truck_number: inwardForm.truck_number || null,
-          invoice_number: inwardForm.invoice_number || null,
-          mrn_type: inwardForm.mrn_type || 'STANDARD',
-          status: 'IQC_PENDING',
-          item_id: inwardForm.items[0]?.item_id,
-          qty: parseFloat(inwardForm.items[0]?.inward_qty as any),
-          unit: inwardForm.items[0]?.unit || 'Pcs',
-          items: inwardForm.items.map((it) => ({
-            item_id: it.item_id,
-            qty: parseFloat(it.inward_qty as any),
-            unit: it.unit || 'Pcs',
-          })),
-        };
+    const selectedLines = (inwardForm.items || []).filter((it) => it.item_id);
+    if (selectedLines.length === 0) {
+      showNotification('Please select at least one item', 'error');
+      return;
+    }
 
-        const res = await fetch('/api/v1/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.error?.message || 'Failed to create inward request');
-        }
-
+    for (const it of selectedLines) {
+      const inQty = parseFloat(it.inward_qty as any);
+      if (isNaN(inQty) || inQty <= 0) {
         showNotification(
-          'Inward GRN request created & Purchase Order marked as complete!'
+          `Quantity for ${it.item_name || it.item_code || 'item'} must be greater than 0`,
+          'error'
         );
-        setIsInwardModalOpen(false);
-        fetchTransactions();
-        fetchPrerequisites();
-      } catch (err: any) {
-        showNotification(err.message, 'error');
-      } finally {
-        setSubmittingForm(false);
+        return;
       }
-      return;
     }
 
-    // 2. Direct Inward fallback (without PO)
-    if (!inwardForm.item_id) {
-      showNotification('Item selection is required', 'error');
-      return;
-    }
-    const inQty = parseFloat(inwardForm.qty as any);
-    if (isNaN(inQty) || inQty <= 0) {
-      showNotification('Inward quantity must be greater than 0', 'error');
-      return;
-    }
+    const todayStr = new Date().toISOString().split('T')[0];
+    const effectiveTxnDate =
+      !inwardForm.inward_date || inwardForm.inward_date === todayStr
+        ? new Date().toISOString()
+        : new Date(`${inwardForm.inward_date}T12:00:00`).toISOString();
 
     setSubmittingForm(true);
     try {
+      const payload = {
+        direction: 'INWARD',
+        partner_name: inwardForm.partner_name.trim(),
+        vendor_id: inwardForm.vendor_id || null,
+        po_id: inwardForm.po_id || null,
+        linked_indent_id: inwardForm.linked_indent_id || null,
+        sales_order: inwardForm.linked_indent_no || inwardForm.sales_order || null,
+        dest_warehouse_id: resolvedWhId,
+        delivery_address: inwardForm.delivery_address || null,
+        item_type: inwardForm.item_type || 'RM',
+        po_remark: inwardForm.po_remark || null,
+        inspected_by: inwardForm.inspected_by || null,
+        truck_number: inwardForm.truck_number || null,
+        invoice_number: inwardForm.invoice_number || null,
+        mrn_type: inwardForm.mrn_type || 'STANDARD',
+        txn_date: effectiveTxnDate,
+        status: 'IQC_PENDING',
+        item_id: selectedLines[0]?.item_id,
+        qty: parseFloat(selectedLines[0]?.inward_qty as any),
+        unit: selectedLines[0]?.unit || 'Pcs',
+        items: selectedLines.map((it) => ({
+          item_id: it.item_id,
+          qty: parseFloat(it.inward_qty as any),
+          qty_alt: it.qty_alt === '' ? null : parseFloat(it.qty_alt as any),
+          unit: it.unit || 'Pcs',
+          unit_price: it.unit_price === '' ? 0 : parseFloat(it.unit_price as any),
+          discount_percent: it.discount_percent === '' ? 0 : parseFloat(it.discount_percent as any),
+          gst_rate: it.gst_rate === '' ? 0 : parseFloat(it.gst_rate as any),
+          hsn: it.hsn_sac_code || null,
+          remarks: it.remarks || null,
+          document: it.document || null,
+        })),
+      };
+
       const res = await fetch('/api/v1/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...inwardForm,
-          qty: inQty,
-          direction: 'INWARD',
-          status: 'IQC_PENDING',
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -1242,7 +1468,11 @@ export default function TransactionsPage() {
         throw new Error(err.error?.message || 'Failed to create inward request');
       }
 
-      showNotification('Inward GRN request created successfully!');
+      showNotification(
+        inwardForm.po_id
+          ? 'Inward GRN request created & Purchase Order marked as complete!'
+          : 'Inward request created successfully!'
+      );
       setIsInwardModalOpen(false);
       fetchTransactions();
       fetchPrerequisites();
@@ -1952,23 +2182,7 @@ export default function TransactionsPage() {
           {/* Action Buttons */}
           {!isSubSiteOnly ? (
             <button
-              onClick={() => {
-                setInwardForm({
-                  partner_name: '',
-                  po_id: '',
-                  sales_order: '',
-                  dest_warehouse_id: '',
-                  item_id: '',
-                  qty: '' as any,
-                  unit: '',
-                  inspected_by: '',
-                  truck_number: '',
-                  invoice_number: '',
-                  mrn_type: '',
-                  items: [],
-                });
-                setIsInwardModalOpen(true);
-              }}
+              onClick={handleOpenNewInwardModal}
               className="h-8 px-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
             >
               <ArrowDownLeft className="w-3.5 h-3.5" />
@@ -2249,9 +2463,15 @@ export default function TransactionsPage() {
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center flex-wrap gap-2">
                       <span className="font-mono font-bold text-blue-700">{req.transfer_no}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                        PENDING DISPATCH
-                      </span>
+                      {req.status === 'PARTIALLY_APPROVED' ? (
+                        <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold">
+                          PARTIALLY APPROVED
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          PENDING DISPATCH
+                        </span>
+                      )}
                       <span className="text-slate-700 font-semibold">
                         To: {req.dest_warehouse_name}
                         {req.dest_site_name ? ` (${req.dest_site_name})` : ''}
@@ -2269,14 +2489,19 @@ export default function TransactionsPage() {
                       <span className="font-semibold text-slate-700">
                         {req.lines?.length || 0} item(s):
                       </span>
-                      {(req.lines || []).slice(0, 4).map((l: any, i: number) => (
-                        <span
-                          key={l.id || i}
-                          className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700"
-                        >
-                          {l.item_code || l.item_id} ({l.qty} {l.unit || ''})
-                        </span>
-                      ))}
+                      {(req.lines || []).slice(0, 4).map((l: any, i: number) => {
+                        const rem = l.remaining_qty !== undefined ? Number(l.remaining_qty) : Number(l.qty);
+                        const ful = Number(l.fulfilled_qty ?? 0);
+                        return (
+                          <span
+                            key={l.id || i}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700"
+                          >
+                            {l.item_code || l.item_id}{' '}
+                            {ful > 0 ? `(${rem} rem / ${l.qty} ${l.unit || ''})` : `(${l.qty} ${l.unit || ''})`}
+                          </span>
+                        );
+                      })}
                       {(req.lines?.length || 0) > 4 && (
                         <span className="text-slate-400">+{req.lines.length - 4} more</span>
                       )}
@@ -2289,11 +2514,28 @@ export default function TransactionsPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      onClick={() => handleCancelRequisition(req)}
+                      disabled={cancellingReqId === req.id}
+                      className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-300 font-semibold text-xs rounded flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>
+                        {cancellingReqId === req.id
+                          ? 'Cancelling...'
+                          : req.status === 'PARTIALLY_APPROVED'
+                          ? 'Cancel Rest'
+                          : 'Cancel'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleOpenOutwardForRequisition(req)}
                       className="px-3.5 py-1.5 bg-[#0C38A8] hover:bg-blue-800 text-white font-bold text-xs rounded shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <ArrowUpRight className="w-3.5 h-3.5" />
-                      <span>Open Outward Request</span>
+                      <span>
+                        {req.status === 'PARTIALLY_APPROVED' ? 'Dispatch Remaining' : 'Open Outward Request'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -2367,224 +2609,139 @@ export default function TransactionsPage() {
         </div>
       </div>
 
-      {/* New Inward Request Modal (Central / HQ / Global only) */}
+      {/* New Inward Request View (Central / HQ / Global only) */}
       {isInwardModalOpen && !isSubSiteOnly && (
-        <div
-          data-modal-size-managed="true"
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
-        >
-          <div
-            className={`bg-white rounded-xl shadow-2xl w-full border border-slate-200 flex flex-col transition-all duration-150 ${
-              MODAL_SIZE_CLASSES[inwardModalSize]
-            }`}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/70 rounded-t-xl shrink-0 gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
-                  New Inward Goods Receipt (GRN)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Receive inbound material against Purchase Orders or direct inward receipt
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <ModalSizeControls
-                  size={inwardModalSize}
-                  onChange={setInwardModalSize}
-                  variant="light"
-                />
-                <button
-                  type="button"
-                  onClick={() => setIsInwardModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Form Body */}
-            <form onSubmit={handleSaveInward} className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Supplier / Vendor *</label>
-                  <select
-                    required
-                    value={inwardForm.partner_name}
-                    onChange={(e) => handleVendorChangeInward(e.target.value)}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
-                  >
-                    <option value="">Select Supplier</option>
-                    {vendorsList.map((v) => (
-                      <option key={v.id} value={v.name}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Linked Purchase Order (Approved POs)
-                  </label>
-                  <select
-                    value={inwardForm.po_id}
-                    onChange={(e) => handlePoChangeInward(e.target.value)}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono text-xs"
-                  >
-                    <option value="">None / Direct Inward</option>
-                    {vendorApprovedPOs.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        ✓ [APPROVED] {p.po_number} - {p.vendor?.name || 'Vendor'} (₹{Number(p.po_total || 0).toLocaleString('en-IN')})
-                      </option>
-                    ))}
-                    {purchaseOrdersList
-                      .filter(
-                        (p) =>
-                          !vendorApprovedPOs.some((a) => a.id === p.id) &&
-                          (!inwardForm.partner_name ||
-                            (p.vendor?.name &&
-                              p.vendor.name.toLowerCase().trim() ===
-                                inwardForm.partner_name.toLowerCase().trim()))
-                      )
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          [{p.status}] {p.po_number} - {p.vendor?.name || 'Vendor'}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* PO Info Card if PO is selected */}
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-50 flex flex-col animate-in fade-in duration-150">
+          {/* Top Header Bar */}
+          <div className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-20 shadow-2xs">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsInwardModalOpen(false)}
+                className="inline-flex items-center gap-2 text-slate-800 hover:text-slate-950 font-bold text-base transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5 text-slate-600" />
+                <span>Inward Request</span>
+              </button>
+              <span className="h-7 px-2.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800 inline-flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{activeSite ? `${activeSite.name} (${activeSite.code})` : 'Central / HQ'}</span>
+              </span>
               {inwardForm.po_id && (() => {
                 const selPo = purchaseOrdersList.find((p) => p.id === inwardForm.po_id);
                 if (!selPo) return null;
                 return (
-                  <div className="p-3 bg-gradient-to-r from-blue-50/70 via-slate-50 to-emerald-50/70 border border-blue-200 rounded-lg text-xs space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/60 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900 font-mono text-sm">{selPo.po_number}</span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          {selPo.status}
-                        </span>
-                        <span className="text-slate-600 font-medium">| Supplier: {selPo.vendor?.name || inwardForm.partner_name}</span>
-                      </div>
-                      <div className="font-mono text-xs font-semibold text-emerald-800">
-                        PO Total: ₹{Number(selPo.po_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600">
-                      <div>
-                        <span className="text-slate-400">PO Issue Date:</span>{' '}
-                        <span className="font-medium text-slate-700">
-                          {selPo.issue_date ? new Date(selPo.issue_date).toLocaleDateString('en-GB') : '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Expected Delivery:</span>{' '}
-                        <span className="font-medium text-slate-700">
-                          {selPo.expected_delivery_date ? new Date(selPo.expected_delivery_date).toLocaleDateString('en-GB') : '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Items Ordered:</span>{' '}
-                        <span className="font-bold text-slate-800">
-                          {inwardForm.items.length || selPo.items?.length || 0} Lines
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Total Tax / GST:</span>{' '}
-                        <span className="font-medium text-slate-700 font-mono">
-                          ₹{Number(selPo.tax_value || inwardForm.items.reduce((s, i) => s + (Number(i.tax_amount) || 0), 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  <span className="h-7 px-2.5 bg-blue-50 border border-blue-200 rounded text-xs font-semibold text-blue-800 inline-flex items-center gap-1.5 font-mono">
+                    <span>PO: {selPo.po_number}</span>
+                    <button
+                      type="button"
+                      onClick={() => handlePoChangeInward('')}
+                      className="text-blue-500 hover:text-blue-800"
+                      title="Unlink Purchase Order"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
                 );
               })()}
+            </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <button
+              type="button"
+              onClick={() => setIsInwardModalOpen(false)}
+              title="Close"
+              className="px-3 py-1.5 border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-slate-900 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleSaveInward}
+            className="flex-1 flex flex-col p-6 max-w-[1600px] w-full mx-auto space-y-6"
+          >
+            {/* Top Form Controls Card matching Screenshot */}
+            <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-2xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+                {/* 1. Item Type */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Destination Warehouse * <span className="font-normal text-slate-500 text-[11px]">({allWarehousesList.length || warehousesList.length} across all sites)</span>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Item Type
                   </label>
                   <select
-                    required
-                    value={inwardForm.dest_warehouse_id}
-                    onChange={(e) => {
-                      const nextWhId = e.target.value;
-                      const validForWh = employeesList.some(
-                        (emp) =>
-                          emp.name === inwardForm.inspected_by &&
-                          Array.isArray(emp.warehouses) &&
-                          emp.warehouses.some((w: any) => w.id === nextWhId)
-                      );
-                      setInwardForm({
-                        ...inwardForm,
-                        dest_warehouse_id: nextWhId,
-                        inspected_by: validForWh ? inwardForm.inspected_by : '',
-                      });
-                    }}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
+                    value={inwardForm.item_type || 'RM'}
+                    onChange={(e) => setInwardForm({ ...inwardForm, item_type: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs font-medium focus:ring-1 focus:ring-blue-500 bg-white"
                   >
-                    <option value="">Select Destination Warehouse</option>
-                    {destinationWarehousesGrouped.map(([siteName, whs]) => (
-                      <optgroup key={siteName} label={`📍 Site: ${siteName}`}>
-                        {whs.map((w: any) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name} ({siteName})
-                          </option>
-                        ))}
-                      </optgroup>
+                    <option value="RM">RM</option>
+                    <option value="Consumables">Consumables</option>
+                    <option value="Manufactured">Manufactured</option>
+                    <option value="Trading">Trading</option>
+                    <option value="Service">Service</option>
+                  </select>
+                </div>
+
+                {/* 2. Vendor * with + Add button */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Vendor <span className="text-rose-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddVendorModalOpen(true)}
+                      className="text-[11px] text-blue-600 hover:text-blue-800 font-bold flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add
+                    </button>
+                  </div>
+                  <select
+                    required
+                    data-searchable="true"
+                    data-search-placeholder="Search vendor..."
+                    value={inwardForm.partner_name}
+                    onChange={(e) => handleVendorChangeInward(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    <option value="">Select Vendor</option>
+                    {vendorsList.map((v) => (
+                      <option key={v.id} value={v.name}>
+                        {v.name} {v.code ? `(${v.code})` : ''}
+                      </option>
                     ))}
                   </select>
                 </div>
 
+                {/* 3. Inward date */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Supplier Invoice No</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Inward date
+                  </label>
                   <input
-                    type="text"
-                    placeholder="e.g. INV-2026-90"
-                    value={inwardForm.invoice_number}
-                    onChange={(e) => setInwardForm({ ...inwardForm, invoice_number: e.target.value })}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Truck / Vehicle No</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. UP16-BT-4421"
-                    value={inwardForm.truck_number}
-                    onChange={(e) => setInwardForm({ ...inwardForm, truck_number: e.target.value })}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs font-mono"
+                    type="date"
+                    required
+                    value={inwardForm.inward_date}
+                    onChange={(e) => setInwardForm({ ...inwardForm, inward_date: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
                   />
                 </div>
 
+                {/* 4. Inspected by (Employee) */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Inspected By {qualityEmployees.length > 0 && <span className="text-[10px] text-emerald-600 font-normal">({qualityEmployees.length} Quality Staff)</span>}
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Inspected by
                   </label>
                   <select
+                    data-searchable="true"
+                    data-search-placeholder="Search employee..."
                     value={inwardForm.inspected_by}
                     onChange={(e) => setInwardForm({ ...inwardForm, inspected_by: e.target.value })}
-                    className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
                   >
-                    <option value="">
-                      {!inwardForm.dest_warehouse_id
-                        ? 'Select Destination Warehouse first'
-                        : inwardWarehouseEmployees.length === 0
-                        ? 'No employees assigned to this warehouse'
-                        : 'Select Employee / Quality Inspector'}
-                    </option>
+                    <option value="">Employee</option>
                     {qualityEmployees.length > 0 && (
-                      <optgroup label="⭐ Quality Department & Inspectors">
+                      <optgroup label="Quality Department & Inspectors">
                         {qualityEmployees.map((e) => (
                           <option key={e.id} value={e.name}>
                             {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Quality'}
@@ -2593,261 +2750,686 @@ export default function TransactionsPage() {
                       </optgroup>
                     )}
                     {otherEmployees.length > 0 && (
-                      <optgroup label="Warehouse Assigned Staff">
+                      <optgroup label="Staff & Inspectors">
                         {otherEmployees.map((e) => (
                           <option key={e.id} value={e.name}>
-                            {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.department?.name || 'Staff'}
+                            {e.name} {e.emp_code ? `(${e.emp_code})` : ''} - {e.role?.name || e.department?.name || 'Staff'}
                           </option>
                         ))}
                       </optgroup>
                     )}
                   </select>
                 </div>
+
+                {/* 5. PO Remark */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    PO Remark
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Enter remark"
+                    value={inwardForm.po_remark || ''}
+                    onChange={(e) => setInwardForm({ ...inwardForm, po_remark: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+
+                {/* 6. Delivery Address */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Delivery Address
+                  </label>
+                  <select
+                    value={inwardForm.delivery_address || ''}
+                    onChange={(e) => {
+                      const nextSiteId = e.target.value;
+                      setInwardForm({
+                        ...inwardForm,
+                        delivery_address: nextSiteId,
+                        dest_warehouse_id: resolveReceivingWarehouseId(nextSiteId),
+                      });
+                    }}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    <option value="">Select address / plant</option>
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {/* Full PO Items Table Breakdown when PO is linked */}
-              {inwardForm.po_id && inwardForm.items.length > 0 ? (
-                <div className="space-y-2 pt-2 border-t border-slate-200">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                        <FileText className="w-3.5 h-3.5 text-blue-600" />
-                        PO Items Ordered & Inward Receiving Breakdown
-                      </span>
-                      <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">
-                        {inwardForm.items.length} {inwardForm.items.length === 1 ? 'Item' : 'Items'}
-                      </span>
-                    </div>
+              {/* Row 2: Link Approved Indent, Invoice Number, Truck Number */}
+              <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                    Link Approved Indent:
+                  </span>
+                  <select
+                    value={inwardForm.linked_indent_id}
+                    onChange={(e) => handleIndentSelectionInward(e.target.value)}
+                    className="h-8 px-2.5 border border-slate-300 rounded text-xs bg-white min-w-[220px]"
+                  >
+                    <option value="">None (Direct PO)</option>
+                    {indentsList.map((i: any) => {
+                      const no = i.indent_number || i.indentNumber;
+                      const isAppr = i.status === 'APPROVED';
+                      return (
+                        <option key={i.id} value={i.id}>
+                          {isAppr ? '✓ [APPROVED] ' : `[${i.status}] `}
+                          {no} - {i.department || 'Production'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {inwardForm.linked_indent_id && (
+                    <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      Imported from Indent
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                    Invoice Number
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Enter invoice number"
+                    value={inwardForm.invoice_number}
+                    onChange={(e) => setInwardForm({ ...inwardForm, invoice_number: e.target.value })}
+                    className="h-8 w-44 px-2.5 border border-slate-300 rounded text-xs font-mono focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                    Truck Number
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Enter truck number"
+                    value={inwardForm.truck_number}
+                    onChange={(e) => setInwardForm({ ...inwardForm, truck_number: e.target.value })}
+                    className="h-8 w-44 px-2.5 border border-slate-300 rounded text-xs font-mono focus:ring-1 focus:ring-blue-500 bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Line Items Table: 11 Columns Matching Screenshot */}
+            <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#E9EEF7] text-slate-800 font-bold border-b border-slate-300">
+                      <th className="py-2.5 px-2.5 w-[240px]">
+                        Item Code <span className="text-rose-500">*</span>
+                      </th>
+                      <th className="py-2.5 px-2.5 min-w-[150px]">Item Name</th>
+                      <th className="py-2.5 px-2.5 w-24 whitespace-nowrap">
+                        <div className="flex items-center gap-1">
+                          <span>Qty (Alt)</span>
+                          <Info className="w-3.5 h-3.5 text-slate-400" />
+                        </div>
+                      </th>
+                      <th className="py-2.5 px-2.5 w-28 whitespace-nowrap">Quantity</th>
+                      <th className="py-2.5 px-2.5 w-28 whitespace-nowrap">Price / Unit</th>
+                      <th className="py-2.5 px-2.5 w-24 whitespace-nowrap">Discount (%)</th>
+                      <th className="py-2.5 px-2.5 w-28 whitespace-nowrap">Total Price</th>
+                      <th className="py-2.5 px-2.5 w-20 whitespace-nowrap">GST (%)</th>
+                      <th className="py-2.5 px-2.5 w-24 whitespace-nowrap">HSN</th>
+                      <th className="py-2.5 px-2.5 min-w-[120px]">Remarks</th>
+                      <th className="py-2.5 px-2.5 w-28 text-center whitespace-nowrap">Document</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {inwardForm.items.map((line, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                        {/* 1. Item Code */}
+                        <td className="py-2 px-2.5 align-top">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {line.item_code ? line.item_code : 'Select Item'}
+                              </span>
+                            </div>
+                            <select
+                              data-searchable="true"
+                              data-search-placeholder="Search item code or name..."
+                              value={line.item_id || ''}
+                              onChange={(e) => {
+                                const found = itemsCatalog.find((it) => it.id === e.target.value);
+                                const updated = [...inwardForm.items];
+                                if (found) {
+                                  updated[idx] = {
+                                    ...updated[idx],
+                                    item_id: found.id,
+                                    item_code: found.item_code,
+                                    item_name: found.name,
+                                    unit: found.unit || 'Pcs',
+                                    gst_rate: found.gst_rate ?? 18,
+                                    hsn_sac_code: (found as any)?.hsn_sac_code || (found as any)?.hsn_sac || (found as any)?.hsn || '',
+                                  };
+                                } else {
+                                  updated[idx] = {
+                                    ...updated[idx],
+                                    item_id: '',
+                                    item_code: '',
+                                    item_name: '',
+                                    unit: 'Pcs',
+                                    hsn_sac_code: '',
+                                  };
+                                }
+                                setInwardForm({ ...inwardForm, items: updated });
+                              }}
+                              className="w-full h-8 px-2 border border-slate-300 rounded text-xs bg-white focus:ring-1 focus:ring-blue-500"
+                            >
+                              <option value="">Select Item</option>
+                              {itemsCatalog.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.item_code} - {it.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+
+                        {/* 2. Item Name (Read-only auto-fill) */}
+                        <td className="py-2 px-2.5 align-top">
+                          <input
+                            type="text"
+                            readOnly
+                            placeholder="-"
+                            title={line.item_name || ''}
+                            value={line.item_name || ''}
+                            className="w-full h-8 px-2 border border-slate-200 rounded text-xs bg-slate-50 text-slate-700"
+                          />
+                        </td>
+
+                        {/* 3. Qty (Alt) */}
+                        <td className="py-2 px-2.5 align-top">
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="0"
+                            value={line.qty_alt ?? ''}
+                            onChange={(e) => {
+                              const updated = [...inwardForm.items];
+                              updated[idx] = {
+                                ...updated[idx],
+                                qty_alt: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
+                              };
+                              setInwardForm({ ...inwardForm, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
+                          />
+                        </td>
+
+                        {/* 4. Quantity */}
+                        <td className="py-2 px-2.5 align-top">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0.0001"
+                              placeholder="0"
+                              value={line.inward_qty ?? ''}
+                              onChange={(e) => {
+                                const updated = [...inwardForm.items];
+                                updated[idx] = {
+                                  ...updated[idx],
+                                  inward_qty: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
+                                };
+                                setInwardForm({ ...inwardForm, items: updated });
+                              }}
+                              className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
+                            />
+                            <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                              {line.unit || 'Pcs'}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 5. Price / Unit */}
+                        <td className="py-2 px-2.5 align-top">
+                          <div className="relative">
+                            <span className="absolute left-2 top-2 text-slate-400 text-xs">₹</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="0"
+                              value={line.unit_price ?? ''}
+                              onChange={(e) => {
+                                const updated = [...inwardForm.items];
+                                updated[idx] = {
+                                  ...updated[idx],
+                                  unit_price: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
+                                };
+                                setInwardForm({ ...inwardForm, items: updated });
+                              }}
+                              className="w-full h-8 pl-5 pr-2 border border-slate-300 rounded text-xs font-mono text-right"
+                            />
+                          </div>
+                        </td>
+
+                        {/* 6. Discount (%) */}
+                        <td className="py-2 px-2.5 align-top">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100"
+                            placeholder="0"
+                            value={line.discount_percent ?? ''}
+                            onChange={(e) => {
+                              const updated = [...inwardForm.items];
+                              updated[idx] = {
+                                ...updated[idx],
+                                discount_percent: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
+                              };
+                              setInwardForm({ ...inwardForm, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
+                          />
+                        </td>
+
+                        {/* 7. Total Price */}
+                        <td className="py-2 px-2.5 align-top">
+                          <div className="w-full h-8 px-2 border border-slate-200 rounded text-xs font-mono text-right bg-slate-50 flex items-center justify-end font-semibold text-slate-800">
+                            {(() => {
+                              const q = parseFloat(line.inward_qty as any) || 0;
+                              const p = parseFloat(line.unit_price as any) || 0;
+                              const d = parseFloat(line.discount_percent as any) || 0;
+                              const g = parseFloat(line.gst_rate as any) || 0;
+                              const taxable = Math.max(0, q * p * (1 - d / 100));
+                              return formatINR(taxable * (1 + g / 100));
+                            })()}
+                          </div>
+                        </td>
+
+                        {/* 8. GST (%) */}
+                        <td className="py-2 px-2.5 align-top">
+                          <select
+                            value={line.gst_rate ?? ''}
+                            onChange={(e) => {
+                              const updated = [...inwardForm.items];
+                              updated[idx] = {
+                                ...updated[idx],
+                                gst_rate: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
+                              };
+                              setInwardForm({ ...inwardForm, items: updated });
+                            }}
+                            className="w-full h-8 px-1.5 border border-slate-300 rounded text-xs bg-white"
+                          >
+                            <option value="0">0%</option>
+                            <option value="5">5%</option>
+                            <option value="12">12%</option>
+                            <option value="18">18%</option>
+                            <option value="28">28%</option>
+                          </select>
+                        </td>
+
+                        {/* 9. HSN */}
+                        <td className="py-2 px-2.5 align-top">
+                          <input
+                            type="text"
+                            placeholder="HSN Code"
+                            value={line.hsn_sac_code || ''}
+                            onChange={(e) => {
+                              const updated = [...inwardForm.items];
+                              updated[idx] = { ...updated[idx], hsn_sac_code: e.target.value };
+                              setInwardForm({ ...inwardForm, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono"
+                          />
+                        </td>
+
+                        {/* 10. Remarks */}
+                        <td className="py-2 px-2.5 align-top">
+                          <input
+                            type="text"
+                            placeholder="Add remarks"
+                            value={line.remarks || ''}
+                            onChange={(e) => {
+                              const updated = [...inwardForm.items];
+                              updated[idx] = { ...updated[idx], remarks: e.target.value };
+                              setInwardForm({ ...inwardForm, items: updated });
+                            }}
+                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs"
+                          />
+                        </td>
+
+                        {/* 11. Document Upload & Delete Action */}
+                        <td className="py-2 px-2.5 align-top">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <label className="cursor-pointer px-2 py-1 border border-slate-300 rounded hover:bg-slate-50 text-[11px] font-semibold text-slate-700 flex items-center gap-1 shadow-2xs whitespace-nowrap">
+                              <Upload className="w-3 h-3 text-slate-500" />
+                              <span>Upload File</span>
+                              <input
+                                type="file"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    const updated = [...inwardForm.items];
+                                    updated[idx] = { ...updated[idx], document: file.name };
+                                    setInwardForm({ ...inwardForm, items: updated });
+                                  }
+                                }}
+                              />
+                            </label>
+                            {line.document && (
+                              <span
+                                className="text-[10px] text-blue-600 truncate max-w-[50px]"
+                                title={line.document}
+                              >
+                                {line.document}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = inwardForm.items.filter((_, i) => i !== idx);
+                                setInwardForm({
+                                  ...inwardForm,
+                                  items: updated.length ? updated : [createBlankInwardRow()],
+                                });
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                              title="Delete row"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Table Footer: Total Items, Add New Rows, Totals, Close, Submit */}
+              <div className="bg-[#FAFBFD] border-t border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-6">
+                  <div className="text-xs font-bold text-slate-700">
+                    Total Items :{' '}
+                    <span className="font-mono text-sm text-slate-900">
+                      {inwardForm.items.length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={inwardAddRowsCount}
+                      onChange={(e) => setInwardAddRowsCount(parseInt(e.target.value, 10) || 1)}
+                      className="w-12 h-8 px-2 border border-slate-300 rounded text-xs font-mono text-center bg-white"
+                    />
                     <button
                       type="button"
                       onClick={() => {
-                        setInwardForm((prev) => ({
-                          ...prev,
-                          items: prev.items.map((it) => ({
-                            ...it,
-                            inward_qty: it.ordered_qty,
-                          })),
-                        }));
+                        const count = Math.max(1, inwardAddRowsCount);
+                        const newRows = Array.from({ length: count }, () => createBlankInwardRow());
+                        setInwardForm({
+                          ...inwardForm,
+                          items: [...inwardForm.items, ...newRows],
+                        });
                       }}
-                      className="text-[11px] text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
-                      title="Reset all inward quantities to equal PO ordered quantities"
+                      className="px-3 py-1.5 border border-slate-300 rounded text-xs font-bold text-slate-700 hover:bg-slate-100 bg-white shadow-2xs cursor-pointer"
                     >
-                      <RefreshCw className="w-3 h-3" />
-                      Sync All to PO Qty
+                      Add New Rows
                     </button>
                   </div>
+                </div>
 
-                  <div className="border border-slate-200 rounded-lg overflow-x-auto shadow-2xs">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead className="bg-slate-100/90 border-b border-slate-200 text-slate-700 text-[11px] font-semibold uppercase tracking-wider">
-                        <tr>
-                          <th className="py-2.5 px-3">#</th>
-                          <th className="py-2.5 px-3 min-w-[170px]">Item Code & Name</th>
-                          <th className="py-2.5 px-3 text-center whitespace-nowrap">GST / HSN Code</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">PO Ordered Qty</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Price / Unit</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Price</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">GST (Tax)</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Total with GST</th>
-                          <th className="py-2.5 px-3 text-right min-w-[130px] bg-emerald-50/80 text-emerald-900 border-l border-emerald-200">
-                            Inward Quantity *
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-800">
-                        {inwardForm.items.map((item, idx) => {
-                          const isMatch = Number(item.inward_qty) === Number(item.ordered_qty);
-                          return (
-                            <tr key={item.item_id || idx} className="hover:bg-slate-50/70 transition-colors">
-                              <td className="py-2 px-3 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
-                              <td className="py-2 px-3">
-                                <div className="font-semibold text-slate-900 leading-tight">{item.item_name}</div>
-                                <div className="text-[10px] text-slate-500 font-mono mt-0.5">{item.item_code}</div>
-                              </td>
-                              <td className="py-2 px-3 text-center">
-                                <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px] font-medium border border-slate-200">
-                                  {item.hsn_sac_code || '—'}
-                                </span>
-                              </td>
-                              <td className="py-2 px-3 text-right font-semibold font-mono text-slate-900">
-                                {item.ordered_qty} <span className="text-[10px] font-normal text-slate-500">{item.unit}</span>
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono text-slate-700">
-                                ₹{Number(item.unit_price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono text-slate-800 font-medium">
-                                ₹{Number(item.total_price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                              <td className="py-2 px-3 text-right">
-                                <div className="font-mono text-slate-700 text-[11px]">
-                                  ₹{Number(item.tax_amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                </div>
-                                <div className="text-[10px] text-slate-500 font-mono">({item.gst_rate}%)</div>
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono font-bold text-slate-950">
-                                ₹{Number(item.total_with_gst).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                              <td className="py-2 px-3 bg-emerald-50/40 border-l border-emerald-200 text-right">
-                                <div className="flex flex-col items-end gap-1">
-                                  <div className="flex items-center gap-1.5 w-full justify-end">
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      min="0.0001"
-                                      required
-                                      value={item.inward_qty ?? ''}
-                                      onChange={(e) => {
-                                        const val = e.target.value === '' ? '' : parseFloat(e.target.value);
-                                        setInwardForm((prev) => {
-                                          const newItems = [...prev.items];
-                                          newItems[idx] = { ...newItems[idx], inward_qty: val };
-                                          return {
-                                            ...prev,
-                                            items: newItems,
-                                            qty: idx === 0 ? val : prev.qty,
-                                          };
-                                        });
-                                      }}
-                                      className={`w-24 h-8 px-2 text-right border rounded font-mono font-bold text-xs focus:ring-1 focus:ring-emerald-500 ${
-                                        isMatch
-                                          ? 'border-emerald-400 bg-emerald-50/70 text-emerald-950'
-                                          : 'border-amber-400 bg-amber-50/70 text-amber-950'
-                                      }`}
-                                    />
-                                    <span className="text-[11px] text-slate-600 font-medium">{item.unit}</span>
-                                  </div>
-                                  {isMatch ? (
-                                    <span className="text-[10px] text-emerald-700 font-semibold flex items-center gap-0.5">
-                                      ✓ Equal to PO ({item.ordered_qty})
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] text-amber-700 font-medium">
-                                      PO: {item.ordered_qty} {item.unit}
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-semibold text-slate-900 text-xs">
-                        <tr>
-                          <td colSpan={3} className="py-2.5 px-3 text-slate-600 font-medium">
-                            PO Financial Totals ({inwardForm.items.length} items)
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-blue-700">
-                            {inwardForm.items.reduce((sum, it) => sum + (Number(it.ordered_qty) || 0), 0)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-slate-400">—</td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-800">
-                            ₹{inwardForm.items.reduce((sum, it) => sum + (Number(it.total_price) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                            ₹{inwardForm.items.reduce((sum, it) => sum + (Number(it.tax_amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-950 text-sm">
-                            ₹{inwardForm.items.reduce((sum, it) => sum + (Number(it.total_with_gst) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/70 border-l border-emerald-200">
-                            Total Inward: {inwardForm.items.reduce((sum, it) => sum + (Number(it.inward_qty) || 0), 0)}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
+                <div className="flex items-center flex-wrap gap-5">
+                  <div className="flex items-center gap-4 text-xs font-mono">
+                    <span className="text-slate-500 font-sans">
+                      Subtotal:{' '}
+                      <strong className="text-slate-800">
+                        {formatINR(inwardComputedTotals.subtotal)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-500 font-sans">
+                      GST:{' '}
+                      <strong className="text-slate-800">
+                        {formatINR(inwardComputedTotals.taxTotal)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-500 font-sans">
+                      Total:{' '}
+                      <strong className="text-base text-blue-900">
+                        {formatINR(inwardComputedTotals.total)}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsInwardModalOpen(false)}
+                      className="px-4 py-2 border border-slate-300 bg-white text-slate-700 font-semibold rounded text-xs hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingForm}
+                      className="px-5 py-2 bg-[#0C38A8] hover:bg-blue-900 disabled:opacity-50 text-white font-semibold rounded text-xs shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {submittingForm ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Submitting...</span>
+                        </>
+                      ) : (
+                        <span>Submit</span>
+                      )}
+                    </button>
                   </div>
                 </div>
-              ) : (
-                /* Direct Inward without PO */
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-slate-200">
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick-Add Indian Vendor Modal (triggered from + Add in Inward Request) */}
+      {isAddVendorModalOpen && (
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#2E3A87] to-[#1E63C4] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2">
+                  <span>Add Indian Vendor / Supplier</span>
+                </h3>
+                <p className="text-xs text-blue-100 mt-0.5">
+                  Enter statutory GSTIN, PAN, and Indian state compliance to select directly in Inward Request.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddVendorModalOpen(false)}
+                className="text-white/80 hover:text-white p-1 rounded hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewVendor} className="p-6 space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Legal Business / Company Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Tata Steel BSL Ltd, Jindal Steel & Power"
+                    value={newVendorData.name}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, name: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Vendor Code</label>
+                  <input
+                    type="text"
+                    placeholder="Auto (e.g. VND-0001)"
+                    value={newVendorData.code}
+                    onChange={(e) =>
+                      setNewVendorData({ ...newVendorData, code: e.target.value.toUpperCase() })
+                    }
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-amber-50/50 border border-amber-200 rounded-lg p-3 space-y-3">
+                <div className="font-bold text-amber-900">Indian Statutory &amp; Tax Compliance</div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Item to Receive * {inwardForm.partner_name && <span className="font-normal text-slate-500 text-[11px]">({vendorAssociatedItems.length} associated)</span>}
+                    <label className="block font-medium text-slate-700 mb-1">
+                      GSTIN (15-digit GST)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={15}
+                      placeholder="e.g. 27AABCT3518Q1ZV"
+                      value={newVendorData.gstin}
+                      onChange={(e) => {
+                        const upper = e.target.value.toUpperCase().trim();
+                        let autoPan = newVendorData.pan;
+                        if (upper.length >= 12 && !newVendorData.pan) {
+                          if (/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(upper.substring(2, 12))) {
+                            autoPan = upper.substring(2, 12);
+                          }
+                        }
+                        setNewVendorData({ ...newVendorData, gstin: upper, pan: autoPan });
+                      }}
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      PAN (10-character PAN)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={10}
+                      placeholder="e.g. AABCT3518Q"
+                      value={newVendorData.pan}
+                      onChange={(e) =>
+                        setNewVendorData({ ...newVendorData, pan: e.target.value.toUpperCase() })
+                      }
+                      className="w-full h-8 px-2.5 border border-slate-300 rounded font-mono uppercase focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Registered State <span className="text-rose-500">*</span>
                     </label>
                     <select
                       required
-                      value={inwardForm.item_id}
-                      onChange={(e) => handleItemChangeInward(e.target.value)}
-                      disabled={!inwardForm.partner_name}
-                      className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400 text-xs"
+                      value={newVendorData.state}
+                      onChange={(e) => setNewVendorData({ ...newVendorData, state: e.target.value })}
+                      className="w-full h-8 px-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
                     >
-                      {!inwardForm.partner_name ? (
-                        <option value="">-- Please Select Supplier / Vendor First --</option>
-                      ) : vendorAssociatedItems.length > 0 ? (
-                        <>
-                          <option value="">Select Associated Item</option>
-                          {vendorAssociatedItems.map((i: any) => (
-                            <option key={i.id} value={i.id}>
-                              {i.item_code} - {i.name} ({i.unit || 'Unit'})
-                            </option>
-                          ))}
-                        </>
-                      ) : (
-                        <>
-                          <option value="">No items specifically linked to this vendor</option>
-                          <optgroup label="All Catalog Items (Unlinked to this vendor)">
-                            {itemsCatalog.map((i) => (
-                              <option key={i.id} value={i.id}>
-                                {i.item_code} - {i.name} ({i.unit || 'Unit'})
-                              </option>
-                            ))}
-                          </optgroup>
-                        </>
-                      )}
+                      <option value="">Select State *</option>
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s.code} value={s.name}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
                     </select>
-                    {!inwardForm.partner_name && (
-                      <p className="mt-1 text-[11px] text-amber-600 font-medium flex items-center gap-1">
-                        ℹ Please select a Supplier / Vendor above to load authorized items.
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Inward Quantity *</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.0001"
-                      onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
-                      required
-                      value={inwardForm.qty ?? ''}
-                      onChange={(e) =>
-                        setInwardForm({
-                          ...inwardForm,
-                          qty: e.target.value === '' ? ('' as any) : parseFloat(e.target.value),
-                        })
-                      }
-                      className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500 text-xs"
-                    />
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Modal Actions Footer */}
-              <div className="flex justify-end gap-2 pt-4 border-t border-slate-200 mt-2 shrink-0">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Registered Address / Plant
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Plot No., Industrial Area, etc."
+                    value={newVendorData.address}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, address: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">City / District</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Pune, Jamshedpur"
+                    value={newVendorData.city}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, city: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Primary Contact Person
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Rajesh Sharma"
+                    value={newVendorData.contact_person}
+                    onChange={(e) =>
+                      setNewVendorData({ ...newVendorData, contact_person: e.target.value })
+                    }
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Phone / Mobile</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. +91 98230 12345"
+                    value={newVendorData.phone}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, phone: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="sales@company.com"
+                    value={newVendorData.email}
+                    onChange={(e) => setNewVendorData({ ...newVendorData, email: e.target.value })}
+                    className="w-full h-8 px-2.5 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setIsInwardModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded hover:bg-slate-50 transition-colors cursor-pointer"
+                  onClick={() => setIsAddVendorModalOpen(false)}
+                  className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingForm}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  disabled={submittingVendor}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold shadow flex items-center gap-1.5"
                 >
-                  {submittingForm ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Create Inward Request
-                    </>
-                  )}
+                  {submittingVendor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save &amp; Select Vendor</span>
                 </button>
               </div>
             </form>

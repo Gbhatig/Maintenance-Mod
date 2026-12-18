@@ -6,6 +6,7 @@ import { consumeReservations, outstandingReserved } from '@/lib/reservation-serv
 import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 import { extractRequestGroupNo } from '@/lib/transaction-groups';
+import { formatIqcRejectionSummary } from '@/lib/rejection-reasons';
 
 /** Thrown inside the transaction to roll it back and answer with a specific HTTP response. */
 class ApprovalError extends Error {
@@ -131,17 +132,29 @@ export async function POST(
         const isOutward = found.direction === 'OUTWARD' && found.srcWarehouseId;
 
         let iqcRejectedQty = 0;
+        let iqcRejectionReason: string | null = null;
         if (isInward && typeof (tx as any).$queryRaw === 'function') {
           try {
-            const iqcRows: Array<{ rejected_qty: number | bigint }> = await (tx as any).$queryRaw`
-              SELECT rejected_qty FROM iqc_inspections
+            const iqcRows: Array<{
+              rejected_qty: number | bigint;
+              rejections_json?: string | null;
+              remarks?: string | null;
+            }> = await (tx as any).$queryRaw`
+              SELECT rejected_qty, rejections_json, remarks FROM iqc_inspections
               WHERE transaction_id = ${found.id}
               ORDER BY created_at DESC
               LIMIT 1
             `;
             iqcRejectedQty = Number(iqcRows?.[0]?.rejected_qty ?? 0);
+            if (iqcRows?.[0]) {
+              iqcRejectionReason = formatIqcRejectionSummary(
+                iqcRows[0].rejections_json,
+                iqcRows[0].remarks
+              );
+            }
           } catch {
             iqcRejectedQty = 0;
+            iqcRejectionReason = null;
           }
         }
 
@@ -181,6 +194,7 @@ export async function POST(
               refType: 'INVENTORY_TRANSACTION',
               refId: found.id,
               refNo: found.grnNo,
+              reason: iqcRejectionReason,
               actor,
               permissionContext,
             });

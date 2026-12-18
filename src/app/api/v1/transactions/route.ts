@@ -476,21 +476,101 @@ async function approveRequisitionOnOutward(
   requisitionId: string | null | undefined,
   outwardRefNo: string,
   srcWarehouseId: string | null,
-  destWarehouseId: string | null
+  destWarehouseId: string | null,
+  dispatchedItems: Array<{ itemId: string | null; qty: number }> = []
 ) {
   if (!requisitionId) return;
   try {
     const reqTransfer = await prisma.stockTransfer.findUnique({
       where: { id: requisitionId },
+      include: { lines: true },
     });
-    if (!reqTransfer || reqTransfer.status !== 'PENDING') return;
+    if (!reqTransfer || !['PENDING', 'PARTIALLY_APPROVED'].includes(reqTransfer.status)) return;
 
-    await prisma.stockTransfer.update({
-      where: { id: requisitionId },
-      data: { status: 'APPROVED' },
-    });
+    const dispatchedByItem = new Map<string, number>();
+    for (const d of dispatchedItems) {
+      if (!d.itemId) continue;
+      const q = Number(d.qty) || 0;
+      if (q > 0) {
+        dispatchedByItem.set(d.itemId, (dispatchedByItem.get(d.itemId) || 0) + q);
+      }
+    }
 
-    if ((prisma as any).notificationLog?.updateMany) {
+    const lines = Array.isArray((reqTransfer as any).lines) ? (reqTransfer as any).lines : [];
+    const rawFulfilledMap = new Map<string, number>();
+    if (lines.length > 0 && typeof (prisma as any).$queryRawUnsafe === 'function') {
+      try {
+        const rawRows: Array<{ id: string; fulfilled_qty: any }> = await (prisma as any).$queryRawUnsafe(
+          `SELECT id, fulfilled_qty FROM stock_transfer_lines WHERE transfer_id = ?`,
+          requisitionId
+        );
+        for (const r of rawRows) {
+          rawFulfilledMap.set(r.id, Number(r.fulfilled_qty ?? 0));
+        }
+      } catch {
+        // Fallback to Prisma field
+      }
+    }
+
+    let allLinesFulfilled = true;
+    let anyFulfilled = false;
+
+    if (lines.length > 0 && dispatchedByItem.size > 0) {
+      for (const line of lines) {
+        const reqQty = Number(line.qty) || 0;
+        const prevFulfilled = rawFulfilledMap.has(line.id)
+          ? rawFulfilledMap.get(line.id)!
+          : Number(line.fulfilledQty ?? 0) || 0;
+        const availToApply = dispatchedByItem.get(line.itemId) || 0;
+        const remainingBefore = Math.max(0, reqQty - prevFulfilled);
+        const applied = Math.min(remainingBefore, availToApply);
+        const nextFulfilled = Math.round((prevFulfilled + applied) * 10000) / 10000;
+
+        if (applied > 0) {
+          dispatchedByItem.set(line.itemId, availToApply - applied);
+          let updatedViaRaw = false;
+          if (typeof (prisma as any).$executeRawUnsafe === 'function') {
+            try {
+              await (prisma as any).$executeRawUnsafe(
+                `UPDATE stock_transfer_lines SET fulfilled_qty = ? WHERE id = ?`,
+                nextFulfilled,
+                line.id
+              );
+              updatedViaRaw = true;
+            } catch {
+              // Fallback to Prisma update
+            }
+          }
+          if (!updatedViaRaw && (prisma as any).stockTransferLine?.update) {
+            await (prisma as any).stockTransferLine.update({
+              where: { id: line.id },
+              data: { fulfilledQty: nextFulfilled },
+            });
+          }
+        }
+
+        if (nextFulfilled > 0) anyFulfilled = true;
+        if (nextFulfilled < reqQty - 1e-6) allLinesFulfilled = false;
+      }
+    } else {
+      anyFulfilled = true;
+      allLinesFulfilled = true;
+    }
+
+    const nextStatus = allLinesFulfilled
+      ? 'APPROVED'
+      : anyFulfilled
+      ? 'PARTIALLY_APPROVED'
+      : reqTransfer.status;
+
+    if (nextStatus !== reqTransfer.status) {
+      await prisma.stockTransfer.update({
+        where: { id: requisitionId },
+        data: { status: nextStatus },
+      });
+    }
+
+    if (nextStatus === 'APPROVED' && (prisma as any).notificationLog?.updateMany) {
       await (prisma as any).notificationLog.updateMany({
         where: { docType: 'MATERIAL_REQUISITION', docId: reqTransfer.id, isRead: false },
         data: { isRead: true },
@@ -509,12 +589,17 @@ async function approveRequisitionOnOutward(
     ]);
 
     if (destWh?.siteId) {
+      const isPartial = nextStatus === 'PARTIALLY_APPROVED';
       await emitNotification(prisma, {
         siteId: destWh.siteId,
         type: 'MATERIAL_REQUISITION_APPROVED',
         severity: 'INFO',
-        title: `Material Requisition Approved (${reqTransfer.transferNo})`,
-        message: `Your requisition ${reqTransfer.transferNo} has been approved by ${srcWh?.name || 'Central Warehouse'} and Outward Dispatch (${outwardRefNo}) has been initiated to ${destWh.name}.`,
+        title: isPartial
+          ? `Material Requisition Partially Approved (${reqTransfer.transferNo})`
+          : `Material Requisition Approved (${reqTransfer.transferNo})`,
+        message: isPartial
+          ? `Your requisition ${reqTransfer.transferNo} has been partially approved by ${srcWh?.name || 'Central Warehouse'} (${outwardRefNo}). Remaining items remain open for further dispatch.`
+          : `Your requisition ${reqTransfer.transferNo} has been approved by ${srcWh?.name || 'Central Warehouse'} and Outward Dispatch (${outwardRefNo}) has been initiated to ${destWh.name}.`,
         docType: 'STOCK_TRANSFER',
         docId: reqTransfer.id,
       });
@@ -861,7 +946,8 @@ export async function POST(request: NextRequest) {
           requisition_id,
           baseGrn,
           src_warehouse_id || null,
-          resolvedDestWarehouseId
+          resolvedDestWarehouseId,
+          createdTxns.map((t) => ({ itemId: t.itemId, qty: t.qty }))
         );
       }
 
@@ -963,7 +1049,8 @@ export async function POST(request: NextRequest) {
         requisition_id,
         autoGrn,
         src_warehouse_id || null,
-        resolvedDestWarehouseId
+        resolvedDestWarehouseId,
+        [{ itemId: txn.itemId, qty: txn.qty }]
       );
     }
 

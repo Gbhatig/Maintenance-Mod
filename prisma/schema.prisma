@@ -820,11 +820,12 @@ model StockTransfer {
 }
 
 model StockTransferLine {
-  id         String   @id @default(uuid())
-  transferId String   @map("transfer_id")
-  itemId     String   @map("item_id")
-  stage      String   @default("RM")
-  qty        Decimal  @db.Decimal(18, 4)
+  id           String   @id @default(uuid())
+  transferId   String   @map("transfer_id")
+  itemId       String   @map("item_id")
+  stage        String   @default("RM")
+  qty          Decimal  @db.Decimal(18, 4)
+  fulfilledQty Decimal  @default(0) @map("fulfilled_qty") @db.Decimal(18, 4)
 
   transfer   StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
 
@@ -883,13 +884,14 @@ model Vehicle {
   siteId              String?  @map("site_id")
   currentMeterReading Float    @default(0) @map("current_meter_reading")
   meterUnit           String   @default("HOURS") @map("meter_unit") // HOURS | KM
-  status              String   @default("ACTIVE") // ACTIVE | MAINTENANCE | DECOMMISSIONED
+  status              String   @default("ACTIVE") // ACTIVE | INACTIVE | MAINTENANCE | DECOMMISSIONED
   isDeleted           Boolean  @default(false) @map("is_deleted")
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at")
 
   site                Site?    @relation(fields: [siteId], references: [id], onDelete: SetNull)
   hourLogs            VehicleHourLog[]
+  statusLogs          VehicleStatusLog[]
   installations       ItemInstallation[]
   maintenanceAlerts   MaintenanceAlert[]
 
@@ -917,6 +919,25 @@ model VehicleHourLog {
 
   @@index([vehicleId, readingDatetime], map: "vehicle_hour_logs_vehicle_id_datetime_idx")
   @@map("vehicle_hour_logs")
+}
+
+/// Audit log of Active / Non-Active (Inactive) status changes for a vehicle.
+model VehicleStatusLog {
+  id             String   @id @default(uuid())
+  vehicleId      String   @map("vehicle_id")
+  previousStatus String   @map("previous_status")
+  newStatus      String   @map("new_status") // ACTIVE | INACTIVE
+  reason         String?  @db.Text
+  changedBy      String   @map("changed_by")
+  siteId         String?  @map("site_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  vehicle        Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, createdAt], map: "vehicle_status_logs_vehicle_id_created_at_idx")
+  @@index([siteId], map: "vehicle_status_logs_site_id_idx")
+  @@index([newStatus], map: "vehicle_status_logs_new_status_idx")
+  @@map("vehicle_status_logs")
 }
 
 /// Central service-life history for each specific component installation on a vehicle.

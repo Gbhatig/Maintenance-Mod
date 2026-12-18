@@ -6,6 +6,11 @@ import { lockInventoryRow, recordLedger, round4, retryOnConflict } from '@/lib/s
 import { actorName, requireRole } from '@/lib/request-user';
 import { findCallerSite, getCallerSites } from '@/lib/caller-sites';
 import { resolveSiteType } from '@/lib/site-helpers';
+import {
+  formatIqcRejectionSummary,
+  iqcRowToRejectionDetails,
+  RejectionDetail,
+} from '@/lib/rejection-reasons';
 
 export async function GET(request: NextRequest) {
   try {
@@ -96,28 +101,134 @@ export async function GET(request: NextRequest) {
       paging ? prisma.liveInventory.count({ where }) : Promise.resolve(0),
     ]);
 
-    const data = records.map((r) => ({
-      id: r.id,
-      item_id: r.itemId,
-      item_code: r.item.itemCode,
-      item_name: r.item.name,
-      item_group: r.item.itemGroup.name,
-      warehouse_id: r.warehouseId,
-      warehouse_name: r.warehouse.name,
-      site_id: r.warehouse.siteId,
-      site_name: r.warehouse.site.name,
-      stage: r.stage,
-      current_stock: r.currentStock,
-      booked: r.booked,
-      on_hand: r.onHand,
-      available: Math.max(0, round4(r.currentStock - r.booked)),
-      subcon_qty: r.subconQty,
-      reorder_level: r.reorderLevel,
-      max_level: r.maxLevel,
-      unit: r.item.unit,
-      is_reorder: r.currentStock <= r.reorderLevel,
-      updated_at: r.updatedAt,
-    }));
+    const rejectedRows = records.filter((r) => r.stage === 'REJECTED');
+    const rejectionMap = new Map<string, RejectionDetail[]>();
+
+    if (rejectedRows.length > 0) {
+      const rejItemIds = Array.from(new Set(rejectedRows.map((r) => r.itemId)));
+      const rejWhIds = Array.from(new Set(rejectedRows.map((r) => r.warehouseId)));
+      const rejKeySet = new Set(rejectedRows.map((r) => `${r.itemId}|${r.warehouseId}`));
+
+      // 1. Primary source: IQC inspection rejection reasons linked via inward GRN transactions
+      if (typeof (prisma as any).$queryRaw === 'function') {
+        try {
+          const iqcRows: Array<{
+            item_id: string | null;
+            warehouse_id: string | null;
+            grn_no: string | null;
+            rejected_qty: number | bigint;
+            rejections_json: string | null;
+            remarks: string | null;
+            inspected_by: string | null;
+            created_at: Date | string;
+          }> = await (prisma as any).$queryRaw`
+            SELECT iqc.item_id, tx.dest_warehouse_id AS warehouse_id, iqc.grn_no,
+                   iqc.rejected_qty, iqc.rejections_json, iqc.remarks, iqc.inspected_by, iqc.created_at
+            FROM iqc_inspections iqc
+            INNER JOIN inventory_transactions tx ON tx.id = iqc.transaction_id
+            WHERE iqc.rejected_qty > 0
+              AND tx.status = 'APPROVED'
+              AND tx.dest_warehouse_id IS NOT NULL
+            ORDER BY iqc.created_at DESC
+          `;
+          for (const row of iqcRows) {
+            if (!row.item_id || !row.warehouse_id) continue;
+            const k = `${row.item_id}|${row.warehouse_id}`;
+            if (!rejKeySet.has(k)) continue;
+            const details = iqcRowToRejectionDetails(row);
+            if (details.length > 0) {
+              const list = rejectionMap.get(k) || [];
+              list.push(...details);
+              rejectionMap.set(k, list);
+            }
+          }
+        } catch {
+          // Ignore when raw IQC table is unavailable (e.g. minimal unit-test mocks)
+        }
+      }
+
+      // 2. Fallback / supplemental source: StockLedger reasons (e.g. manual edits / adjustments)
+      if (typeof (prisma as any).stockLedger?.findMany === 'function') {
+        try {
+          const ledgerRows = await prisma.stockLedger.findMany({
+            where: {
+              stage: 'REJECTED',
+              itemId: { in: rejItemIds },
+              warehouseId: { in: rejWhIds },
+              qtyChange: { gt: 0 },
+              reason: { not: null },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              itemId: true,
+              warehouseId: true,
+              qtyChange: true,
+              refType: true,
+              refNo: true,
+              reason: true,
+              actor: true,
+              createdAt: true,
+            },
+          });
+          for (const l of ledgerRows) {
+            const reasonText = typeof l.reason === 'string' ? l.reason.trim() : '';
+            if (!reasonText) continue;
+            const k = `${l.itemId}|${l.warehouseId}`;
+            const existing = rejectionMap.get(k) || [];
+            // Avoid duplicating IQC transaction ledger rows when IQC details already exist
+            if (l.refType === 'INVENTORY_TRANSACTION' && existing.length > 0) continue;
+            existing.push({
+              reason: reasonText,
+              qty: Number(l.qtyChange || 0),
+              grn_no: l.refNo || null,
+              inspected_by: l.actor || null,
+              date: l.createdAt ? new Date(l.createdAt).toISOString() : undefined,
+            });
+            rejectionMap.set(k, existing);
+          }
+        } catch {
+          // Ignore if stockLedger.findMany is unavailable in test mocks
+        }
+      }
+    }
+
+    const data = records.map((r) => {
+      const k = `${r.itemId}|${r.warehouseId}`;
+      const details = r.stage === 'REJECTED' ? rejectionMap.get(k) || [] : [];
+      const summaryParts = details.map((d) => {
+        const qtyStr =
+          typeof d.qty === 'number' && d.qty > 0
+            ? ` (${d.qty}${d.unit ? ` ${d.unit}` : ''})`
+            : '';
+        const remStr = d.remarks ? ` - ${d.remarks}` : '';
+        return formatIqcRejectionSummary([{ reason_label: d.reason, qty: d.qty || 0, unit: d.unit }], d.remarks, d.grn_no) ||
+          `${d.reason}${qtyStr}${remStr}`;
+      });
+      return {
+        id: r.id,
+        item_id: r.itemId,
+        item_code: r.item.itemCode,
+        item_name: r.item.name,
+        item_group: r.item.itemGroup.name,
+        warehouse_id: r.warehouseId,
+        warehouse_name: r.warehouse.name,
+        site_id: r.warehouse.siteId,
+        site_name: r.warehouse.site.name,
+        stage: r.stage,
+        current_stock: r.currentStock,
+        booked: r.booked,
+        on_hand: r.onHand,
+        available: Math.max(0, round4(r.currentStock - r.booked)),
+        subcon_qty: r.subconQty,
+        reorder_level: r.reorderLevel,
+        max_level: r.maxLevel,
+        unit: r.item.unit,
+        is_reorder: r.currentStock <= r.reorderLevel,
+        rejection_reason: summaryParts.length > 0 ? summaryParts.join('; ') : null,
+        rejection_reasons: details,
+        updated_at: r.updatedAt,
+      };
+    });
 
     return NextResponse.json(
       paging ? { data, count: data.length, meta: pagingMeta(paging, total) } : { data, count: data.length }
