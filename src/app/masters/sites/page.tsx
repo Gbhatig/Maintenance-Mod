@@ -193,6 +193,9 @@ export default function SitesMasterPage() {
     machine_tags: [] as string[],
     common_prefix: '',
     nomenclature: [] as NomenclatureRuleRow[],
+    booked_quantity: '' as string | number,
+    reorder_level_threshold: '' as string | number,
+    maximum_capacity: '' as string | number,
   });
 
   const [whErrors, setWhErrors] = useState<Record<string, string>>({});
@@ -495,6 +498,9 @@ export default function SitesMasterPage() {
       machine_tags: [],
       common_prefix: '',
       nomenclature: [],
+      booked_quantity: '',
+      reorder_level_threshold: '',
+      maximum_capacity: '',
     });
     setWhViewMode('CONFIG');
   };
@@ -549,6 +555,9 @@ export default function SitesMasterPage() {
       machine_tags: Array.isArray(wh.machine_tags) ? wh.machine_tags : [],
       common_prefix: wh.common_prefix || '',
       nomenclature: nomRules,
+      booked_quantity: (wh as any).booked_quantity ?? (wh.item_tags as any)?.stockDefaults?.booked_quantity ?? '',
+      reorder_level_threshold: (wh as any).reorder_level_threshold ?? (wh.item_tags as any)?.stockDefaults?.reorder_level_threshold ?? '',
+      maximum_capacity: (wh as any).maximum_capacity ?? (wh.item_tags as any)?.stockDefaults?.maximum_capacity ?? '',
     });
     setWhViewMode('CONFIG');
   };
@@ -2145,6 +2154,48 @@ export default function SitesMasterPage() {
                               >
                                 Add
                               </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Stock Thresholds & Capacity */}
+                        <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/50 space-y-3">
+                          <div className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                            Stock Thresholds &amp; Capacity
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">Booked Quantity</label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={whFormData.booked_quantity}
+                                onChange={(e) => setWhFormData({ ...whFormData, booked_quantity: e.target.value })}
+                                placeholder="0"
+                                className="w-full h-9 px-3 border border-slate-300 rounded font-mono bg-white focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">Reorder Level Threshold</label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={whFormData.reorder_level_threshold}
+                                onChange={(e) => setWhFormData({ ...whFormData, reorder_level_threshold: e.target.value })}
+                                placeholder="0"
+                                className="w-full h-9 px-3 border border-slate-300 rounded font-mono bg-white focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">Maximum Capacity</label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={whFormData.maximum_capacity}
+                                onChange={(e) => setWhFormData({ ...whFormData, maximum_capacity: e.target.value })}
+                                placeholder="0"
+                                className="w-full h-9 px-3 border border-slate-300 rounded font-mono bg-white focus:ring-1 focus:ring-blue-500"
+                              />
                             </div>
                           </div>
                         </div>

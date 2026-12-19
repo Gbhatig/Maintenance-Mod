@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import './globals.css';
 import React, { useState, useRef, useEffect } from 'react';
@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { SiteProvider, useSiteContext } from '@/context/SiteContext';
 import { isOtherSiteContext } from '@/lib/site-helpers';
-import { UserProvider } from '@/context/UserContext';
+import { UserProvider, useCurrentUser } from '@/context/UserContext';
 import SiteSelector from '@/components/SiteSelector';
 import UserProfile from '@/components/UserProfile';
 import NotificationBell from '@/components/NotificationBell';
@@ -52,6 +52,11 @@ function OrderTrackingNavItem({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
+function SuperAdminOnly({ children }: { children: React.ReactNode }) {
+  const { isSuperAdmin } = useCurrentUser();
+  if (!isSuperAdmin) return null;
+  return <>{children}</>;
+}
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -192,6 +197,7 @@ export default function RootLayout({
                         <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                           Master Data
                         </div>
+<SuperAdminOnly>
                         <Link
                           href="/masters/sites"
                           onClick={closeAllDropdowns}
@@ -200,6 +206,7 @@ export default function RootLayout({
                           <Building2 className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Sites &amp; Warehouses</span>
                         </Link>
+</SuperAdminOnly>
                         <Link
                           href="/masters/employees"
                           onClick={closeAllDropdowns}
@@ -216,6 +223,7 @@ export default function RootLayout({
                           <History className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
                           <span>User Audit Logs</span>
                         </Link>
+<SuperAdminOnly>
                         <Link
                           href="/masters/shifts"
                           onClick={closeAllDropdowns}
@@ -224,6 +232,7 @@ export default function RootLayout({
                           <Clock className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Plant Shifts</span>
                         </Link>
+</SuperAdminOnly>
                         <Link
                           href="/masters/items"
                           onClick={closeAllDropdowns}
@@ -233,6 +242,7 @@ export default function RootLayout({
                           <span>Item Group | Items</span>
                         </Link>
                         <div className="border-t border-white/10" />
+<SuperAdminOnly>
                         <Link
                           href="/masters/vendors"
                           onClick={closeAllDropdowns}
@@ -241,6 +251,7 @@ export default function RootLayout({
                           <Building2 className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
                           <span>Vendors Master</span>
                         </Link>
+</SuperAdminOnly>
                         <Link
                           href="/masters/vehicle-life"
                           onClick={closeAllDropdowns}

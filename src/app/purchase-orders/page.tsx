@@ -1809,25 +1809,13 @@ export default function PurchaseOrdersPage() {
 
         {activeMainTab === 'INDENTS' ? (
           <div className="flex items-center flex-wrap gap-3 text-xs">
-            {canWritePo ? (
-              <Link
-                href="/indents/create"
-                className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ CREATE INDENT</span>
-              </Link>
-            ) : (
-              <button
-                type="button"
-                disabled
-                title="Requires [canWrite] permission on Purchase Orders"
-                className="h-8 px-4 bg-slate-200 text-slate-400 cursor-not-allowed font-semibold rounded flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ CREATE INDENT</span>
-              </button>
-            )}
+            <Link
+              href="/indents/create"
+              className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ CREATE INDENT</span>
+            </Link>
 
             <button
               onClick={handleExportIndentsCSV}
@@ -3170,12 +3158,7 @@ export default function PurchaseOrdersPage() {
                         Item Code <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-2.5 min-w-[150px]">Item Name</th>
-                      <th className="py-2.5 px-2.5 w-24 whitespace-nowrap">
-                        <div className="flex items-center gap-1">
-                          <span>Qty (Alt)</span>
-                          <Info className="w-3.5 h-3.5 text-slate-400" />
-                        </div>
-                      </th>
+
                       <th className="py-2.5 px-2.5 w-28 whitespace-nowrap">Quantity</th>
                       <th className="py-2.5 px-2.5 w-28 whitespace-nowrap">Price / Unit</th>
                       <th className="py-2.5 px-2.5 w-24 whitespace-nowrap">Discount (%)</th>
@@ -3253,21 +3236,7 @@ export default function PurchaseOrdersPage() {
                           />
                         </td>
 
-                        {/* 3. Quantity (Alt) */}
-                        <td className="py-2 px-3 align-top">
-                          <input
-                            type="number"
-                            step="0.01"
-                            placeholder="0"
-                            value={line.qty_alt ?? ''}
-                            onChange={(e) => {
-                              const updated = [...newPoData.items];
-                              updated[idx].qty_alt = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
-                              setNewPoData({ ...newPoData, items: updated });
-                            }}
-                            className="w-full h-8 px-2 border border-slate-300 rounded text-xs font-mono text-right"
-                          />
-                        </td>
+
 
                         {/* 4. Quantity (Primary) */}
                         <td className="py-2 px-3 align-top">

@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useCurrentUser } from './UserContext';
@@ -117,7 +117,7 @@ interface SiteContextType {
 const SiteContext = createContext<SiteContextType | undefined>(undefined);
 
 export function SiteProvider({ children }: { children: React.ReactNode }) {
-  const { isSuperAdmin, loading: userLoading, isAuthenticated } = useCurrentUser();
+  const { currentUser, isSuperAdmin, loading: userLoading, isAuthenticated } = useCurrentUser();
   const [sites, setSites] = useState<Site[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSiteId, setSelectedSiteIdState] = useState<string>('ALL');
@@ -350,7 +350,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const selectedSite = selectedSiteId === 'ALL' ? null : sites.find((s) => s.id === selectedSiteId) || null;
+  const selectedSite = isSuperAdmin ? (selectedSiteId === 'ALL' ? null : sites.find((s) => s.id === selectedSiteId) || null) : (sites.find((s) => s.id === selectedSiteId) || sites[0] || null);
   const selectedWarehouse =
     activeWarehouses.length === 1
       ? activeWarehouses[0]

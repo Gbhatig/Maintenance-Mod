@@ -23,25 +23,27 @@ export async function GET(request: NextRequest) {
     if (qCity) whereClause.city = { contains: qCity };
     if (qName) whereClause.name = { contains: qName };
 
-    const total = await prisma.site.count({ where: whereClause });
-    const sites = await prisma.site.findMany({
-      where: whereClause,
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      orderBy: { [sortBy]: sortDir },
-      include: {
-        warehouses: { where: { isDeleted: false } },
-        parentSite: { select: { id: true, name: true, code: true } },
-        subSites: { where: { isDeleted: false }, select: { id: true, name: true, code: true } },
-        _count: {
-          select: {
-            employees: { where: { employee: { isDeleted: false } } },
-            machines: { where: { isDeleted: false } },
-            subSites: { where: { isDeleted: false } },
+    const [total, sites] = await Promise.all([
+      prisma.site.count({ where: whereClause }),
+      prisma.site.findMany({
+        where: whereClause,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        orderBy: { [sortBy]: sortDir },
+        include: {
+          warehouses: { where: { isDeleted: false } },
+          parentSite: { select: { id: true, name: true, code: true } },
+          subSites: { where: { isDeleted: false }, select: { id: true, name: true, code: true } },
+          _count: {
+            select: {
+              employees: { where: { employee: { isDeleted: false } } },
+              machines: { where: { isDeleted: false } },
+              subSites: { where: { isDeleted: false } },
+            },
           },
         },
-      },
-    });
+      }),
+    ]);
 
     const siteTypeRows: Array<{ id: string; site_type: string }> =
       sites.length > 0 && (sites[0] as any).siteType === undefined

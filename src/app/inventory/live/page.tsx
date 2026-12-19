@@ -96,6 +96,8 @@ export default function LiveInventoryPage() {
   });
   const [itemsCatalog, setItemsCatalog] = useState<any[]>([]);
   const [itemModalSearch, setItemModalSearch] = useState('');
+  const [isItemDropdownOpen, setIsItemDropdownOpen] = useState(false);
+  const [selectedAdjustItems, setSelectedAdjustItems] = useState<Array<{ item_id: string; item_code: string; name: string; current_stock: string }>>([]);
   const [warehousesList, setWarehousesList] = useState<any[]>([]);
   const canClearData = canClearLiveInventory(activeSiteId, activeSiteObj, selectedWarehouse, warehousesList);
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
@@ -258,10 +260,6 @@ export default function LiveInventoryPage() {
 
   const handleSaveStock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustFormData.item_id) {
-      showNotification('Please select an item', 'error');
-      return;
-    }
     if (!adjustFormData.warehouse_id) {
       showNotification('Please select a target warehouse', 'error');
       return;
@@ -270,35 +268,43 @@ export default function LiveInventoryPage() {
       showNotification('Please select a stage', 'error');
       return;
     }
-    if (adjustFormData.current_stock === '' || isNaN(parseFloat(adjustFormData.current_stock as any))) {
-      showNotification('Please enter a valid stock quantity', 'error');
+    if (selectedAdjustItems.length === 0) {
+      showNotification('Please select at least one item', 'error');
       return;
+    }
+    for (const row of selectedAdjustItems) {
+      if (row.current_stock === '' || isNaN(parseFloat(row.current_stock))) {
+        showNotification(`Please enter a valid stock quantity for ${row.item_code}`, 'error');
+        return;
+      }
     }
 
     setSubmittingAdjust(true);
     try {
-      const payload = {
-        ...adjustFormData,
-        current_stock: parseFloat(adjustFormData.current_stock as any) || 0,
-        booked: parseFloat(adjustFormData.booked as any) || 0,
-        subcon_qty: parseFloat(adjustFormData.subcon_qty as any) || 0,
-        reorder_level: parseFloat(adjustFormData.reorder_level as any) || 0,
-        max_level: parseFloat(adjustFormData.max_level as any) || 0,
-      };
+      const results = await Promise.all(
+        selectedAdjustItems.map(async (row) => {
+          const res = await fetch('/api/v1/live-inventory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              item_id: row.item_id,
+              warehouse_id: adjustFormData.warehouse_id,
+              stage: adjustFormData.stage,
+              current_stock: parseFloat(row.current_stock) || 0,
+              reason: adjustFormData.reason || '',
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error?.message || `Failed to save ${row.item_code}`);
+          }
+          return res;
+        })
+      );
 
-      const res = await fetch('/api/v1/live-inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error?.message || 'Failed to save inventory');
-      }
-
-      showNotification('Inventory stock updated successfully!');
+      showNotification(`Inventory stock updated for ${results.length} item(s)!`);
       setIsAdjustModalOpen(false);
+      setSelectedAdjustItems([]);
       fetchInventory();
     } catch (err: any) {
       showNotification(err.message, 'error');
@@ -482,10 +488,14 @@ export default function LiveInventoryPage() {
             disabled={!canPostStock}
             title={canPostStock ? 'Adjust live stock' : 'Requires [canPostStockMovement] responsibility'}
             onClick={() => {
+              const defaultWh =
+                selectedWarehouse && selectedWarehouse !== 'ALL' && !selectedWarehouse.includes(',')
+                  ? selectedWarehouse
+                  : warehousesList[0]?.id || '';
               setAdjustFormData({
                 item_id: '',
-                warehouse_id: '',
-                stage: '',
+                warehouse_id: defaultWh,
+                stage: 'RM',
                 current_stock: '' as any,
                 booked: '' as any,
                 subcon_qty: '' as any,
@@ -493,6 +503,9 @@ export default function LiveInventoryPage() {
                 max_level: '' as any,
                 reason: '',
               });
+              setSelectedAdjustItems([]);
+              setItemModalSearch('');
+              setIsItemDropdownOpen(false);
               setIsAdjustModalOpen(true);
             }}
             className="h-8 px-3.5 bg-[#1E293B] hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
@@ -518,12 +531,7 @@ export default function LiveInventoryPage() {
             )}
           </button>
 
-          <Link
-            href="/inventory/cutting-plans"
-            className="h-8 px-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold rounded flex items-center gap-1.5 shadow-2xs transition-colors"
-          >
-            <span>Cutting &amp; Returns</span>
-          </Link>
+
 
           {/* Clear / Reset Inventory Button — only available for Central and HQ */}
           {canClearData && (
@@ -1010,58 +1018,7 @@ export default function LiveInventoryPage() {
               </div>
             ) : (
             <form onSubmit={handleSaveStock} className="space-y-4 text-xs">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block font-semibold text-slate-700">Select Item *</label>
-                  <span className="text-[11px] text-slate-400">
-                    {
-                      itemsCatalog.filter((i) => {
-                        const q = itemModalSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          (i.item_code || '').toLowerCase().includes(q) ||
-                          (i.name || '').toLowerCase().includes(q)
-                        );
-                      }).length
-                    }{' '}
-                    of {itemsCatalog.length} items
-                  </span>
-                </div>
-                <div className="relative mb-1.5">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                  <input
-                    type="text"
-                    placeholder="Filter items by code or name..."
-                    value={itemModalSearch}
-                    onChange={(e) => setItemModalSearch(e.target.value)}
-                    className="w-full h-8 pl-8 pr-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-xs"
-                  />
-                </div>
-                <select
-                  required
-                  value={adjustFormData.item_id}
-                  onChange={(e) => setAdjustFormData({ ...adjustFormData, item_id: e.target.value })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500"
-                >
-                  <option value="">Select Item...</option>
-                  {itemsCatalog
-                    .filter((i) => {
-                      if (i.id === adjustFormData.item_id) return true;
-                      const q = itemModalSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        (i.item_code || '').toLowerCase().includes(q) ||
-                        (i.name || '').toLowerCase().includes(q)
-                      );
-                    })
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.item_code} - {i.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
+              {/* 1. Target Warehouse & Stage first */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Target Warehouse *</label>
@@ -1088,7 +1045,6 @@ export default function LiveInventoryPage() {
                     onChange={(e) => setAdjustFormData({ ...adjustFormData, stage: e.target.value })}
                     className="w-full h-9 px-3 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-semibold"
                   >
-                    <option value="">Select Stage</option>
                     <option value="RM">Raw Material (RM)</option>
                     <option value="WIP">Work In Progress (WIP)</option>
                     <option value="FG">Finished Goods (FG)</option>
@@ -1097,64 +1053,131 @@ export default function LiveInventoryPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Current Stock Quantity <span className="text-rose-500">*</span>
+              {/* 2. Merged Searchable Multi-Select Item Dropdown */}
+              <div className="relative">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-slate-700">
+                    Select Items <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    value={adjustFormData.current_stock ?? ''}
-                    onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, current_stock: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
-                    }
-                    className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
-                  />
+                  <span className="text-[11px] text-slate-400">
+                    {selectedAdjustItems.length} selected ({itemsCatalog.length} total)
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setIsItemDropdownOpen((prev) => !prev)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded bg-white text-left flex items-center justify-between hover:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  <span className="truncate text-slate-700">
+                    {selectedAdjustItems.length === 0
+                      ? 'Click to search & select multiple items...'
+                      : `${selectedAdjustItems.length} item(s) selected`}
+                  </span>
+                  <span className="text-[10px] text-slate-400 ml-2">▼</span>
+                </button>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Booked Quantity</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={adjustFormData.booked ?? ''}
-                    onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, booked: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
-                    }
-                    className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
+                {isItemDropdownOpen && (
+                  <div className="mt-1 border border-slate-200 rounded-lg shadow-lg bg-white overflow-hidden z-20">
+                    <div className="p-2 border-b border-slate-100 bg-slate-50 relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-4 top-4.5" />
+                      <input
+                        type="text"
+                        placeholder="Search items by code or name..."
+                        value={itemModalSearch}
+                        onChange={(e) => setItemModalSearch(e.target.value)}
+                        className="w-full h-8 pl-7 pr-3 border border-slate-300 rounded bg-white focus:ring-1 focus:ring-blue-500 text-xs"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                      {itemsCatalog
+                        .filter((i) => {
+                          const q = itemModalSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            (i.item_code || '').toLowerCase().includes(q) ||
+                            (i.name || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .slice(0, 100)
+                        .map((i) => {
+                          const isChecked = selectedAdjustItems.some((s) => s.item_id === i.id);
+                          return (
+                            <label
+                              key={i.id}
+                              className={`flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-blue-50/70 ${
+                                isChecked ? 'bg-blue-50' : ''
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  setSelectedAdjustItems((prev) =>
+                                    isChecked
+                                      ? prev.filter((s) => s.item_id !== i.id)
+                                      : [...prev, { item_id: i.id, item_code: i.item_code || '', name: i.name || '', current_stock: '' }]
+                                  );
+                                }}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <span className="font-mono font-semibold text-[11px] text-blue-700 flex-shrink-0">
+                                {i.item_code}
+                              </span>
+                              <span className="text-slate-700 truncate">{i.name}</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Reorder Level Threshold</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={adjustFormData.reorder_level ?? ''}
-                    onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, reorder_level: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
-                    }
-                    className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
-                  />
+              {/* 3. Separate Current Stock Quantity Input per Selected Item */}
+              {selectedAdjustItems.length > 0 && (
+                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 text-[11px] font-bold text-slate-600 flex justify-between">
+                    <span>Selected Items &amp; Current Stock Quantity</span>
+                    <span>{selectedAdjustItems.length} item(s)</span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                    {selectedAdjustItems.map((row) => (
+                      <div key={row.item_id} className="px-3 py-2 flex items-center justify-between gap-2 bg-white">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono font-semibold text-[11px] text-blue-700">{row.item_code}</div>
+                          <div className="text-[11px] text-slate-600 truncate">{row.name}</div>
+                        </div>
+                        <input
+                          type="number"
+                          step="any"
+                          required
+                          placeholder="Qty *"
+                          value={row.current_stock}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSelectedAdjustItems((prev) =>
+                              prev.map((item) =>
+                                item.item_id === row.item_id ? { ...item, current_stock: val } : item
+                              )
+                            );
+                          }}
+                          className="w-28 h-8 px-2.5 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-blue-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedAdjustItems((prev) => prev.filter((item) => item.item_id !== row.item_id))
+                          }
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          title="Remove item"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Maximum Capacity</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={adjustFormData.max_level ?? ''}
-                    onChange={(e) =>
-                      setAdjustFormData({ ...adjustFormData, max_level: e.target.value === '' ? ('' as any) : parseFloat(e.target.value) })
-                    }
-                    className="w-full h-9 px-3 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
+              )}
 
               {adjustFormData.stage === 'REJECTED' && (
                 <div>

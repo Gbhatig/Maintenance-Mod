@@ -51,6 +51,9 @@ export async function PUT(
       machine_tags,
       common_prefix,
       nomenclature,
+      booked_quantity,
+      reorder_level_threshold,
+      maximum_capacity,
     } = body;
 
     const dataToUpdate: any = {};
@@ -78,8 +81,15 @@ export async function PUT(
     if (pre_approval_params !== undefined) {
       dataToUpdate.preApprovalParams = typeof pre_approval_params === 'object' ? JSON.stringify(pre_approval_params) : pre_approval_params || null;
     }
-    if (item_tags !== undefined) {
-      dataToUpdate.itemTags = typeof item_tags === 'object' ? JSON.stringify(item_tags) : item_tags || null;
+    if (item_tags !== undefined || booked_quantity !== undefined || reorder_level_threshold !== undefined || maximum_capacity !== undefined) {
+      const baseTags = typeof item_tags === 'object' && item_tags !== null ? { ...item_tags } : { approvedAcr: [], unapprovedAcr: [] };
+      baseTags.stockDefaults = {
+        ...(baseTags.stockDefaults || {}),
+        ...(booked_quantity !== undefined ? { booked_quantity } : {}),
+        ...(reorder_level_threshold !== undefined ? { reorder_level_threshold } : {}),
+        ...(maximum_capacity !== undefined ? { maximum_capacity } : {}),
+      };
+      dataToUpdate.itemTags = JSON.stringify(baseTags);
     }
     if (machine_tags !== undefined) {
       dataToUpdate.machineTags = typeof machine_tags === 'object' ? JSON.stringify(machine_tags) : machine_tags || null;

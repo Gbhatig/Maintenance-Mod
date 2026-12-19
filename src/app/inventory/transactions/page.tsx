@@ -2119,7 +2119,30 @@ export default function TransactionsPage() {
             )}
           </td>
         </tr>
-        {isExpanded && group.items.map((item, idx) => renderTransactionRow(item, true, idx))}
+        {isExpanded && (
+          <tr className="bg-blue-50/40">
+            <td colSpan={directionTab === 'INWARD' ? 11 : 9} className="p-3 border-b-2 border-blue-200">
+              <div className="rounded-xl bg-white border-2 border-blue-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-2 bg-blue-50/80 border-b border-blue-100 flex items-center justify-between text-[11px] font-bold text-blue-800">
+                  <span className="flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
+                    <span>
+                      {group.baseRef} — {group.items.length} {group.items.length === 1 ? 'Item' : 'Items'}
+                    </span>
+                  </span>
+                  <span className="text-[10px] text-blue-600 font-medium">Accordion Details</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <tbody className="divide-y divide-slate-100">
+                      {group.items.map((item, idx) => renderTransactionRow(item, true, idx))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </td>
+          </tr>
+        )}
       </React.Fragment>
     );
   };
