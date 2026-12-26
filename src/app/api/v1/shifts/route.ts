@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 
 function parseTimeToMinutes(timeStr: string): number {
@@ -7,6 +8,8 @@ function parseTimeToMinutes(timeStr: string): number {
 }
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
@@ -47,6 +50,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {

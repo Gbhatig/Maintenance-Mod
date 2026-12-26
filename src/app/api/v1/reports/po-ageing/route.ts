@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const vendorId = searchParams.get('vendor_id');

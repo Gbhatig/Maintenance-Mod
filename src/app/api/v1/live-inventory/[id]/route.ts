@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { recordLedger, round4 } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['admin', 'manager', 'storekeeper']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json();
     const {
@@ -81,10 +81,9 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['admin', 'manager']);
-    if (denied) return denied;
-
     const { id } = params;
     await prisma.$transaction(async (tx) => {
       const existing = await tx.liveInventory.findUnique({ where: { id } });

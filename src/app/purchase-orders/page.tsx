@@ -1301,6 +1301,9 @@ export default function PurchaseOrdersPage() {
       if (res.ok) {
         showNotification('Purchase order approved and issued');
         fetchOrders();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showNotification(data.error?.message || 'Failed to approve purchase order', 'error');
       }
     } catch (err: any) {
       showNotification(err.message, 'error');

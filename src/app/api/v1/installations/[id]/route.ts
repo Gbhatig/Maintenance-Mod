@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { calculateItemLife } from '@/lib/vehicle-life-service';
 
@@ -6,6 +7,8 @@ export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const inst = await prisma.itemInstallation.findUnique({
       where: { id: params.id },

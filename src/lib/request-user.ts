@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { authEnforced } from './auth';
 import { assertPermission, PermissionError } from './employee-provisioning-service';
 import type { ErpModuleKey, PermissionCapability } from './iam-constants';
 import type { MovementInput } from './stock-service';
@@ -36,11 +37,6 @@ export function getRequestUser(request: NextRequest): RequestUser | null {
   };
 }
 
-/** True when AUTH_ENFORCE=true, i.e. the middleware rejects anonymous requests. */
-export function authEnforced(): boolean {
-  return process.env.AUTH_ENFORCE === 'true';
-}
-
 /**
  * True when the request carries the shared secret for scheduled jobs
  * (header x-cron-secret equal to the REORDER_CRON_SECRET environment variable).
@@ -55,44 +51,9 @@ export function actorName(request: NextRequest, fallback?: string | null): strin
   return getRequestUser(request)?.name || fallback || 'system';
 }
 
-/**
- * Role gate for dangerous endpoints. Returns a response to send back when the
- * caller is not allowed, or null when the request may continue.
- * When auth is not enforced it never blocks (existing behaviour).
- */
-export function requireRole(request: NextRequest, allowedRoles: string[]): NextResponse | null {
-  if (!authEnforced()) return null;
-
-  const user = getRequestUser(request);
-  if (!user) {
-    return NextResponse.json(
-      { error: { code: 'UNAUTHORIZED', message: 'Sign in required' } },
-      { status: 401 }
-    );
-  }
-
-  const allowed = allowedRoles.map((r) => r.toLowerCase());
-  if (!allowed.includes(user.role.toLowerCase())) {
-    return NextResponse.json(
-      { error: { code: 'FORBIDDEN', message: 'Your role cannot perform this action' } },
-      { status: 403 }
-    );
-  }
-  return null;
-}
-
-/**
- * Resolve the active IAM EmployeeUser ID from request headers.
- * `x-employee-user-id` is honored explicitly for IAM-scoped requests;
- * when AUTH_ENFORCE=true, falls back to middleware-verified `x-user-id`.
- */
+/** The signed-in account's id when sign-in is enforced (set by the middleware, never by the client). */
 export function getEmployeeUserId(request: NextRequest): string | null {
-  const explicit = request.headers.get('x-employee-user-id');
-  if (explicit) return explicit;
-  if (authEnforced()) {
-    return request.headers.get('x-user-id');
-  }
-  return null;
+  return authEnforced() ? request.headers.get('x-user-id') : null;
 }
 
 /**

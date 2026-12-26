@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService, calculateItemLife } from '@/lib/vehicle-life-service';
-import { getRequestUser, requireRole } from '@/lib/request-user';
+import { getRequestUser } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const vehicleId = searchParams.get('vehicle_id');
@@ -66,9 +69,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const denied = requireRole(request, ['Admin', 'Manager', 'Maintenance', 'Supervisor', 'Operator']);
+  const denied = await authorize(request);
   if (denied) return denied;
-
   try {
     const body = await request.json();
     const {

@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
-import { getRequestUser, requireRole } from '@/lib/request-user';
+import { getRequestUser } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  const denied = requireRole(request, ['Admin', 'Manager', 'Maintenance', 'Supervisor', 'Operator']);
+  const denied = await authorize(request);
   if (denied) return denied;
-
   try {
     const issueTxn = await prisma.inventoryTransaction.findUnique({
       where: { id: params.id },

@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(_request);
+  if (denied) return denied;
   try {
     const { id } = params;
     const wo = await prisma.workOrder.findUnique({
@@ -72,10 +75,9 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Engineer', 'Supervisor', 'Maintenance']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json();
     const updatedBy = actorName(request, body.updated_by);
@@ -117,10 +119,9 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
-
     const { id } = params;
     await prisma.workOrder.delete({ where: { id } });
 

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { computeReorderSuggestions, createReorderIndents } from '@/lib/reorder-service';
-import { hasValidCronSecret, requireRole } from '@/lib/request-user';
+import { hasValidCronSecret } from '@/lib/request-user';
 import { errorResponse } from '@/lib/route-helpers';
 
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,8 @@ export const dynamic = 'force-dynamic';
  * Preview: items at or below their reorder level and how much to order. Creates nothing.
  */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const siteId = new URL(request.url).searchParams.get('site_id');
     const suggestions = await computeReorderSuggestions(prisma, {
@@ -45,15 +48,12 @@ export async function GET(request: NextRequest) {
  * Creates one draft purchase indent (status FOR_APPROVAL) per site for everything
  * the preview lists. Running it again does not duplicate: quantities already on open
  * indents are subtracted. Meant for a scheduled job: send header x-cron-secret
- * equal to REORDER_CRON_SECRET, or call it as a signed-in Admin / Manager / Supervisor.
+ * equal to REORDER_CRON_SECRET, or call it signed in with write access to live inventory.
  */
 export async function POST(request: NextRequest) {
+  const denied = hasValidCronSecret(request) ? null : await authorize(request);
+  if (denied) return denied;
   try {
-    if (!hasValidCronSecret(request)) {
-      const denied = requireRole(request, ['admin', 'manager', 'supervisor']);
-      if (denied) return denied;
-    }
-
     const body = await request.json().catch(() => ({}));
     const siteId = body.site_id && body.site_id !== 'ALL' ? body.site_id : null;
     const leadDays = Number(process.env.REORDER_LEAD_DAYS) > 0 ? Number(process.env.REORDER_LEAD_DAYS) : 7;

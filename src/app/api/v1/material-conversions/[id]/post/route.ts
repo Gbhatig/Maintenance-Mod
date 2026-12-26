@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { claimPosting, honorReservations, postMovement, round4 } from '@/lib/stock-service';
-import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { actorName, assertRoutePermission, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
@@ -17,10 +18,9 @@ const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
  * A conversion can be posted once.
  */
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper', 'Operator']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json().catch(() => ({}));
     const { to_stage, from_stage = 'RM', warehouse_id, output_item_id } = body;

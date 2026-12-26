@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, withoutPassword } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { createAndProvisionEmployee } from '@/lib/employee-provisioning-service';
 import { actorName } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const siteId = new URL(request.url).searchParams.get('site_id');
     const where: any = { isDeleted: false };
@@ -36,7 +39,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
     });
 
-    return NextResponse.json({ data: users });
+    return NextResponse.json({ data: users.map(withoutPassword) });
   } catch (error: any) {
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
@@ -46,6 +49,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {
@@ -104,7 +109,7 @@ export async function POST(request: NextRequest) {
       {
         success: true,
         data: {
-          employeeUser: result.employeeUser,
+          employeeUser: withoutPassword(result.employeeUser),
           roleTemplate: result.roleTemplate,
           temporaryPassword: result.temporaryPassword,
           grants: result.grants,

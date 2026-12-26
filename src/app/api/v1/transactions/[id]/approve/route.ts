@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { honorReservations, postMovement, stageForItemType, StockError } from '@/lib/stock-service';
 import { consumeReservations, outstandingReserved } from '@/lib/reservation-service';
-import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { actorName, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
 /** Thrown inside the transaction to roll it back and answer with a specific HTTP response. */
@@ -20,10 +21,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const { id } = params;
     const actor = actorName(request);
 

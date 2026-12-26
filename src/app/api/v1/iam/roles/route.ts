@@ -1,9 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { ensureRoleTemplates } from '@/lib/employee-provisioning-service';
 import { ERP_MODULES, PERMISSION_CAPABILITIES } from '@/lib/iam-constants';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const roles = await ensureRoleTemplates(prisma);
     return NextResponse.json({

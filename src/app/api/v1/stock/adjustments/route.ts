@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import {
   documentNumber,
@@ -9,7 +10,7 @@ import {
   stageForItemType,
   StockError,
 } from '@/lib/stock-service';
-import { actorName, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { actorName, resolvePermissionContext } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,8 @@ const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
 
 /** GET /api/v1/stock/adjustments — recent adjustments (filters: item_id, warehouse_id, page, page_size) */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const itemId = searchParams.get('item_id');
@@ -91,10 +94,9 @@ export async function GET(request: NextRequest) {
  * A reason is mandatory. The change is written to the stock ledger.
  */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const body = await request.json();
     const { item_id, warehouse_id, mode = 'SET', reason, notes } = body;
     const quantity = Number(body.quantity);

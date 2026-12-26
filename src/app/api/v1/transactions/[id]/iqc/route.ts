@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 interface RejectionLineInput {
   reason_id?: string | null;
@@ -14,10 +15,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json();
     const rawRejections: RejectionLineInput[] = Array.isArray(body?.rejections)

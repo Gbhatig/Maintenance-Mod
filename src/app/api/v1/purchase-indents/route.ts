@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
+import { authEnforced } from '@/lib/auth';
+import { getRequestUser } from '@/lib/request-user';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get('q');
@@ -240,6 +245,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {
@@ -341,8 +348,8 @@ export async function POST(request: NextRequest) {
         department: department || null,
         remarks: remarks || null,
         salesOrder: sales_order || null,
-        requestedBy: requested_by || '',
-        approvedBy: approved_by || null,
+        requestedBy: getRequestUser(request)?.name || requested_by || '',
+        approvedBy: authEnforced() ? null : approved_by || null,
         status: 'FOR_APPROVAL',
         items: {
           create: items
