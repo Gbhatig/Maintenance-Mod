@@ -49,7 +49,12 @@ export async function middleware(request: NextRequest) {
     Boolean(cronSecret) &&
     request.headers.get('x-cron-secret') === cronSecret;
 
-  if (enforce && !claims && !isPublic && !isCronCall) {
+  // Biometric terminals (ADMS push) cannot sign in. The /iclock routes check
+  // the device serial number against biometric_devices (and ADMS_ALLOWED_IPS)
+  // themselves and expose nothing but punch ingestion.
+  const isDeviceCall = pathname.startsWith('/iclock/');
+
+  if (enforce && !claims && !isPublic && !isCronCall && !isDeviceCall) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(
         { error: { code: 'UNAUTHORIZED', message: 'Sign in required' } },
