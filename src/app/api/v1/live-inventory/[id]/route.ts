@@ -6,12 +6,12 @@ import { actorName } from '@/lib/request-user';
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json();
     const {
       current_stock,
@@ -79,12 +79,12 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     await prisma.$transaction(async (tx) => {
       const existing = await tx.liveInventory.findUnique({ where: { id } });
       if (existing && existing.currentStock !== 0) {

@@ -5,11 +5,11 @@ import { actorName } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 /** POST /api/v1/vendor-returns/[id]/reject — DRAFT -> REJECTED. No stock effect. */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const claim = await prisma.vendorReturn.updateMany({
       where: { id, status: 'DRAFT' },
       data: { status: 'REJECTED', approvedBy: actorName(request) },

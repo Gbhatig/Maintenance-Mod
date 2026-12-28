@@ -5,11 +5,12 @@ import { releaseReservation } from '@/lib/reservation-service';
 import { errorResponse } from '@/lib/route-helpers';
 
 /** POST /api/v1/stock/reservations/[id]/release — gives the unused reserved quantity back to available stock. */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
+  const { id } = await params;
   try {
-    const released = await prisma.$transaction((tx) => releaseReservation(tx, params.id), {
+    const released = await prisma.$transaction((tx) => releaseReservation(tx, id), {
       timeout: 15000,
       maxWait: 10000,
     });

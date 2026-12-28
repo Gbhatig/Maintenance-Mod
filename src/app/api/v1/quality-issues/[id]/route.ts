@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 /** PUT /api/v1/quality-issues/[id] */
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
@@ -43,7 +43,7 @@ export async function PUT(
           tags = ${tagsJson},
           updated_by = ${actor},
           updated_at = ${now}
-      WHERE id = ${params.id}
+      WHERE id = ${(await params).id}
     `;
 
     return NextResponse.json({ success: true });
@@ -58,12 +58,12 @@ export async function PUT(
 /** DELETE /api/v1/quality-issues/[id] */
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    await prisma.$executeRaw`UPDATE quality_issues SET is_deleted = true WHERE id = ${params.id}`;
+    await prisma.$executeRaw`UPDATE quality_issues SET is_deleted = true WHERE id = ${(await params).id}`;
     return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json(

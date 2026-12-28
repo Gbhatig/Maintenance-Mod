@@ -17,11 +17,11 @@ const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
  * a bar), pass output_item_id and output_qty; otherwise the same item and quantity arrive.
  * A conversion can be posted once.
  */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const { to_stage, from_stage = 'RM', warehouse_id, output_item_id } = body;
 

@@ -7,7 +7,7 @@ import { POST } from '../src/app/api/v1/transactions/[id]/approve/route';
 
 const call = (id: string) =>
   POST(new NextRequest(`http://localhost/api/v1/transactions/${id}/approve`, { method: 'POST' }), {
-    params: { id },
+    params: Promise.resolve({ id }),
   });
 
 function seed(txn: Record<string, unknown>, stock?: number) {

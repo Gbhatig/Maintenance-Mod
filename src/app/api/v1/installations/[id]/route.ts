@@ -5,13 +5,13 @@ import { calculateItemLife } from '@/lib/vehicle-life-service';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const inst = await prisma.itemInstallation.findUnique({
-      where: { id: params.id },
+      where: { id: (await params).id },
       include: {
         item: true,
         vehicle: true,

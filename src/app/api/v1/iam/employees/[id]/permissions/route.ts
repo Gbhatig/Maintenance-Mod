@@ -6,13 +6,13 @@ import { actorName, getRequestUser } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const user = await prisma.employeeUser.findUnique({
-      where: { id: params.id },
+      where: { id: (await params).id },
       include: {
         employee: { select: { id: true, name: true, email: true, mobile: true } },
         site: { select: { id: true, code: true, name: true } },
@@ -47,7 +47,7 @@ export async function GET(
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
@@ -55,7 +55,7 @@ export async function PUT(
     const body = await request.json();
     const { site_id, patches } = body || {};
 
-    if (getRequestUser(request)?.id === params.id) {
+    if (getRequestUser(request)?.id === (await params).id) {
       return NextResponse.json(
         { error: { code: 'FORBIDDEN', message: 'You cannot change your own permissions. Ask another administrator.' } },
         { status: 403 }
@@ -70,14 +70,14 @@ export async function PUT(
     }
 
     const updatedGrants = await updateEmployeePermissions(prisma, {
-      employeeUserId: params.id,
+      employeeUserId: (await params).id,
       siteId: site_id || undefined,
       patches,
       actor: actorName(request),
     });
 
     const auditLogs = await prisma.accessAuditLog.findMany({
-      where: { employeeUserId: params.id, isDeleted: false },
+      where: { employeeUserId: (await params).id, isDeleted: false },
       orderBy: { createdAt: 'desc' },
       take: 20,
     });

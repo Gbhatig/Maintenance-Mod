@@ -5,12 +5,12 @@ import { actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const siteId = params.id;
+    const siteId = (await params).id;
     const body = await request.json();
     const {
       machineIds = [],
