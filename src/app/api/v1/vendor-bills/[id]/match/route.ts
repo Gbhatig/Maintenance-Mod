@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { runThreeWayMatch, BillingError } from '@/lib/three-way-match-service';
 import { ApprovalError } from '@/lib/approval-engine-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,10 +12,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
-
     const body = await request.json().catch(() => ({}));
     const { price_tolerance_pct, force_approve, override_reason } = body || {};
 

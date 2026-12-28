@@ -1,13 +1,14 @@
 /**
- * Set (or create) a login password.
+ * Set a password, or create the first Plant Administrator.
  *
  *   npm run user:set-password -- <username> <password> [empCode]
  *
- * - If the user exists, their password is replaced.
- * - If not, pass the employee's empCode to create the login for that employee.
+ * - If the account exists, its password is replaced and it is enabled.
+ * - If not, a Plant Administrator account is created for that employee
+ *   ("admin" uses EMP-0001). Create everyone else on the Employees screen.
  */
 import { PrismaClient } from '@prisma/client';
-import { hashPassword } from '../src/lib/password';
+import { setAccountPassword } from '../src/lib/employee-provisioning-service';
 
 const prisma = new PrismaClient();
 
@@ -23,28 +24,7 @@ async function main() {
     process.exit(1);
   }
 
-  const passwordHash = await hashPassword(password);
-  const existing = await prisma.user.findFirst({ where: { username } });
-
-  if (existing) {
-    await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } });
-    console.log(`Password updated for "${username}".`);
-    return;
-  }
-
-  if (!empCode) {
-    console.error(`No user "${username}" exists. Pass the employee code as a third argument to create one.`);
-    process.exit(1);
-  }
-
-  const employee = await prisma.employee.findFirst({ where: { empCode, isDeleted: false } });
-  if (!employee) {
-    console.error(`No employee with code "${empCode}".`);
-    process.exit(1);
-  }
-
-  await prisma.user.create({ data: { username, passwordHash, employeeId: employee.id } });
-  console.log(`Created user "${username}" for employee ${empCode}.`);
+  console.log(await setAccountPassword(prisma, { username, password, empCode }));
 }
 
 main()

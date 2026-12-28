@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { listNotifications, markNotificationRead } from '@/lib/notification-service';
 
@@ -6,6 +7,8 @@ export const dynamic = 'force-dynamic';
 
 /** GET /api/v1/notifications */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
@@ -24,6 +27,8 @@ export async function GET(request: NextRequest) {
 
 /** PATCH /api/v1/notifications — Body: { id } */
 export async function PATCH(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     if (!body?.id) {

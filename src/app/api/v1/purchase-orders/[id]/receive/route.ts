@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { actorName, assertRoutePermission } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json();
     const receipts = body.receipts || [];

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { lockInventoryRow, recordLedger, round4 } from '@/lib/stock-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,10 +11,9 @@ export const dynamic = 'force-dynamic';
  * Body: { warehouse_id, stage, rows: [{ item_code, current_stock }], reason? }
  */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['admin', 'manager', 'storekeeper']);
-    if (denied) return denied;
-
     const body = await request.json();
     const { warehouse_id, stage = 'RM', rows = [], reason } = body || {};
 

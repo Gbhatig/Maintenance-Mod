@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, withoutPassword } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { updateEmployeePermissions } from '@/lib/employee-provisioning-service';
-import { actorName } from '@/lib/request-user';
+import { actorName, getRequestUser } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const user = await prisma.employeeUser.findUnique({
       where: { id: params.id },
@@ -33,7 +36,7 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ data: user });
+    return NextResponse.json({ data: withoutPassword(user) });
   } catch (error: any) {
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
@@ -46,9 +49,18 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const { site_id, patches } = body || {};
+
+    if (getRequestUser(request)?.id === params.id) {
+      return NextResponse.json(
+        { error: { code: 'FORBIDDEN', message: 'You cannot change your own permissions. Ask another administrator.' } },
+        { status: 403 }
+      );
+    }
 
     if (!Array.isArray(patches) || patches.length === 0) {
       return NextResponse.json(

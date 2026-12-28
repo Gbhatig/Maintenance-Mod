@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, requireAdmin } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
-import { getRequestUser, requireRole, actorName } from '@/lib/request-user';
+import { getRequestUser, actorName } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const logs = await prisma.vehicleHourLog.findMany({
       where: { vehicleId: params.id },
@@ -43,6 +46,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {
@@ -60,14 +65,10 @@ export async function POST(
       );
     }
 
-    // Role check: if is_adjustment is true, only Managers / Admins can approve corrections
+    // Corrections to the meter need an administrator.
     if (is_adjustment) {
-      const denied = requireRole(request, ['Admin', 'Manager']);
-      if (denied) return denied;
-    } else {
-      // Normal readings can be submitted by Operators, Maintenance, Engineers, Managers, Admins
-      const denied = requireRole(request, ['Operator', 'Maintenance', 'Engineer', 'Manager', 'Admin', 'Supervisor']);
-      if (denied) return denied;
+      const refused = await requireAdmin(request);
+      if (refused) return refused;
     }
 
     const user = getRequestUser(request);

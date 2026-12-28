@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
+import { authEnforced } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
-import { requireRole, actorName } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
     const po = await prisma.purchaseOrder.findUnique({
@@ -44,10 +48,9 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json();
     const {
@@ -68,6 +71,14 @@ export async function PUT(
       return NextResponse.json(
         { error: { code: 'NOT_FOUND', message: 'Purchase Order not found' } },
         { status: 404 }
+      );
+    }
+
+    // Once approved, the amounts are fixed: otherwise an edit could bypass the approval.
+    if (authEnforced() && existing.status !== 'DRAFT' && (Array.isArray(items) || body.discount !== undefined)) {
+      return NextResponse.json(
+        { error: { code: 'ALREADY_APPROVED', message: 'This order is already approved, so its items and prices cannot be changed.' } },
+        { status: 409 }
       );
     }
 
@@ -139,7 +150,6 @@ export async function PUT(
         taxValue: updatedTaxValue,
         poTotal: updatedPoTotal,
         netValue: updatedPoTotal,
-        createdBy: body.created_by !== undefined ? body.created_by : undefined,
         updatedBy: actorName(request, body.updated_by || body.created_by),
       },
       include: {
@@ -161,10 +171,9 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
-
     const { id } = params;
     await prisma.purchaseOrder.update({
       where: { id },

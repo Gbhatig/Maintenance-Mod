@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import {
   validateVendorCsv,
@@ -28,6 +29,8 @@ function summarizeValidationError(validation: VendorCsvValidationResult): string
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const { csvText, vendors, site_id, fileBase64, fileName } = body || {};

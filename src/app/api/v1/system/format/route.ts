@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole } from '@/lib/request-user';
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   // This wipes the whole database. In production it is off unless explicitly
   // enabled, and when sign-in is enforced only an Admin may run it.
   if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SYSTEM_FORMAT !== 'true') {
@@ -16,9 +18,6 @@ export async function POST(request: NextRequest) {
       { status: 403 }
     );
   }
-  const denied = requireRole(request, ['admin']);
-  if (denied) return denied;
-
   try {
     await prisma.auditLog.deleteMany();
     // Maintenance module — delete children before parents

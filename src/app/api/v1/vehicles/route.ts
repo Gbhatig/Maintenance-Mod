@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { getRequestUser, requireRole } from '@/lib/request-user';
+import { getRequestUser } from '@/lib/request-user';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
@@ -44,9 +47,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const denied = requireRole(request, ['Admin', 'Manager', 'Supervisor', 'Maintenance']);
+  const denied = await authorize(request);
   if (denied) return denied;
-
   try {
     const body = await request.json();
     const { vehicle_number, name, model, type = 'HEAVY_EQUIPMENT', site_id, current_meter_reading = 0, meter_unit = 'HOURS' } = body;

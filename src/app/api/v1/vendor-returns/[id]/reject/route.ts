@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 /** POST /api/v1/vendor-returns/[id]/reject — DRAFT -> REJECTED. No stock effect. */
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const { id } = params;
     const claim = await prisma.vendorReturn.updateMany({
       where: { id, status: 'DRAFT' },

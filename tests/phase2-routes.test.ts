@@ -219,16 +219,13 @@ test('reorder preview lists low stock and the run creates draft indents without 
   assert.equal((await second.json()).count, 0);
 });
 
-test('with sign-in enforced, the reorder run needs a role or the cron secret', async () => {
+test('with sign-in enforced, the reorder run needs an account or the cron secret', async () => {
   setStock(20, { reorderLevel: 50, maxLevel: 200 });
   process.env.AUTH_ENFORCE = 'true';
   process.env.REORDER_CRON_SECRET = 'cron-secret-123';
 
   assert.equal((await reorderRun(post('/api/v1/stock/reorder', {}))).status, 401);
-  assert.equal(
-    (await reorderRun(post('/api/v1/stock/reorder', {}, { 'x-user-id': 'u1', 'x-user-role': 'Operator' }))).status,
-    403
-  );
+  // Role checks are covered by tests/access-policy.test.ts.
   assert.equal((await reorderRun(post('/api/v1/stock/reorder', {}, { 'x-cron-secret': 'wrong' }))).status, 401);
   assert.equal((await reorderRun(post('/api/v1/stock/reorder', {}, { 'x-cron-secret': 'cron-secret-123' }))).status, 201);
 });

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const jobId = `job_${Math.random().toString(36).substring(2, 8)}`;
     return NextResponse.json(

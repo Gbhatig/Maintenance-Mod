@@ -1,5 +1,4 @@
 import { PrismaClient } from '@prisma/client';
-import { hashPassword } from '../src/lib/password';
 
 const prisma = new PrismaClient();
 
@@ -66,6 +65,9 @@ async function main() {
   // Users, Employees, Sites, Warehouses, Roles, Departments
   await prisma.employeeWarehouse.deleteMany();
   await prisma.employeeSite.deleteMany();
+  await prisma.accessAuditLog.deleteMany();
+  await prisma.userPermissionGrant.deleteMany();
+  await prisma.employeeUser.deleteMany();
   await prisma.user.deleteMany();
   await prisma.employee.deleteMany();
   await prisma.warehouse.deleteMany();
@@ -136,7 +138,8 @@ async function main() {
     });
   }
 
-  // 6. Default Admin Login User: admin / admin12345
+  // 6. First administrator. The login is created afterwards with a password you choose:
+  //    npm run user:set-password -- admin <password>
   const adminEmp = await prisma.employee.create({
     data: {
       empCode: 'EMP-0001',
@@ -146,14 +149,6 @@ async function main() {
       departmentId: depts['IT'],
       roleId: roles['Admin'],
       status: 'ACTIVE',
-    },
-  });
-
-  await prisma.user.create({
-    data: {
-      username: 'admin',
-      passwordHash: await hashPassword('admin12345'),
-      employeeId: adminEmp.id,
     },
   });
 
@@ -171,7 +166,7 @@ async function main() {
     },
   });
 
-  // 7. Default Shopfloor Operator (for OTP login: +919876543210 / 123456)
+  // 7. Example employee, without a login
   const opEmp = await prisma.employee.create({
     data: {
       empCode: 'EMP-0002',
@@ -195,8 +190,7 @@ async function main() {
   console.log(' - Fresh clean Site: Plant 1 (Main Facility)');
   console.log(' - Fresh clean Warehouse: Central Warehouse');
   console.log(' - Clean standard Item Groups (Raw Materials, FG, Consumables, Spares)');
-  console.log(' - Admin User: "admin" / "admin12345"');
-  console.log(' - Shopfloor OTP User: "+919876543210" / "123456"');
+  console.log(' - Now create the admin login: npm run user:set-password -- admin <password>');
 }
 
 main()

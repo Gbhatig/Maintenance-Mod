@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, refuseOwnApproval } from '@/lib/access';
+import { authEnforced } from '@/lib/auth';
+import { assertRoutePermission } from '@/lib/request-user';
+import { PermissionError } from '@/lib/employee-provisioning-service';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
     const indent = await prisma.purchaseIndent.findUnique({
@@ -158,6 +164,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
 
@@ -212,6 +220,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
     const body = await request.json();
@@ -247,10 +257,29 @@ export async function PATCH(
       );
     }
 
+    if (authEnforced() && status && status !== indent.status) {
+      if (status !== 'REJECTED_WITHDRAWN') {
+        return NextResponse.json(
+          { error: { code: 'USE_APPROVE', message: 'Use the approve action to change this status.' } },
+          { status: 400 }
+        );
+      }
+      const mine = refuseOwnApproval(request, [indent.requestedBy]) !== null; // withdrawing your own is fine
+      if (!mine) {
+        await assertRoutePermission(request, prisma, {
+          siteId: indent.siteId || '',
+          moduleKey: 'PURCHASE_ORDERS',
+          capability: 'canApprovePO',
+        });
+      }
+    }
+
     const updateData: any = {};
     if (status) updateData.status = status;
-    if (approved_by) updateData.approvedBy = approved_by;
-    if (requested_by) updateData.requestedBy = requested_by;
+    if (!authEnforced()) {
+      if (approved_by) updateData.approvedBy = approved_by;
+      if (requested_by) updateData.requestedBy = requested_by;
+    }
     if (remarks !== undefined) updateData.remarks = remarks;
 
     const updated = await prisma.purchaseIndent.update({
@@ -265,6 +294,9 @@ export async function PATCH(
       data: updated,
     });
   } catch (error: any) {
+    if (error instanceof PermissionError) {
+      return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: error.status });
+    }
     console.error('Error in PATCH /api/v1/purchase-indents/[id]:', error);
     return NextResponse.json(
       { error: { code: 'SERVER_ERROR', message: error.message } },
