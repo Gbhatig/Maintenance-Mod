@@ -56,6 +56,8 @@ model Site {
   employeeUsers  EmployeeUser[]
   permissionGrants UserPermissionGrant[]
   accessAuditLogs  AccessAuditLog[]
+  biometricDevices BiometricDevice[]
+  attendancePunches AttendancePunch[]
 
   @@index([status, isDeleted], map: "sites_status_is_deleted_idx")
   @@index([isGlobal], map: "sites_is_global_idx")
@@ -150,6 +152,7 @@ model Employee {
   user         User?
   employeeUser EmployeeUser?
   leaves       EmployeeLeave[]
+  punches      AttendancePunch[]
 
   @@index([departmentId], map: "employees_department_id_idx")
   @@index([roleId], map: "employees_role_id_idx")
@@ -1473,4 +1476,58 @@ model IqcInspection {
   @@index([itemId], map: "iqc_inspections_item_id_idx")
   @@index([createdAt], map: "iqc_inspections_created_at_idx")
   @@map("iqc_inspections")
+}
+
+// ---------------------------------------------------------------------------
+// Biometric attendance (eSSL / ZKTeco terminals over the ADMS push protocol)
+// ---------------------------------------------------------------------------
+
+/// A terminal allowed to push punches. Devices that are not registered here
+/// (by serial number) are refused by /iclock/*.
+model BiometricDevice {
+  id           String    @id @default(uuid())
+  serialNo     String    @unique @map("serial_no") // "SN" the device sends
+  name         String
+  model        String?                            // e.g. "Aiface Magnum"
+  siteId       String    @map("site_id")
+  isActive     Boolean   @default(true) @map("is_active")
+  attlogStamp  String?   @map("attlog_stamp")     // last ATTLOG stamp the device reported
+  lastSeenAt   DateTime? @map("last_seen_at")
+  lastIp       String?   @map("last_ip")
+  createdBy    String?   @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  site         Site      @relation(fields: [siteId], references: [id])
+  punches      AttendancePunch[]
+
+  @@index([siteId], map: "biometric_devices_site_id_idx")
+  @@map("biometric_devices")
+}
+
+/// One raw punch from a terminal. employeeId is null when the device user ID
+/// (pin) does not match any employees.emp_code yet; such rows can be linked later.
+model AttendancePunch {
+  id          String    @id @default(uuid())
+  deviceId    String    @map("device_id")
+  siteId      String    @map("site_id")
+  employeeId  String?   @map("employee_id")
+  pin         String                              // user ID on the device = emp_code
+  punchTime   DateTime  @map("punch_time")        // stored in UTC
+  status      Int       @default(0)               // 0 in, 1 out, 2 break out, 3 break in, 4 OT in, 5 OT out
+  verifyType  Int       @default(0) @map("verify_type") // 1 fingerprint, 4 card, 15 face, ...
+  workCode    String?   @map("work_code")
+  rawLine     String    @map("raw_line") @db.VarChar(255)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  device      BiometricDevice @relation(fields: [deviceId], references: [id])
+  site        Site            @relation(fields: [siteId], references: [id])
+  employee    Employee?       @relation(fields: [employeeId], references: [id])
+
+  // Devices resend logs after reconnects; this makes ingestion idempotent.
+  @@unique([deviceId, pin, punchTime], map: "attendance_punches_device_pin_time_key")
+  @@index([employeeId, punchTime], map: "attendance_punches_employee_time_idx")
+  @@index([siteId, punchTime], map: "attendance_punches_site_time_idx")
+  @@index([pin], map: "attendance_punches_pin_idx")
+  @@map("attendance_punches")
 }

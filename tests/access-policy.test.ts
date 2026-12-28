@@ -109,6 +109,11 @@ test('each role can do its own job and nothing else', () =>
       'POST iam/employees':                    [200, 403, 403, 403, 403, 403],
       'PUT iam/employees/[id]/permissions':    [200, 403, 403, 403, 403, 403],
       'PUT sites/[id]':                        [200, 403, 403, 403, 403, 403],
+      'GET attendance-punches':                [200, 403, 403, 403, 403, 200],
+      'POST attendance-punches':               [200, 403, 403, 403, 403, 403],
+      'GET biometric-devices':                 [200, 403, 403, 403, 403, 403],
+      'POST biometric-devices':                [200, 403, 403, 403, 403, 403],
+      'PATCH biometric-devices':               [200, 403, 403, 403, 403, 403],
       'GET sites':                             [200, 200, 200, 200, 200, 200],
     };
     for (const [action, expected] of Object.entries(table)) {

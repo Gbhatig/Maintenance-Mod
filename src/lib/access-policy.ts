@@ -80,6 +80,11 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'POST leaves': write('MASTERS_EMPLOYEES'),
   'PUT leaves/[id]': write('MASTERS_EMPLOYEES'),
   'DELETE leaves/[id]': remove('MASTERS_EMPLOYEES'),
+  'GET attendance-punches': read('MASTERS_EMPLOYEES'),
+  'POST attendance-punches': 'ADMIN',
+  'GET biometric-devices': 'ADMIN', // shows serial numbers, which are all a terminal needs to send punches
+  'POST biometric-devices': 'ADMIN',
+  'PATCH biometric-devices': 'ADMIN',
   'GET departments': 'SIGNED_IN',
   'GET roles': 'SIGNED_IN',
   'GET iam/roles': 'SIGNED_IN',
