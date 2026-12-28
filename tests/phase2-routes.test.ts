@@ -18,7 +18,7 @@ const post = (url: string, body?: unknown, headers: Record<string, string> = {})
     headers: { 'content-type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-const ctx = (id: string) => ({ params: { id } });
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const stockOf = (stage = 'RM', item = 'i1') => db.state.inventory.get(`${item}|w1|${stage}`)?.currentStock;
 
 function setStock(stock: number, opts: { stage?: string; item?: string; booked?: number; reorderLevel?: number; maxLevel?: number } = {}) {

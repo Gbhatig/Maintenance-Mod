@@ -6,19 +6,19 @@ import { getRequestUser } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const issueTxn = await prisma.inventoryTransaction.findUnique({
-      where: { id: params.id },
+      where: { id: (await params).id },
       include: { item: true },
     });
 
     if (!issueTxn) {
       return NextResponse.json(
-        { error: { code: 'NOT_FOUND', message: `Inventory issue transaction ${params.id} not found` } },
+        { error: { code: 'NOT_FOUND', message: `Inventory issue transaction ${(await params).id} not found` } },
         { status: 404 }
       );
     }

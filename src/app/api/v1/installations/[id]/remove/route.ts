@@ -5,7 +5,7 @@ import { getRequestUser } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
@@ -24,7 +24,7 @@ export async function POST(
     const actor = user?.name || body.actor || 'Maintenance';
 
     const result = await VehicleLifeService.removeInstallation({
-      installationId: params.id,
+      installationId: (await params).id,
       removalMeter: Number(removal_meter),
       removalDatetime: removal_datetime,
       removalReason: removal_reason,

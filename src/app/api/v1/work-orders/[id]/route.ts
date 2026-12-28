@@ -5,12 +5,12 @@ import { actorName } from '@/lib/request-user';
 
 export async function GET(
   _request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(_request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const wo = await prisma.workOrder.findUnique({
       where: { id },
       include: {
@@ -73,12 +73,12 @@ export async function GET(
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json();
     const updatedBy = actorName(request, body.updated_by);
 
@@ -117,12 +117,12 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     await prisma.workOrder.delete({ where: { id } });
 
     return NextResponse.json({ success: true, message: 'Work Order deleted' });
