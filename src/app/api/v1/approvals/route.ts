@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
 /** GET /api/v1/approvals?doc_type=...&doc_id=... */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const docType = searchParams.get('doc_type');
@@ -34,10 +36,9 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/v1/approvals — create an ApprovalRule */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin']);
-    if (denied) return denied;
-
     const body = await request.json();
     const {
       doc_type,

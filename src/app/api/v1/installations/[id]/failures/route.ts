@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
-import { getRequestUser, requireRole } from '@/lib/request-user';
+import { getRequestUser } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  // Maintenance staff & engineers can record failures
-  const denied = requireRole(request, ['Admin', 'Manager', 'Maintenance', 'Engineer', 'Supervisor']);
+  const denied = await authorize(request);
   if (denied) return denied;
-
+  // Maintenance staff & engineers can record failures
   try {
     const body = await request.json();
     const {

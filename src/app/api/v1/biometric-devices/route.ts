@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 /** List registered terminals with when they last checked in. */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const siteId = request.nextUrl.searchParams.get('site_id');
     const where: any = {};
@@ -22,10 +25,9 @@ export async function GET(request: NextRequest) {
 
 /** Register a terminal. Body: { serial_no, name, site_id, model? } */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin']);
-    if (denied) return denied;
-
     const { serial_no, name, site_id, model } = await request.json();
     if (!serial_no || !name || !site_id) {
       return NextResponse.json(
@@ -57,10 +59,9 @@ export async function POST(request: NextRequest) {
 
 /** Enable or disable a terminal. Body: { id, is_active } */
 export async function PATCH(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin']);
-    if (denied) return denied;
-
     const { id, is_active } = await request.json();
     if (!id || typeof is_active !== 'boolean') {
       return NextResponse.json(

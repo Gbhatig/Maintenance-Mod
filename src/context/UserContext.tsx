@@ -1,104 +1,92 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import type {
-  ErpModuleKey,
-  ModulePermissionFlags,
-  PermissionCapability,
-} from '@/lib/iam-constants';
+import { usePathname } from 'next/navigation';
+import type { ErpModuleKey, ModulePermissionFlags, PermissionCapability } from '@/lib/iam-constants';
 
 export interface CurrentUser {
   name: string;
   role: string;
+  username?: string;
   email?: string;
   empCode?: string;
   department?: string;
   employeeUserId?: string;
   roleTemplateCode?: string;
+  mustChangePassword?: boolean;
   permissionGrants?: Partial<Record<ErpModuleKey, Partial<ModulePermissionFlags>>>;
 }
 
 interface UserContextType {
   currentUser: CurrentUser;
+  /** True once the server has said who is signed in. */
+  ready: boolean;
+  /** Changes what this browser shows (used by "Preview Live UI"). The server ignores it. */
   updateUser: (user: Partial<CurrentUser>) => void;
+  /** Back to the real signed-in user. */
   resetUser: () => void;
   hasPermission: (moduleKey: ErpModuleKey, capability: PermissionCapability) => boolean;
 }
 
-const DEFAULT_USER: CurrentUser = {
-  name: 'Admin',
-  role: 'Admin',
-  email: 'admin@tgs-invent.com',
-  empCode: 'EMP-0002',
-  department: 'Administration',
-};
+const LOADING_USER: CurrentUser = { name: '', role: '', permissionGrants: {} };
+// Only when sign-in is switched off (local development).
+const OPEN_USER: CurrentUser = { name: 'Admin', role: 'Admin' };
 
 const UserContext = createContext<UserContextType | undefined>(undefined);
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
-  const [currentUser, setCurrentUserState] = useState<CurrentUser>(DEFAULT_USER);
+  const [currentUser, setCurrentUser] = useState<CurrentUser>(LOADING_USER);
+  const [ready, setReady] = useState(false);
+  const onLoginPage = usePathname() === '/login';
 
-  useEffect(() => {
+  const check = useCallback(async (apply: boolean) => {
     try {
-      const sessionUser = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('user') : null;
-      if (sessionUser) {
-        const u = JSON.parse(sessionUser);
-        if (u && (u.name || u.username)) {
-          setCurrentUserState({
-            name: u.name || u.username,
-            role: u.role || 'Admin',
-            empCode: u.empCode || '',
-            department: u.department || '',
-            email: u.email || '',
-            employeeUserId: u.employeeUserId,
-            roleTemplateCode: u.roleTemplateCode,
-            permissionGrants: u.permissionGrants,
-          });
-          return;
-        }
+      const res = await fetch('/api/v1/auth/me', { cache: 'no-store' });
+      if (res.status === 401) {
+        window.location.assign('/login');
+        return;
       }
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('mm_current_user_v1') : null;
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.name) {
-          setCurrentUserState({ ...DEFAULT_USER, ...parsed });
-        }
+      if (!res.ok) return;
+      const { data } = await res.json();
+      if (data?.mustChangePassword) {
+        window.location.assign('/login?change=1');
+        return;
       }
-    } catch {}
+      if (apply) {
+        setCurrentUser(data || OPEN_USER);
+        setReady(true);
+      }
+    } catch {
+      // Offline: keep what is on screen.
+    }
   }, []);
 
-  const updateUser = (updated: Partial<CurrentUser>) => {
-    setCurrentUserState((prev) => {
-      const next = { ...prev, ...updated };
-      try {
-        localStorage.setItem('mm_current_user_v1', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
+  useEffect(() => {
+    if (onLoginPage) return;
+    check(true);
+    // Notice an expired session when the person comes back to the tab.
+    const onFocus = () => check(false);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [onLoginPage, check]);
 
+  const updateUser = (updated: Partial<CurrentUser>) => setCurrentUser((prev) => ({ ...prev, ...updated }));
   const resetUser = () => {
-    setCurrentUserState(DEFAULT_USER);
-    try {
-      localStorage.setItem('mm_current_user_v1', JSON.stringify(DEFAULT_USER));
-    } catch {}
+    check(true);
   };
 
   const hasPermission = useCallback(
     (moduleKey: ErpModuleKey, capability: PermissionCapability): boolean => {
-      // When explicit permissionGrants are bound on the active IAM user, enforce them strictly
       const grants = currentUser.permissionGrants;
-      if (!grants) return true;
+      if (!grants) return true; // sign-in switched off
       const mod = grants[moduleKey];
-      if (!mod) return false;
-      if (mod.canAccess === false) return false;
-      return Boolean(mod[capability]);
+      return Boolean(mod?.canAccess && mod[capability]);
     },
     [currentUser.permissionGrants]
   );
 
   return (
-    <UserContext.Provider value={{ currentUser, updateUser, resetUser, hasPermission }}>
+    <UserContext.Provider value={{ currentUser, ready, updateUser, resetUser, hasPermission }}>
       {children}
     </UserContext.Provider>
   );

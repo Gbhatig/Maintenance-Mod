@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const result = await VehicleLifeService.getVehicleInstalledItems(params.id);
     return NextResponse.json({ success: true, data: result });

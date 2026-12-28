@@ -1154,14 +1154,14 @@ export default function EmployeesMasterPage() {
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Role <span className="text-[#D93025]">*</span>
+                    Job title <span className="text-[#D93025]">*</span>
                   </label>
                   <select
                     value={formData.role_id}
                     onChange={(e) => setFormData({ ...formData, role_id: e.target.value })}
                     className="w-full px-3 py-2 border border-[#E0E3E8] rounded-[4px] focus:outline-none focus:border-[#1E63C4]"
                   >
-                    <option value="">Select Role...</option>
+                    <option value="">Select job title...</option>
                     {filteredRoles.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.name}
@@ -1194,7 +1194,7 @@ export default function EmployeesMasterPage() {
                   <div className="flex items-center justify-between">
                     <label className="font-bold text-[#2E3A87] flex items-center gap-1.5">
                       <Shield className="w-4 h-4 text-indigo-600" />
-                      <span>Zero-Touch IAM Role Template</span>
+                      <span>Access role (what they can do)</span>
                     </label>
                     <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
                       <input
@@ -1203,7 +1203,7 @@ export default function EmployeesMasterPage() {
                         onChange={(e) => setAutoProvisionIam(e.target.checked)}
                         className="accent-[#2E3A87]"
                       />
-                      <span>Auto-provision credentials &amp; rights</span>
+                      <span>Create a login</span>
                     </label>
                   </div>
 

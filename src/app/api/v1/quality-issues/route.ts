@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { actorName } from '@/lib/request-user';
@@ -7,6 +8,8 @@ export const dynamic = 'force-dynamic';
 
 /** GET /api/v1/quality-issues?site_id=...&all_sites=true */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
@@ -72,6 +75,8 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/v1/quality-issues — creates one or multiple CTQ labels at once */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {
@@ -124,6 +129,8 @@ export async function POST(request: NextRequest) {
 
 /** DELETE /api/v1/quality-issues?ids=id1,id2 — bulk soft delete */
 export async function DELETE(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const idsParam = new URL(request.url).searchParams.get('ids') || '';
     const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean);

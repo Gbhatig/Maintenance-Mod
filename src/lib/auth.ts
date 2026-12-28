@@ -8,13 +8,22 @@
 
 export const SESSION_COOKIE = 'mm_session';
 export const ACCESS_TTL_SECONDS = 8 * 60 * 60; // 8 hours
-export const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+
+/**
+ * Sign-in is required in production unless AUTH_ENFORCE=false.
+ * In development and tests it is off unless AUTH_ENFORCE=true.
+ */
+export function authEnforced(): boolean {
+  const flag = process.env.AUTH_ENFORCE;
+  return flag ? flag !== 'false' : process.env.NODE_ENV === 'production';
+}
 
 export interface TokenClaims {
   sub: string; // user id
   username: string;
   name: string;
-  role: string;
+  role: string; // role template code, e.g. STORE_KEEPER
+  pv?: string; // password version, see lib/access.ts
   typ: 'access' | 'refresh';
   iat: number;
   exp: number;

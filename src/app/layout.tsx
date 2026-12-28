@@ -3,6 +3,7 @@
 import './globals.css';
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   Building2,
   Users,
@@ -26,7 +27,8 @@ import {
 } from 'lucide-react';
 import { SiteProvider, useSiteContext } from '@/context/SiteContext';
 import { isOtherSiteContext } from '@/lib/site-helpers';
-import { UserProvider } from '@/context/UserContext';
+import { UserProvider, useCurrentUser } from '@/context/UserContext';
+import type { ErpModuleKey } from '@/lib/iam-constants';
 import SiteSelector from '@/components/SiteSelector';
 import UserProfile from '@/components/UserProfile';
 import NotificationBell from '@/components/NotificationBell';
@@ -34,19 +36,24 @@ import GlobalModalResizer from '@/components/GlobalModalResizer';
 import GlobalSearchableSelects from '@/components/GlobalSearchableSelects';
 import PlantCalendarModal from '@/components/PlantCalendarModal';
 
+/** Shows its children only to people who may view that module. The server checks again. */
+function Can({ module, children }: { module: ErpModuleKey; children: React.ReactNode }) {
+  return useCurrentUser().hasPermission(module, 'canRead') ? <>{children}</> : null;
+}
+
 function OrderTrackingNavItem({ onNavigate }: { onNavigate: () => void }) {
   const { activeSiteId, activeSite } = useSiteContext();
   const piOnly = isOtherSiteContext(activeSiteId, activeSite);
 
   return (
-    <Link
+    <Can module="PURCHASE_ORDERS"><Link
       href="/purchase-orders"
       onClick={onNavigate}
       className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
     >
       <ShoppingCart className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
       <span>{piOnly ? 'Purchase Indents (PI)' : 'Indents | PO'}</span>
-    </Link>
+    </Link></Can>
   );
 }
 
@@ -108,6 +115,14 @@ export default function RootLayout({
       setFormatting(false);
     }
   };
+
+  if (usePathname() === '/login') {
+    return (
+      <html lang="en">
+        <body className="antialiased font-sans">{children}</body>
+      </html>
+    );
+  }
 
   return (
     <html lang="en">
@@ -195,14 +210,14 @@ export default function RootLayout({
                           <Building2 className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Sites &amp; Warehouses</span>
                         </Link>
-                        <Link
+                        <Can module="MASTERS_EMPLOYEES"><Link
                           href="/masters/employees"
                           onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Users className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Employees Registry</span>
-                        </Link>
+                        </Link></Can>
                         <Link
                           href="/masters/shifts"
                           onClick={closeAllDropdowns}
@@ -211,31 +226,31 @@ export default function RootLayout({
                           <Clock className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Plant Shifts</span>
                         </Link>
-                        <Link
+                        <Can module="MASTERS_ITEMS"><Link
                           href="/masters/items"
                           onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Package className="w-4 h-4 text-blue-300 group-hover:text-blue-200 flex-shrink-0" />
                           <span>Item Group | Items</span>
-                        </Link>
+                        </Link></Can>
                         <div className="border-t border-white/10" />
-                        <Link
+                        <Can module="MASTERS_VENDORS"><Link
                           href="/masters/vendors"
                           onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Building2 className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
                           <span>Vendors Master</span>
-                        </Link>
-                        <Link
+                        </Link></Can>
+                        <Can module="MAINTENANCE"><Link
                           href="/masters/vehicle-life"
                           onClick={closeAllDropdowns}
                           className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                         >
                           <Gauge className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
                           <span>Vehicle Item Life &amp; Failures</span>
-                        </Link>
+                        </Link></Can>
                         <Link
                           href="/masters/quality"
                           onClick={closeAllDropdowns}
@@ -315,30 +330,30 @@ export default function RootLayout({
                           <div className="px-3 py-1.5 border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-widest font-bold">
                             Inventory
                           </div>
-                          <Link
+                          <Can module="INVENTORY_LIVE"><Link
                             href="/inventory/live"
                             onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <Boxes className="w-4 h-4 text-emerald-300 group-hover:text-emerald-200 flex-shrink-0" />
                             <span>Live Inventory</span>
-                          </Link>
-                          <Link
+                          </Link></Can>
+                          <Can module="INVENTORY_LIVE"><Link
                             href="/inventory/transactions"
                             onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <ArrowLeftRight className="w-4 h-4 text-amber-300 group-hover:text-amber-200 flex-shrink-0" />
                             <span>Transactions (GRN/MRN)</span>
-                          </Link>
-                          <Link
+                          </Link></Can>
+                          <Can module="INVENTORY_LIVE"><Link
                             href="/inventory/transfers"
                             onClick={closeAllDropdowns}
                             className="flex items-center space-x-3 px-4 py-2.5 text-white hover:bg-white/10 transition-colors group"
                           >
                             <Truck className="w-4 h-4 text-cyan-300 group-hover:text-cyan-200 flex-shrink-0" />
                             <span>Material Requisitions (Transfers)</span>
-                          </Link>
+                          </Link></Can>
                         </div>
                       )}
                     </div>

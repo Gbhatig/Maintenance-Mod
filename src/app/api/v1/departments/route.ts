@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 
 const DEFAULT_DEPARTMENTS = [
@@ -11,7 +12,9 @@ const DEFAULT_DEPARTMENTS = [
   'Others',
 ];
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     let departments = await prisma.department.findMany({
       where: { isDeleted: false },

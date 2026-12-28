@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, refuseOwnApproval } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { actorName, assertRoutePermission } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 import { emitNotification } from '@/lib/notification-service';
 
@@ -8,10 +9,10 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
     const body = await request.json().catch(() => ({}));
     const approvedBy = actorName(request, body.approved_by);
     const siteId = body.site_id;
@@ -56,6 +57,9 @@ export async function POST(
       moduleKey: 'PURCHASE_ORDERS',
       capability: 'canApprovePO',
     });
+
+    const own = refuseOwnApproval(request, [indent.requestedBy]);
+    if (own) return own;
 
     // Update Indent status to APPROVED (without automatically generating a PO)
     const updated = await prisma.purchaseIndent.update({

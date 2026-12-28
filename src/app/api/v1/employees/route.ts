@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { accountCan, authorize, loadAccount } from '@/lib/access';
+import { authEnforced } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get('page') || '1', 10);
@@ -31,12 +35,16 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    // Every screen needs the names; contact details only with access to the Employees module.
+    const account = authEnforced() ? await loadAccount(request) : null;
+    const showContact = !authEnforced() || (account !== null && accountCan(account, 'MASTERS_EMPLOYEES', 'canRead'));
+
     const data = employees.map((e) => ({
       id: e.id,
       emp_code: e.empCode,
       name: e.name,
-      mobile: e.mobile,
-      email: e.email,
+      mobile: showContact ? e.mobile : null,
+      email: showContact ? e.email : null,
       department: e.department,
       role: e.role,
       landing_page: e.landingPage,
@@ -64,6 +72,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const {

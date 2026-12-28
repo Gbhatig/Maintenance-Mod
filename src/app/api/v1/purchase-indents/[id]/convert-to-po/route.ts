@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
+import { authEnforced } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
     const body = await request.json().catch(() => ({}));
     const {
       vendor_id,
@@ -142,7 +144,7 @@ export async function POST(
         taxValue: isNaN(taxValue) ? 0 : Math.round(taxValue * 100) / 100,
         poTotal: isNaN(poTotal) ? 0 : Math.round(poTotal * 100) / 100,
         netValue: isNaN(poTotal) ? 0 : Math.round(poTotal * 100) / 100,
-        status: 'ISSUED',
+        status: authEnforced() ? 'DRAFT' : 'ISSUED', // then approved by someone else
         createdBy: created_by,
         updatedBy: updated_by,
         items: {

@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { createVendorBill, BillingError } from '@/lib/three-way-match-service';
-import { actorName, requireRole } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 
 export const dynamic = 'force-dynamic';
 
 /** GET /api/v1/vendor-bills */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('site_id');
@@ -36,10 +39,9 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/v1/vendor-bills */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager']);
-    if (denied) return denied;
-
     const body = await request.json();
     const { vendor_invoice_no, site_id, vendor_id, po_id, bill_date, due_date, lines } = body || {};
 

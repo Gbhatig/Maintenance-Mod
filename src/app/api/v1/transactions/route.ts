@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName } from '@/lib/request-user';
+import { actorName } from '@/lib/request-user';
 import { emitNotification } from '@/lib/notification-service';
 import { extractRequestGroupNo } from '@/lib/transaction-groups';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
@@ -98,6 +99,8 @@ async function syncVehicleMeterReadingIfNeeded(
 }
 
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(request.url);
     const direction = searchParams.get('direction'); // INWARD | OUTWARD | ALL
@@ -412,10 +415,9 @@ async function approveRequisitionOnOutward(
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper']);
-    if (denied) return denied;
-
     const body = await request.json();
     const {
       direction = 'INWARD',

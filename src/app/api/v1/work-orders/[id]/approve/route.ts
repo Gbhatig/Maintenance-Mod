@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize, refuseOwnApproval } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole, actorName, assertRoutePermission } from '@/lib/request-user';
+import { actorName, assertRoutePermission } from '@/lib/request-user';
 import { PermissionError } from '@/lib/employee-provisioning-service';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Supervisor']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json().catch(() => ({}));
     const approver = actorName(request, body.approved_by);
@@ -25,6 +25,9 @@ export async function POST(
       moduleKey: 'MAINTENANCE',
       capability: 'canWrite',
     });
+
+    const own = refuseOwnApproval(request, [wo.createdBy]);
+    if (own) return own;
 
     const updated = await prisma.workOrder.update({
       where: { id },

@@ -345,7 +345,14 @@ export async function assertPermission(
 ): Promise<void> {
   const user = await db.employeeUser.findUnique({
     where: { id: params.employeeUserId },
-    select: { id: true, status: true, isDeleted: true },
+    select: {
+      id: true,
+      status: true,
+      isDeleted: true,
+      siteId: true,
+      roleTemplate: { select: { code: true } },
+      site: { select: { isGlobal: true, siteType: true } },
+    },
   });
 
   if (!user || user.isDeleted || user.status !== 'ACTIVE') {
@@ -356,17 +363,141 @@ export async function assertPermission(
     );
   }
 
-  const grant = await db.userPermissionGrant.findUnique({
-    where: {
-      employeeUserId_siteId_moduleKey: {
-        employeeUserId: params.employeeUserId,
-        siteId: params.siteId,
-        moduleKey: params.moduleKey,
+  const grantAt = (siteId: string) =>
+    db.userPermissionGrant.findUnique({
+      where: {
+        employeeUserId_siteId_moduleKey: {
+          employeeUserId: params.employeeUserId,
+          siteId,
+          moduleKey: params.moduleKey,
+        },
       },
-    },
-  });
+    });
+  // Plant Administrators, and staff of HQ, Central or Global sites, act for every site.
+  // Everyone else only for a site they were given.
+  const actsForAllSites =
+    user.roleTemplate?.code === 'PLANT_ADMIN' ||
+    Boolean(user.site?.isGlobal) ||
+    ['HQ', 'CENTRAL'].includes(user.site?.siteType);
+  let grant = params.siteId ? await grantAt(params.siteId) : null;
+  if (!grant && user.siteId && (actsForAllSites || !params.siteId)) grant = await grantAt(user.siteId);
 
   if (!grant || grant.isDeleted || !grant.canAccess || !grant[params.capability]) {
     throw new PermissionError(params.moduleKey, params.capability);
   }
+}
+
+/** Give the account a new one-time password. Signs the person out everywhere. */
+export async function resetEmployeePassword(db: any, params: { employeeUserId: string; actor: string }) {
+  const user = await db.employeeUser.findUnique({ where: { id: params.employeeUserId } });
+  if (!user || user.isDeleted) throw new Error('Account not found');
+  const temporaryPassword = generateTempPassword();
+  await db.employeeUser.update({
+    where: { id: user.id },
+    data: { passwordHash: await hashPassword(temporaryPassword), mustResetPassword: true },
+  });
+  await db.accessAuditLog.create({
+    data: {
+      employeeUserId: user.id,
+      siteId: user.siteId,
+      action: 'PASSWORD_RESET',
+      actor: params.actor,
+      beforeState: '{}',
+      afterState: '{}',
+    },
+  });
+  return { username: user.username, temporaryPassword };
+}
+
+/** Enable or disable an account, or move it to another role (which resets its permissions to that role). */
+export async function updateEmployeeAccount(
+  db: any,
+  params: { employeeUserId: string; status?: string; roleTemplateCode?: string; actor: string }
+) {
+  return db.$transaction(async (tx: any) => {
+    const user = await tx.employeeUser.findUnique({
+      where: { id: params.employeeUserId },
+      include: { roleTemplate: true },
+    });
+    if (!user || user.isDeleted) throw new Error('Account not found');
+
+    const data: any = {};
+    if (params.status) data.status = params.status;
+    if (params.roleTemplateCode && params.roleTemplateCode !== user.roleTemplate.code) {
+      const role = await tx.roleTemplate.findUnique({ where: { code: params.roleTemplateCode } });
+      if (!role || role.isDeleted) throw new Error('Unknown role');
+      data.roleTemplateId = role.id;
+      const grants = getRoleTemplateSpec(role.code).grants;
+      for (const mod of ERP_MODULES) {
+        await tx.userPermissionGrant.updateMany({
+          where: { employeeUserId: user.id, moduleKey: mod.key },
+          data: { ...emptyPermissionFlags(grants[mod.key]), isCustomOverride: false },
+        });
+      }
+    }
+    await tx.employeeUser.update({ where: { id: user.id }, data });
+    await tx.accessAuditLog.create({
+      data: {
+        employeeUserId: user.id,
+        siteId: user.siteId,
+        action: 'ACCOUNT_UPDATED',
+        actor: params.actor,
+        beforeState: JSON.stringify({ status: user.status, role: user.roleTemplate.code }),
+        afterState: JSON.stringify({
+          status: params.status || user.status,
+          role: params.roleTemplateCode || user.roleTemplate.code,
+        }),
+      },
+    });
+  });
+}
+
+/**
+ * Create or recover a Plant Administrator from the command line
+ * (npm run user:set-password), for first setup or a forgotten admin password.
+ */
+export async function setAccountPassword(
+  db: any,
+  params: { username: string; password: string; empCode?: string }
+): Promise<string> {
+  const username = params.username.trim().toLowerCase();
+  const passwordHash = await hashPassword(params.password);
+  const existing = await db.employeeUser.findUnique({ where: { username } });
+  if (existing) {
+    await db.employeeUser.update({
+      where: { id: existing.id },
+      data: { passwordHash, mustResetPassword: false, status: 'ACTIVE', isDeleted: false },
+    });
+    return `Password updated for "${username}".`;
+  }
+
+  const empCode = params.empCode || (username === 'admin' ? 'EMP-0001' : '');
+  const employee = await db.employee.findFirst({
+    where: { empCode, isDeleted: false },
+    include: { sites: true, department: true },
+  });
+  if (!employee) throw new Error(`No account "${username}" and no employee "${empCode}". Add the employee code as a third argument.`);
+  if (await db.employeeUser.findFirst({ where: { OR: [{ employeeId: employee.id }, { employeeCode: empCode }] } })) {
+    throw new Error(`Employee ${empCode} already has an account under another username.`);
+  }
+  const siteId = employee.sites[0]?.siteId || (await db.site.findFirst({ where: { isDeleted: false } }))?.id;
+  if (!siteId) throw new Error('Create a site first.');
+
+  await ensureRoleTemplates(db);
+  const role = await db.roleTemplate.findUnique({ where: { code: 'PLANT_ADMIN' } });
+  const grants = getRoleTemplateSpec('PLANT_ADMIN').grants;
+  await db.employeeUser.create({
+    data: {
+      employeeId: employee.id,
+      employeeCode: empCode,
+      username,
+      passwordHash,
+      mustResetPassword: false,
+      siteId,
+      department: employee.department?.name || 'Administration',
+      roleTemplateId: role.id,
+      permissionGrants: { create: ERP_MODULES.map((m) => ({ siteId, moduleKey: m.key, ...grants[m.key] })) },
+    },
+  });
+  return `Created Plant Administrator "${username}" for employee ${empCode}.`;
 }

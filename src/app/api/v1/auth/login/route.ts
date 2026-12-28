@@ -1,137 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword } from '@/lib/password';
-import {
-  ACCESS_TTL_SECONDS,
-  AuthConfigError,
-  REFRESH_TTL_SECONDS,
-  SESSION_COOKIE,
-  signToken,
-} from '@/lib/auth';
+import { AuthConfigError } from '@/lib/auth';
+import { setSession } from '@/lib/session';
+
+const MAX_FAILURES = 8;
+const WINDOW_MS = 15 * 60 * 1000;
+const failures = new Map<string, { count: number; until: number }>();
+
+const fail = (status: number, code: string, message: string) =>
+  NextResponse.json({ error: { code, message } }, { status });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { username, password } = body;
+    const body = await request.json().catch(() => ({}));
+    const username = String(body?.username || '').trim().toLowerCase();
+    const password = String(body?.password || '');
+    if (!username || !password) return fail(400, 'VALIDATION_ERROR', 'Enter your username and password.');
 
-    const fields: Record<string, string> = {};
-    if (!username) fields.username = 'Username is required';
-    if (!password) fields.password = 'Password is required';
-    if (Object.keys(fields).length > 0) {
-      return NextResponse.json(
-        {
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: fields.username || fields.password,
-            fields,
-          },
-        },
-        { status: 400 }
-      );
+    const now = Date.now();
+    failures.forEach((f, key) => {
+      if (f.until < now) failures.delete(key);
+    });
+    const previous = failures.get(username);
+    if (previous && previous.count >= MAX_FAILURES) {
+      return fail(429, 'TOO_MANY_ATTEMPTS', 'Too many wrong attempts. Try again in 15 minutes.');
     }
+    // Counted before the slow password check, so parallel guesses cannot slip past the limit.
+    failures.set(username, { count: (previous?.count || 0) + 1, until: now + WINDOW_MS });
 
-    const invalid = () =>
-      NextResponse.json(
-        {
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Invalid username or password',
-          },
-        },
-        { status: 401 }
-      );
-
-    const user = await prisma.user.findFirst({
+    const user = await prisma.employeeUser.findUnique({
       where: { username },
-      include: {
-        employee: {
-          include: {
-            role: true,
-            sites: { include: { site: true } },
-            warehouses: { include: { warehouse: true } },
-          },
-        },
-      },
+      include: { employee: true, roleTemplate: true },
     });
-
-    if (!user) return invalid();
-
-    if (user.isLocked) {
-      return NextResponse.json(
-        { error: { code: 'ACCOUNT_LOCKED', message: 'This account is locked. Contact an administrator.' } },
-        { status: 403 }
-      );
+    const correct = user ? await verifyPassword(password, user.passwordHash) : false;
+    if (!user || !correct || user.isDeleted || user.employee?.isDeleted) {
+      return fail(401, 'UNAUTHORIZED', 'Wrong username or password.');
     }
-
-    if (user.passwordHash) {
-      if (!(await verifyPassword(String(password), user.passwordHash))) return invalid();
-    } else if (process.env.AUTH_ALLOW_PASSWORDLESS === 'true') {
-      // Legacy behaviour for accounts that never had a password set. Insecure: use only while migrating.
-      console.warn(`[auth] ${username} signed in without a password (AUTH_ALLOW_PASSWORDLESS=true)`);
-    } else {
-      console.warn(
-        `[auth] ${username} has no password set. Run "npm run user:set-password -- ${username} <password>" to set one.`
-      );
-      return invalid();
+    if (user.status !== 'ACTIVE') {
+      return fail(403, 'ACCOUNT_DISABLED', 'This account is disabled. Ask your administrator.');
     }
+    failures.delete(username);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
-
-    const employee = user.employee;
-    const siteIds = employee?.sites.map((s) => s.siteId) || [];
-    const warehouseIds = employee?.warehouses.map((w) => w.warehouseId) || [];
-
-    const claims = {
-      sub: user.id,
-      username: user.username,
-      name: employee?.name || user.username,
-      role: employee?.role.name || '',
-    };
-    const accessToken = await signToken({ ...claims, typ: 'access' }, ACCESS_TTL_SECONDS);
-    const refreshToken = await signToken({ ...claims, typ: 'refresh' }, REFRESH_TTL_SECONDS);
-
-    const response = NextResponse.json({
-      data: {
-        access_token: accessToken,
-        refresh_token: refreshToken,
-        user: {
-          id: user.id,
-          username: user.username,
-          employee_id: employee?.id,
-          name: employee?.name,
-          role: employee?.role.name,
-          site_ids: siteIds,
-          warehouse_ids: warehouseIds,
-          landing_page: employee?.landingPage || 'DEFAULT',
-        },
-      },
-    });
-
-    // The browser app relies on this cookie, so pages and fetch calls need no changes.
-    // Set AUTH_COOKIE_SECURE=true when the app is served over HTTPS.
-    response.cookies.set(SESSION_COOKIE, accessToken, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.AUTH_COOKIE_SECURE === 'true',
-      path: '/',
-      maxAge: ACCESS_TTL_SECONDS,
-    });
-
-    return response;
+    return await setSession(NextResponse.json({ data: { must_change_password: user.mustResetPassword } }), user);
   } catch (error: any) {
     if (error instanceof AuthConfigError) {
       console.error('[auth] configuration error:', error.message);
-      return NextResponse.json(
-        { error: { code: 'AUTH_NOT_CONFIGURED', message: 'Sign-in is not configured on the server (AUTH_SECRET).' } },
-        { status: 500 }
-      );
+      return fail(500, 'AUTH_NOT_CONFIGURED', 'Sign-in is not configured on the server (AUTH_SECRET).');
     }
-    return NextResponse.json(
-      { error: { code: 'SERVER_ERROR', message: error.message } },
-      { status: 500 }
-    );
+    console.error('[auth] sign-in failed:', error);
+    return fail(500, 'SERVER_ERROR', 'Sign-in failed. Please try again.');
   }
 }

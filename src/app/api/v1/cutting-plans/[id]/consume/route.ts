@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { honorReservations, postMovement, round4, stageForItemType } from '@/lib/stock-service';
-import { actorName, assertRoutePermission, requireRole, resolvePermissionContext } from '@/lib/request-user';
+import { actorName, assertRoutePermission, resolvePermissionContext } from '@/lib/request-user';
 import { errorResponse, HttpError } from '@/lib/route-helpers';
 
 /**
@@ -15,10 +16,9 @@ import { errorResponse, HttpError } from '@/lib/route-helpers';
  *   waste            scrap, recorded on the plan only (it is part of consumed, not extra)
  */
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin', 'Manager', 'Storekeeper', 'Operator']);
-    if (denied) return denied;
-
     const { id } = params;
     const body = await request.json().catch(() => ({}));
     const { warehouse_id } = body;

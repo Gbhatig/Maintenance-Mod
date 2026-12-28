@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
+
+/** Someone who has left must not be able to sign in. */
+const disableLogin = (employeeId: string) =>
+  prisma.employeeUser.updateMany({ where: { employeeId }, data: { status: 'INACTIVE' } });
 
 export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
     const body = await request.json();
@@ -78,6 +85,8 @@ export async function PUT(
       },
     });
 
+    if (status !== 'ACTIVE') await disableLogin(id);
+
     return NextResponse.json(updated);
   } catch (error: any) {
     return NextResponse.json(
@@ -91,12 +100,15 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const { id } = params;
     await prisma.employee.update({
       where: { id },
       data: { isDeleted: true },
     });
+    await disableLogin(id);
     return new NextResponse(null, { status: 204 });
   } catch (error: any) {
     return NextResponse.json(

@@ -15,6 +15,7 @@ import {
   ERP_MODULES,
   PERMISSION_CAPABILITIES,
   emptyPermissionFlags,
+  ROLE_TEMPLATE_DEFINITIONS,
   getRoleTemplateSpec,
   type ErpModuleKey,
   type ModulePermissionFlags,
@@ -33,7 +34,9 @@ export default function EmployeeIamDrawer({
   onClose,
   onSaved,
 }: EmployeeIamDrawerProps) {
-  const { updateUser } = useCurrentUser();
+  const { currentUser, updateUser } = useCurrentUser();
+  const [reloadKey, setReloadKey] = useState(0);
+  const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<any | null>(null);
@@ -86,7 +89,9 @@ export default function EmployeeIamDrawer({
     return () => {
       active = false;
     };
-  }, [employeeUserId]);
+  }, [employeeUserId, reloadKey]);
+
+  useEffect(() => setNewPassword(''), [employeeUserId]);
 
   if (!employeeUserId) return null;
 
@@ -159,6 +164,48 @@ export default function EmployeeIamDrawer({
       setSaving(false);
     }
   };
+
+  const accountAction = async (path: string, method: string, body?: unknown) => {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/iam/employees/${employeeUserId}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Could not update the account');
+      setReloadKey((k) => k + 1);
+      onSaved();
+      return json;
+    } catch (err: any) {
+      setFeedback({ message: err.message, type: 'error' });
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRoleChange = (code: string) => {
+    const role = ROLE_TEMPLATE_DEFINITIONS.find((r) => r.code === code);
+    if (!window.confirm(`Change the role to ${role?.name}? Any custom permissions will be replaced by that role's.`)) return;
+    accountAction('', 'PATCH', { role_template_code: code });
+  };
+
+  const handleToggleActive = () => {
+    const disable = profile.status === 'ACTIVE';
+    if (disable && !window.confirm('Disable this account? The person is signed out and cannot sign in.')) return;
+    accountAction('', 'PATCH', { status: disable ? 'INACTIVE' : 'ACTIVE' });
+  };
+
+  const handleResetPassword = async () => {
+    if (!window.confirm('Create a new one-time password? The old password stops working.')) return;
+    const json = await accountAction('/reset-password', 'POST');
+    if (json) setNewPassword(json.data.temporaryPassword);
+  };
+
+  const isSelf = !!profile && profile.id === currentUser.employeeUserId;
 
   const handlePreviewAsUser = () => {
     if (!profile) return;
@@ -257,6 +304,49 @@ export default function EmployeeIamDrawer({
             </button>
           </div>
         </div>
+
+        {/* Account */}
+        {profile && !isSelf && (
+          <div className="px-6 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-2 font-semibold text-slate-700">
+              Role
+              <select
+                value={profile.roleTemplate?.code}
+                onChange={(e) => handleRoleChange(e.target.value)}
+                disabled={saving}
+                className="px-2 py-1.5 border border-slate-300 rounded bg-white"
+              >
+                {ROLE_TEMPLATE_DEFINITIONS.map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleResetPassword}
+              disabled={saving}
+              className="px-3 py-1.5 border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Reset password
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleActive}
+              disabled={saving}
+              className="px-3 py-1.5 border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              {profile.status === 'ACTIVE' ? 'Disable account' : 'Enable account'}
+            </button>
+            {profile.status !== 'ACTIVE' && <span className="font-bold text-rose-700">Account disabled</span>}
+            {newPassword && (
+              <span className="text-slate-800">
+                One-time password for <b>{profile.username}</b>: <b className="font-mono select-all">{newPassword}</b> (shown only now)
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Feedback */}
         {feedback && (

@@ -1,14 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { SESSION_COOKIE, verifyToken } from './lib/auth';
+import { SESSION_COOKIE, authEnforced, verifyToken } from './lib/auth';
 
 /**
  * Session middleware.
  *
  * - Always strips any x-user-* headers a client sends, then sets them from a
  *   verified token. API routes can therefore trust them (see lib/request-user.ts).
- * - Only blocks anonymous requests when AUTH_ENFORCE=true. With it unset the
- *   app behaves as before, so it can be rolled out in two steps: deploy, then
- *   set passwords and switch enforcement on.
+ * - Blocks anonymous requests whenever sign-in is enforced (see authEnforced()).
+ *   What a signed-in person may do is decided per action in lib/access.ts.
  *
  * Browsers send the mm_session cookie that /api/v1/auth/login sets, so the
  * existing pages keep working without changes. API clients can send
@@ -24,6 +23,7 @@ export async function middleware(request: NextRequest) {
   headers.delete('x-user-id');
   headers.delete('x-user-name');
   headers.delete('x-user-role');
+  headers.delete('x-user-pv');
 
   const authorization = request.headers.get('authorization');
   const token = authorization?.startsWith('Bearer ')
@@ -35,9 +35,10 @@ export async function middleware(request: NextRequest) {
     headers.set('x-user-id', claims.sub);
     headers.set('x-user-name', encodeURIComponent(claims.name || claims.username));
     headers.set('x-user-role', claims.role || '');
+    headers.set('x-user-pv', claims.pv || '');
   }
 
-  const enforce = process.env.AUTH_ENFORCE === 'true';
+  const enforce = authEnforced();
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
   // Scheduled reorder job: passes with the shared secret instead of a user session.
@@ -62,6 +63,12 @@ export async function middleware(request: NextRequest) {
       );
     }
     const loginUrl = request.nextUrl.clone();
+    // Behind a tunnel or proxy the address people typed is in the Host header.
+    const host = request.headers.get('host');
+    if (host) {
+      loginUrl.host = host;
+      if (!host.includes(':')) loginUrl.port = '';
+    }
     loginUrl.pathname = '/login';
     loginUrl.search = '';
     return NextResponse.redirect(loginUrl);

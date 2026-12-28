@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authorize } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
-import { requireRole } from '@/lib/request-user';
 import { relinkUnmatchedPunches } from '@/lib/adms-service';
 
 /**
@@ -8,6 +8,8 @@ import { relinkUnmatchedPunches } from '@/lib/adms-service';
  * (only punches whose device user ID matched no emp_code).
  */
 export async function GET(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
     const q = request.nextUrl.searchParams;
     const where: any = {};
@@ -29,7 +31,8 @@ export async function GET(request: NextRequest) {
       where,
       include: {
         employee: { select: { id: true, empCode: true, name: true } },
-        device: { select: { id: true, name: true, serialNo: true } },
+        // No serial number: it is all a terminal needs to send punches.
+        device: { select: { id: true, name: true } },
       },
       orderBy: { punchTime: 'desc' },
       take,
@@ -42,9 +45,9 @@ export async function GET(request: NextRequest) {
 
 /** POST = link earlier unmatched punches to employees created since. */
 export async function POST(request: NextRequest) {
+  const denied = await authorize(request);
+  if (denied) return denied;
   try {
-    const denied = requireRole(request, ['Admin']);
-    if (denied) return denied;
     const linked = await relinkUnmatchedPunches();
     return NextResponse.json({ data: { linked }, success: true });
   } catch (error: any) {
