@@ -8,6 +8,11 @@ Related: [[ERP_Master_Intent]] · [[UI_UX_Graph]] · [[Epistemic_Ledger]] · [[L
 - `UserPermissionGrant`: Per-employee × per-site × per-module standard (`canAccess`, `canRead`, `canWrite`, `canDelete`) and task-responsibility (`canApprovePO`, `canPostStockMovement`, `canExecuteCuttingPlan`, `canRunMaterialConversion`, `canProcessVendorReturn`, `canBulkCsvImportExport`) flags + `isCustomOverride`.
 - `AccessAuditLog`: Immutable `PROVISIONED` / `PERMISSION_UPDATED` ledger with `beforeState`, `afterState`, `actor`, and `siteId`.
 
+## Super Administrator & Access Control (`/masters/access`)
+- `SUPER_ADMIN` may do everything and is the only role that can manage administrators. Appoint the first one with `npm run user:make-super-admin -- <username>`.
+- `ERP_MODULES` now has 27 features. A feature without its own `UserPermissionGrant` row follows its `parent` module, or for `adminOnly` features the role, so existing accounts keep their access.
+- `src/lib/access-policy.ts` maps every API action to a feature. `refuseManaging()` in `src/lib/access.ts` stops people giving out access they do not have.
+
 ## Core Services & APIs
 - `src/lib/iam-constants.ts` (client/server-safe module & role definitions)
 - `src/lib/employee-provisioning-service.ts` (`createAndProvisionEmployee`, `updateEmployeePermissions`, `assertPermission`)

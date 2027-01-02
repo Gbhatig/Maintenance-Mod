@@ -1164,7 +1164,7 @@ model PmSchedule {
 
 model RoleTemplate {
   id             String   @id @default(uuid())
-  code           String   @unique // PLANT_ADMIN | PROCUREMENT_OFFICER | STORE_KEEPER | PRODUCTION_ENGINEER | MAINTENANCE_TECH | AUDITOR_READONLY
+  code           String   @unique // SUPER_ADMIN | PLANT_ADMIN | PROCUREMENT_OFFICER | STORE_KEEPER | PRODUCTION_ENGINEER | MAINTENANCE_TECH | AUDITOR_READONLY
   name           String
   description    String?
   baselineGrants String   @db.Text @map("baseline_grants") // JSON map of moduleKey -> capability flags

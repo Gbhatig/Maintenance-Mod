@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorize, requireAdmin } from '@/lib/access';
+import { authorize, requirePermission } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
 import { getRequestUser, actorName } from '@/lib/request-user';
@@ -65,9 +65,9 @@ export async function POST(
       );
     }
 
-    // Corrections to the meter need an administrator.
+    // Corrections to the meter need more than entering a reading.
     if (is_adjustment) {
-      const refused = await requireAdmin(request);
+      const refused = await requirePermission(request, 'VEHICLE_LIFE', 'canDelete');
       if (refused) return refused;
     }
 

@@ -51,7 +51,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
       await assertRoutePermission(request, tx, {
         siteId: warehouse.siteId,
-        moduleKey: 'CUTTING_PLANS',
+        moduleKey: 'MATERIAL_CONVERSIONS',
         capability: 'canRunMaterialConversion',
       });
       const stockPermCtx = resolvePermissionContext(request, {

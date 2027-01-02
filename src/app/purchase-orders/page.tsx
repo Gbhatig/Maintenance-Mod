@@ -232,6 +232,7 @@ export default function PurchaseOrdersPage() {
   const { currentUser, hasPermission } = useUserContext();
   const canApprovePo = hasPermission('PURCHASE_ORDERS', 'canApprovePO');
   const canWritePo = hasPermission('PURCHASE_ORDERS', 'canWrite');
+  const canWriteIndent = hasPermission('PURCHASE_INDENTS', 'canWrite');
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [itemLines, setItemLines] = useState<any[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -1625,7 +1626,7 @@ export default function PurchaseOrdersPage() {
         {/* Right Toolbar Controls */}
         {activeMainTab === 'INDENTS' ? (
           <div className="flex items-center flex-wrap gap-3 text-xs">
-            {canWritePo ? (
+            {canWriteIndent ? (
               <Link
                 href="/indents/create"
                 className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded flex items-center gap-1.5 shadow-sm transition-colors"
@@ -1637,7 +1638,7 @@ export default function PurchaseOrdersPage() {
               <button
                 type="button"
                 disabled
-                title="Requires [canWrite] permission on Purchase Orders"
+                title="Requires [canWrite] permission on Purchase Indents"
                 className="h-8 px-4 bg-slate-200 text-slate-400 cursor-not-allowed font-semibold rounded flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />

@@ -10,6 +10,7 @@
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
     "user:set-password": "ts-node prisma/set-password.ts",
+    "user:make-super-admin": "ts-node prisma/make-super-admin.ts",
     "test": "node -r ts-node/register/transpile-only --test \"tests/*.test.ts\""
   },
   "prisma": {

@@ -70,7 +70,7 @@ export async function POST(
         : null;
       const permissionContext = resolvePermissionContext(request, {
         siteId: whForPerm?.siteId || found.item?.siteId || '',
-        moduleKey: 'INVENTORY_LIVE',
+        moduleKey: 'STOCK_TRANSACTIONS',
         capability: 'canPostStockMovement',
       });
 

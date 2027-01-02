@@ -54,7 +54,7 @@ export async function POST(
 
     await assertRoutePermission(request, prisma, {
       siteId: indent.siteId || '',
-      moduleKey: 'PURCHASE_ORDERS',
+      moduleKey: 'PURCHASE_INDENTS',
       capability: 'canApprovePO',
     });
 

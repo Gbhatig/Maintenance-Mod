@@ -14,7 +14,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (existingForAuth?.siteId) {
       await assertRoutePermission(request, prisma, {
         siteId: existingForAuth.siteId,
-        moduleKey: 'CUTTING_PLANS',
+        moduleKey: 'VENDOR_RETURNS',
         capability: 'canProcessVendorReturn',
       });
     }

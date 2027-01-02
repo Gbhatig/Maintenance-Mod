@@ -20,8 +20,8 @@ export default function CuttingPlansAndConversionsPage() {
   const { activeSiteId } = useSiteContext();
   const { hasPermission } = useCurrentUser();
   const canConsumeCutting = hasPermission('CUTTING_PLANS', 'canExecuteCuttingPlan');
-  const canConvertMaterial = hasPermission('CUTTING_PLANS', 'canRunMaterialConversion');
-  const canProcessReturn = hasPermission('CUTTING_PLANS', 'canProcessVendorReturn');
+  const canConvertMaterial = hasPermission('MATERIAL_CONVERSIONS', 'canRunMaterialConversion');
+  const canProcessReturn = hasPermission('VENDOR_RETURNS', 'canProcessVendorReturn');
   const [activeTab, setActiveTab] = useState<'CUTTING' | 'CONVERSION' | 'RETURNS'>('CUTTING');
 
   const [cuttingPlans, setCuttingPlans] = useState<any[]>([]);

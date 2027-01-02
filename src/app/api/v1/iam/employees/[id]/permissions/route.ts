@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorize, withoutPassword } from '@/lib/access';
+import { authorize, refuseManaging, withoutPassword } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { updateEmployeePermissions } from '@/lib/employee-provisioning-service';
+import { ERP_MODULES } from '@/lib/iam-constants';
 import { actorName, getRequestUser } from '@/lib/request-user';
 
 export async function GET(
@@ -68,6 +69,17 @@ export async function PUT(
         { status: 400 }
       );
     }
+
+    const known = (p: any) => p?.flags && typeof p.flags === 'object' && ERP_MODULES.some((m) => m.key === p.moduleKey);
+    if (!patches.every(known)) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Every patch needs a known moduleKey and its flags.' } },
+        { status: 400 }
+      );
+    }
+
+    const refused = await refuseManaging(request, { targetId: (await params).id, siteId: site_id || undefined, patches });
+    if (refused) return refused;
 
     const updatedGrants = await updateEmployeePermissions(prisma, {
       employeeUserId: (await params).id,

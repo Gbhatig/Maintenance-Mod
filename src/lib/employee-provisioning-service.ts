@@ -4,8 +4,12 @@ import {
   ERP_MODULES,
   PERMISSION_CAPABILITIES,
   ROLE_TEMPLATE_DEFINITIONS,
+  allFeatureFlags,
   emptyPermissionFlags,
+  featureFlags,
   getRoleTemplateSpec,
+  isAdminRole,
+  pickFlags,
   type ErpModuleKey,
   type ModulePermissionFlags,
   type PermissionCapability,
@@ -50,7 +54,21 @@ function buildUsername(name: string, empCode: string): string {
   return `${base || 'user'}.${suffix}`;
 }
 
-/** Idempotently seed the 6 standard RoleTemplate rows into the database. */
+const TX = { timeout: 15000, maxWait: 10000 };
+
+/** A role's access for every feature. Roles saved before a feature existed have no entry for it. */
+function roleFlags(role: { code: string; baselineGrants?: string | null } | null | undefined) {
+  const code = role?.code || 'AUDITOR_READONLY';
+  let stored: Partial<Record<ErpModuleKey, object>> = getRoleTemplateSpec(code).grants;
+  try {
+    if (role?.baselineGrants) stored = JSON.parse(role.baselineGrants);
+  } catch {
+    // Unreadable: use the built-in definition.
+  }
+  return allFeatureFlags((key) => stored[key], code);
+}
+
+/** Idempotently seed the standard RoleTemplate rows into the database. */
 export async function ensureRoleTemplates(db: any) {
   const existing = await db.roleTemplate.findMany({ where: { isDeleted: false } });
   const byCode = new Map<string, any>(existing.map((r: any) => [r.code, r]));
@@ -165,23 +183,16 @@ export async function createAndProvisionEmployee(db: any, input: ProvisionEmploy
       },
     });
 
-    const baselineSpec = getRoleTemplateSpec(roleTemplate.code);
-    let parsedBaseline: Record<string, ModulePermissionFlags> = baselineSpec.grants;
-    try {
-      parsedBaseline = JSON.parse(roleTemplate.baselineGrants);
-    } catch {
-      parsedBaseline = baselineSpec.grants;
-    }
+    const baseline = roleFlags(roleTemplate);
 
     const grants: any[] = [];
     for (const mod of ERP_MODULES) {
-      const flags = emptyPermissionFlags(parsedBaseline[mod.key] || {});
       const grant = await tx.userPermissionGrant.create({
         data: {
           employeeUserId: employeeUser.id,
           siteId: input.siteId,
           moduleKey: mod.key,
-          ...flags,
+          ...baseline[mod.key],
           isCustomOverride: false,
           isDeleted: false,
         },
@@ -215,7 +226,7 @@ export async function createAndProvisionEmployee(db: any, input: ProvisionEmploy
     };
   };
 
-  return typeof db.$transaction === 'function' ? db.$transaction(runInTx) : runInTx(db);
+  return typeof db.$transaction === 'function' ? db.$transaction(runInTx, TX) : runInTx(db);
 }
 
 export interface PermissionOverridePatch {
@@ -246,72 +257,70 @@ export async function updateEmployeePermissions(
     }
 
     const targetSiteId = params.siteId || user.siteId;
-    const baselineSpec = getRoleTemplateSpec(user.roleTemplate?.code || 'AUDITOR_READONLY');
-    let baselineGrants: Record<string, ModulePermissionFlags> = baselineSpec.grants;
-    try {
-      if (user.roleTemplate?.baselineGrants) {
-        baselineGrants = JSON.parse(user.roleTemplate.baselineGrants);
-      }
-    } catch {
-      baselineGrants = baselineSpec.grants;
+    const roleCode = user.roleTemplate?.code || 'AUDITOR_READONLY';
+    if (roleCode === 'SUPER_ADMIN') {
+      throw new Error('A Super Administrator always has full access. Change their role first.');
+    }
+    const baseline = roleFlags(user.roleTemplate);
+    const rows: any[] = await tx.userPermissionGrant.findMany({
+      where: { employeeUserId: user.id, siteId: targetSiteId, isDeleted: false },
+    });
+    // At another site there is nothing yet, so start from the role.
+    const before = rows.length
+      ? allFeatureFlags((key) => rows.find((r) => r.moduleKey === key), roleCode)
+      : baseline;
+
+    // Features that were still following a module being changed keep what they have now:
+    // only the features that were asked for may change.
+    const patches = [...params.patches];
+    for (const mod of ERP_MODULES) {
+      const parentChanges = mod.parent && params.patches.some((p) => p.moduleKey === mod.parent);
+      if (parentChanges && !patches.some((p) => p.moduleKey === mod.key)) patches.push({ moduleKey: mod.key, flags: {} });
     }
 
     const beforeSnapshot: Record<string, ModulePermissionFlags> = {};
     const afterSnapshot: Record<string, ModulePermissionFlags> = {};
     const updatedGrants: any[] = [];
 
-    for (const patch of params.patches) {
-      const existing = await tx.userPermissionGrant.findUnique({
-        where: {
-          employeeUserId_siteId_moduleKey: {
-            employeeUserId: user.id,
-            siteId: targetSiteId,
-            moduleKey: patch.moduleKey,
-          },
-        },
-      });
-
-      const baseFlags = emptyPermissionFlags(baselineGrants[patch.moduleKey] || {});
-      const prevFlags = existing
-        ? emptyPermissionFlags(existing)
-        : emptyPermissionFlags(baseFlags);
-
-      const nextFlags = emptyPermissionFlags({
-        ...prevFlags,
-        ...patch.flags,
-      });
-
-      const isCustomOverride = PERMISSION_CAPABILITIES.some(
-        (cap) => nextFlags[cap.key] !== baseFlags[cap.key]
-      );
-
-      beforeSnapshot[patch.moduleKey] = prevFlags;
-      afterSnapshot[patch.moduleKey] = nextFlags;
-
-      if (existing) {
-        const updated = await tx.userPermissionGrant.update({
-          where: { id: existing.id },
-          data: {
-            ...nextFlags,
-            isCustomOverride,
-            isDeleted: false,
-          },
-        });
-        updatedGrants.push(updated);
-      } else {
-        const created = await tx.userPermissionGrant.create({
-          data: {
-            employeeUserId: user.id,
-            siteId: targetSiteId,
-            moduleKey: patch.moduleKey,
-            ...nextFlags,
-            isCustomOverride,
-            isDeleted: false,
-          },
-        });
-        updatedGrants.push(created);
+    for (const patch of patches) {
+      const existing = rows.find((r) => r.moduleKey === patch.moduleKey);
+      const prevFlags = before[patch.moduleKey];
+      const nextFlags = emptyPermissionFlags({ ...prevFlags, ...pickFlags(patch.flags) });
+      const changed = PERMISSION_CAPABILITIES.some((cap) => nextFlags[cap.key] !== prevFlags[cap.key]);
+      if (existing && !changed) {
+        updatedGrants.push(existing);
+        continue;
       }
+      if (changed) {
+        beforeSnapshot[patch.moduleKey] = prevFlags;
+        afterSnapshot[patch.moduleKey] = nextFlags;
+      }
+      const isCustomOverride = PERMISSION_CAPABILITIES.some(
+        (cap) => nextFlags[cap.key] !== baseline[patch.moduleKey][cap.key]
+      );
+      // Upsert: a soft-deleted row may still hold this employee, site and feature.
+      updatedGrants.push(
+        await tx.userPermissionGrant.upsert({
+          where: {
+            employeeUserId_siteId_moduleKey: {
+              employeeUserId: user.id,
+              siteId: targetSiteId,
+              moduleKey: patch.moduleKey,
+            },
+          },
+          update: { ...nextFlags, isCustomOverride, isDeleted: false },
+          create: {
+            employeeUserId: user.id,
+            siteId: targetSiteId,
+            moduleKey: patch.moduleKey,
+            ...nextFlags,
+            isCustomOverride,
+            isDeleted: false,
+          },
+        })
+      );
     }
+    if (Object.keys(afterSnapshot).length === 0) return updatedGrants;
 
     await tx.accessAuditLog.create({
       data: {
@@ -327,7 +336,7 @@ export async function updateEmployeePermissions(
     return updatedGrants;
   };
 
-  return typeof db.$transaction === 'function' ? db.$transaction(runInTx) : runInTx(db);
+  return typeof db.$transaction === 'function' ? db.$transaction(runInTx, TX) : runInTx(db);
 }
 
 /**
@@ -363,26 +372,28 @@ export async function assertPermission(
     );
   }
 
-  const grantAt = (siteId: string) =>
-    db.userPermissionGrant.findUnique({
-      where: {
-        employeeUserId_siteId_moduleKey: {
-          employeeUserId: params.employeeUserId,
-          siteId,
-          moduleKey: params.moduleKey,
-        },
-      },
+  const roleCode = user.roleTemplate?.code || '';
+  if (roleCode === 'SUPER_ADMIN') return;
+
+  const rowAt = async (siteId: string, moduleKey: ErpModuleKey) => {
+    const row = await db.userPermissionGrant.findUnique({
+      where: { employeeUserId_siteId_moduleKey: { employeeUserId: params.employeeUserId, siteId, moduleKey } },
     });
-  // Plant Administrators, and staff of HQ, Central or Global sites, act for every site.
+    return row && !row.isDeleted ? row : null;
+  };
+  // The feature's own setting, else that of the module it belongs to.
+  const parent = ERP_MODULES.find((m) => m.key === params.moduleKey)?.parent;
+  const grantAt = async (siteId: string) =>
+    (await rowAt(siteId, params.moduleKey)) ?? (parent ? rowAt(siteId, parent) : null);
+  // Administrators, and staff of HQ, Central or Global sites, act for every site.
   // Everyone else only for a site they were given.
   const actsForAllSites =
-    user.roleTemplate?.code === 'PLANT_ADMIN' ||
-    Boolean(user.site?.isGlobal) ||
-    ['HQ', 'CENTRAL'].includes(user.site?.siteType);
+    isAdminRole(roleCode) || Boolean(user.site?.isGlobal) || ['HQ', 'CENTRAL'].includes(user.site?.siteType);
   let grant = params.siteId ? await grantAt(params.siteId) : null;
   if (!grant && user.siteId && (actsForAllSites || !params.siteId)) grant = await grantAt(user.siteId);
 
-  if (!grant || grant.isDeleted || !grant.canAccess || !grant[params.capability]) {
+  const flags = featureFlags(params.moduleKey, () => grant, roleCode);
+  if (!flags.canAccess || !flags[params.capability]) {
     throw new PermissionError(params.moduleKey, params.capability);
   }
 }
@@ -415,6 +426,7 @@ export async function updateEmployeeAccount(
   params: { employeeUserId: string; status?: string; roleTemplateCode?: string; actor: string }
 ) {
   return db.$transaction(async (tx: any) => {
+    if (params.roleTemplateCode) await ensureRoleTemplates(tx);
     const user = await tx.employeeUser.findUnique({
       where: { id: params.employeeUserId },
       include: { roleTemplate: true },
@@ -431,7 +443,7 @@ export async function updateEmployeeAccount(
       for (const mod of ERP_MODULES) {
         await tx.userPermissionGrant.updateMany({
           where: { employeeUserId: user.id, moduleKey: mod.key },
-          data: { ...emptyPermissionFlags(grants[mod.key]), isCustomOverride: false },
+          data: { ...grants[mod.key], isCustomOverride: false },
         });
       }
     }
@@ -449,7 +461,7 @@ export async function updateEmployeeAccount(
         }),
       },
     });
-  });
+  }, TX);
 }
 
 /**
@@ -500,4 +512,22 @@ export async function setAccountPassword(
     },
   });
   return `Created Plant Administrator "${username}" for employee ${empCode}.`;
+}
+
+/**
+ * Make an existing account a Super Administrator from the command line
+ * (npm run user:make-super-admin). The first one can only be made this way;
+ * after that a Super Administrator can appoint others on screen.
+ */
+export async function makeSuperAdmin(db: any, rawUsername: string): Promise<string> {
+  const username = rawUsername.trim().toLowerCase();
+  const user = await db.employeeUser.findUnique({ where: { username } });
+  if (!user || user.isDeleted) throw new Error(`No account "${username}".`);
+  await updateEmployeeAccount(db, {
+    employeeUserId: user.id,
+    status: 'ACTIVE',
+    roleTemplateCode: 'SUPER_ADMIN',
+    actor: 'command line',
+  });
+  return `"${username}" is now a Super Administrator.`;
 }

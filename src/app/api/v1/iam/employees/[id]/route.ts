@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { authorize } from '@/lib/access';
+import { authorize, refuseManaging } from '@/lib/access';
 import { updateEmployeeAccount } from '@/lib/employee-provisioning-service';
 import { actorName, getRequestUser } from '@/lib/request-user';
 
@@ -18,6 +18,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (body.status !== undefined && !['ACTIVE', 'INACTIVE'].includes(body.status)) {
       return invalid('status must be ACTIVE or INACTIVE');
     }
+    const refused = await refuseManaging(request, { targetId: (await params).id, roleCode: body.role_template_code });
+    if (refused) return refused;
     await updateEmployeeAccount(prisma, {
       employeeUserId: (await params).id,
       status: body.status,

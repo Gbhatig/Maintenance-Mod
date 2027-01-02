@@ -9,6 +9,7 @@ import {
   createAndProvisionEmployee,
   updateEmployeePermissions,
 } from '../src/lib/employee-provisioning-service';
+import { ERP_MODULES } from '../src/lib/iam-constants';
 import { postMovement } from '../src/lib/stock-service';
 
 let roleTemplates: Map<string, any>;
@@ -71,19 +72,22 @@ beforeEach(() => {
         if (k) return permissionGrants.get(grantKey(k.employeeUserId, k.siteId, k.moduleKey)) || null;
         return null;
       },
+      findMany: async ({ where }: any) =>
+        [...permissionGrants.values()].filter(
+          (g) => g.employeeUserId === where.employeeUserId && g.siteId === where.siteId && !g.isDeleted
+        ),
+      upsert: async ({ where, create, update }: any) => {
+        const k = where.employeeUserId_siteId_moduleKey;
+        const key = grantKey(k.employeeUserId, k.siteId, k.moduleKey);
+        const old = permissionGrants.get(key);
+        const rec = old ? { ...old, ...update } : { id: `upg-${permissionGrants.size + 1}`, ...create };
+        permissionGrants.set(key, rec);
+        return rec;
+      },
       create: async ({ data }: any) => {
         const rec = { id: `upg-${permissionGrants.size + 1}`, ...data };
         permissionGrants.set(grantKey(rec.employeeUserId, rec.siteId, rec.moduleKey), rec);
         return rec;
-      },
-      update: async ({ where, data }: any) => {
-        const existing = [...permissionGrants.values()].find((g) => g.id === where.id);
-        const updated = { ...existing, ...data };
-        permissionGrants.set(
-          grantKey(updated.employeeUserId, updated.siteId, updated.moduleKey),
-          updated
-        );
-        return updated;
       },
     },
     accessAuditLog: {
@@ -103,7 +107,7 @@ afterEach(() => {
   (db.prisma as any).$transaction = origTx;
 });
 
-test('createAndProvisionEmployee auto-generates credentials, seeds 8 module grants, and writes audit log', async () => {
+test('createAndProvisionEmployee auto-generates credentials, seeds a grant per feature, and writes audit log', async () => {
   const res = await createAndProvisionEmployee(db.prisma, {
     name: 'Rohan Mehta',
     email: 'rohan@plant.in',
@@ -117,7 +121,7 @@ test('createAndProvisionEmployee auto-generates credentials, seeds 8 module gran
   assert.equal(res.employeeUser.username, 'rohan.mehta.emp0001');
   assert.equal(res.employeeUser.mustResetPassword, true);
   assert.equal(await verifyPassword(res.temporaryPassword, res.employeeUser.passwordHash), true);
-  assert.equal(res.grants.length, 8);
+  assert.equal(res.grants.length, ERP_MODULES.length);
   assert.equal(accessAuditLogs.length, 1);
   assert.equal(accessAuditLogs[0].action, 'PROVISIONED');
 
@@ -229,4 +233,34 @@ test('updateEmployeePermissions applies live overrides, flags isCustomOverride, 
       }),
     (err: any) => err instanceof PermissionError && err.status === 403
   );
+});
+
+test('an account from before the finer features: nothing changes until a feature is set, then only that one', async () => {
+  const { employeeUser } = await createAndProvisionEmployee(db.prisma, {
+    name: 'Old Account', siteId: 's1', department: 'Stores', roleTemplateCode: 'STORE_KEEPER',
+  });
+  // Only the original module has a row, as in an existing database.
+  for (const [key, g] of [...permissionGrants]) if (g.moduleKey !== 'INVENTORY_LIVE') permissionGrants.delete(key);
+  employeeUsers.get(employeeUser.id).roleTemplate = [...roleTemplates.values()].find((r) => r.code === 'STORE_KEEPER');
+  const can = (moduleKey: any, capability: any = 'canPostStockMovement') =>
+    assertPermission(db.prisma, { employeeUserId: employeeUser.id, siteId: 's1', moduleKey, capability }).then(
+      () => true,
+      () => false
+    );
+  const update = (patches: any[]) => updateEmployeePermissions(db.prisma, { employeeUserId: employeeUser.id, patches });
+
+  assert.equal(await can('STOCK_TRANSFERS'), true, 'follows Live Inventory');
+  await update([{ moduleKey: 'STOCK_TRANSFERS', flags: { canAccess: false } }]);
+  assert.equal(await can('STOCK_TRANSFERS'), false);
+  assert.equal(await can('INVENTORY_LIVE'), true);
+
+  await update([{ moduleKey: 'INVENTORY_LIVE', flags: { canAccess: false } }]);
+  assert.equal(await can('INVENTORY_LIVE'), false);
+  assert.equal(await can('QUALITY'), true, 'a feature nobody mentioned keeps its access');
+
+  // Anything but the flags is ignored, whatever the browser sends.
+  await update([{ moduleKey: 'QUALITY', flags: { canDelete: true, employeeUserId: 'someone-else', canWrite: 'yes' } as any }]);
+  assert.equal(await can('QUALITY', 'canDelete'), true);
+  assert.equal(await can('QUALITY', 'canWrite'), false);
+  assert.ok([...permissionGrants.values()].every((g) => g.employeeUserId === employeeUser.id));
 });

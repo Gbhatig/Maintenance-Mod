@@ -73,6 +73,7 @@ export async function processApproval(tx: any, input: EvaluateApprovalInput) {
       input.approverRole.trim().toLowerCase() !== requiredRole.trim().toLowerCase() &&
       input.approverRole.trim().toLowerCase() !== 'admin' &&
       input.approverRole.trim().toLowerCase() !== 'plant_admin' &&
+      input.approverRole.trim().toLowerCase() !== 'super_admin' &&
       input.approverRole.trim().toLowerCase() !== 'system administrator'
     ) {
       throw new ApprovalError(

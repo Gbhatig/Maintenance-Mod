@@ -52,7 +52,7 @@ test('every API action has exactly one rule and calls authorize() before anythin
 test('fixed paths win over [id] paths and unknown actions have no rule', () => {
   assert.deepEqual(findAccessRule('POST', '/api/v1/items/bulk-import'), ['MASTERS_ITEMS', 'canBulkCsvImportExport']);
   assert.deepEqual(findAccessRule('GET', '/api/v1/purchase-orders/schedules/'), ['PURCHASE_ORDERS', 'canRead']);
-  assert.equal(findAccessRule('POST', '/api/v1/vendor-bills/b1/pay'), 'ADMIN');
+  assert.deepEqual(findAccessRule('POST', '/api/v1/vendor-bills/b1/pay'), ['VENDOR_PAYMENTS', 'canWrite']);
   assert.equal(findAccessRule('PUT', '/api/v1/dashboard'), null);
   assert.equal(findAccessRule('GET', '/api/v1/something-new'), null);
 });
@@ -67,7 +67,7 @@ function signInAs(code: string, over: Record<string, unknown> = {}) {
   account = {
     id: 'u1', status: 'ACTIVE', isDeleted: false, mustResetPassword: false, passwordHash: HASH, siteId: 's1',
     roleTemplate: { code, name: spec.name }, employee: { name: 'Asha', isDeleted: false },
-    permissionGrants: Object.entries(spec.grants).map(([moduleKey, g]) => ({ moduleKey, ...g })),
+    permissionGrants: Object.entries(spec.grants).map(([moduleKey, g]) => ({ siteId: 's1', moduleKey, ...g })),
     ...over,
   };
 }
@@ -90,31 +90,32 @@ const enforced = async (fn: () => Promise<void>) => {
 
 test('each role can do its own job and nothing else', () =>
   enforced(async () => {
-    //                                         ADMIN  PROC   STORE  PROD   MAINT  AUDIT
+    //                                         SUPER  ADMIN  PROC   STORE  PROD   MAINT  AUDIT
     const table: Record<string, number[]> = {
-      'POST purchase-orders':                  [200, 200, 403, 403, 403, 403],
-      'POST purchase-orders/[id]/approve':     [200, 200, 403, 403, 403, 403],
-      'GET purchase-orders':                   [200, 200, 200, 200, 403, 200],
-      'POST vendor-bills/[id]/pay':            [200, 403, 403, 403, 403, 403],
-      'POST stock/adjustments':                [200, 403, 200, 200, 403, 403],
-      'POST transactions/[id]/approve':        [200, 403, 200, 200, 403, 403],
-      'POST cutting-plans/[id]/consume':       [200, 403, 403, 200, 403, 403],
-      'POST vendor-returns':                   [200, 200, 200, 403, 403, 403],
-      'POST vendors':                          [200, 200, 403, 403, 403, 403],
-      'GET vendors':                           [200, 200, 200, 200, 403, 200],
-      'POST items':                            [200, 200, 200, 403, 403, 403],
-      'DELETE items/[id]':                     [200, 403, 403, 403, 403, 403],
-      'POST work-orders':                      [200, 403, 403, 403, 200, 403],
-      'GET iam/employees':                     [200, 403, 403, 403, 403, 200],
-      'POST iam/employees':                    [200, 403, 403, 403, 403, 403],
-      'PUT iam/employees/[id]/permissions':    [200, 403, 403, 403, 403, 403],
-      'PUT sites/[id]':                        [200, 403, 403, 403, 403, 403],
-      'GET attendance-punches':                [200, 403, 403, 403, 403, 200],
-      'POST attendance-punches':               [200, 403, 403, 403, 403, 403],
-      'GET biometric-devices':                 [200, 403, 403, 403, 403, 403],
-      'POST biometric-devices':                [200, 403, 403, 403, 403, 403],
-      'PATCH biometric-devices':               [200, 403, 403, 403, 403, 403],
-      'GET sites':                             [200, 200, 200, 200, 200, 200],
+      'POST purchase-orders':                  [200, 200, 200, 403, 403, 403, 403],
+      'POST purchase-orders/[id]/approve':     [200, 200, 200, 403, 403, 403, 403],
+      'GET purchase-orders':                   [200, 200, 200, 200, 200, 403, 200],
+      'POST vendor-bills/[id]/pay':            [200, 200, 403, 403, 403, 403, 403],
+      'POST stock/adjustments':                [200, 200, 403, 200, 200, 403, 403],
+      'POST transactions/[id]/approve':        [200, 200, 403, 200, 200, 403, 403],
+      'POST cutting-plans/[id]/consume':       [200, 200, 403, 403, 200, 403, 403],
+      'POST vendor-returns':                   [200, 200, 200, 200, 403, 403, 403],
+      'POST vendors':                          [200, 200, 200, 403, 403, 403, 403],
+      'GET vendors':                           [200, 200, 200, 200, 200, 403, 200],
+      'POST items':                            [200, 200, 200, 200, 403, 403, 403],
+      'DELETE items/[id]':                     [200, 200, 403, 403, 403, 403, 403],
+      'POST work-orders':                      [200, 200, 403, 403, 403, 200, 403],
+      'GET iam/employees':                     [200, 200, 403, 403, 403, 403, 200],
+      'POST iam/employees':                    [200, 200, 403, 403, 403, 403, 403],
+      'PUT iam/employees/[id]/permissions':    [200, 200, 403, 403, 403, 403, 403],
+      'PUT sites/[id]':                        [200, 200, 403, 403, 403, 403, 403],
+      'GET attendance-punches':                [200, 200, 403, 403, 403, 403, 200],
+      'POST attendance-punches':               [200, 200, 403, 403, 403, 403, 403],
+      'GET biometric-devices':                 [200, 200, 403, 403, 403, 403, 403],
+      'POST biometric-devices':                [200, 200, 403, 403, 403, 403, 403],
+      'PATCH biometric-devices':               [200, 200, 403, 403, 403, 403, 403],
+      'GET sites':                             [200, 200, 200, 200, 200, 200, 200],
+      'POST system/format':                   [200, 403, 403, 403, 403, 403, 403],
     };
     for (const [action, expected] of Object.entries(table)) {
       for (let i = 0; i < ROLE_TEMPLATE_DEFINITIONS.length; i++) {

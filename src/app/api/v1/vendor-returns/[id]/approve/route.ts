@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
       await assertRoutePermission(request, tx, {
         siteId: warehouse.siteId,
-        moduleKey: 'CUTTING_PLANS',
+        moduleKey: 'VENDOR_RETURNS',
         capability: 'canProcessVendorReturn',
       });
       const stockPermCtx = resolvePermissionContext(request, {

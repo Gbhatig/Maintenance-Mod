@@ -22,10 +22,12 @@ import {
   Copy,
 } from 'lucide-react';
 import EmployeeIamDrawer from '@/components/EmployeeIamDrawer';
+import { useCurrentUser } from '@/context/UserContext';
 import {
   ERP_MODULES,
   ROLE_TEMPLATE_DEFINITIONS,
   getRoleTemplateSpec,
+  isAdminRole,
   type RoleTemplateCode,
 } from '@/lib/iam-constants';
 
@@ -95,6 +97,9 @@ export default function EmployeesMasterPage() {
   const [selectedRoleTemplateCode, setSelectedRoleTemplateCode] = useState<RoleTemplateCode>('STORE_KEEPER');
   const [autoProvisionIam, setAutoProvisionIam] = useState(true);
   const [drawerIamUserId, setDrawerIamUserId] = useState<string | null>(null);
+  const { currentUser } = useCurrentUser();
+  // No role code means sign-in is switched off (local development).
+  const canAppointAdmins = !currentUser.roleTemplateCode || currentUser.roleTemplateCode === 'SUPER_ADMIN';
   const [credentialCard, setCredentialCard] = useState<{
     name: string;
     employeeCode: string;
@@ -1215,7 +1220,7 @@ export default function EmployeesMasterPage() {
                         aria-label="IAM Role Template"
                         className="w-full px-3 py-2 border border-indigo-200 bg-white rounded-[4px] font-semibold text-slate-800"
                       >
-                        {roleTemplates.map((rt) => (
+                        {roleTemplates.filter((rt) => canAppointAdmins || !isAdminRole(rt.code)).map((rt) => (
                           <option key={rt.code} value={rt.code}>
                             {rt.name} ({rt.code})
                           </option>
@@ -1231,7 +1236,7 @@ export default function EmployeesMasterPage() {
                           if (flags.canAccess) badges.push('Access');
                           if (flags.canRead) badges.push('Read');
                           if (flags.canWrite) badges.push('Write');
-                          if (flags.canApprovePO) badges.push('Approve PO');
+                          if (flags.canApprovePO) badges.push('Approve');
                           if (flags.canPostStockMovement) badges.push('Post Stock');
                           if (flags.canExecuteCuttingPlan) badges.push('Cutting');
                           if (flags.canRunMaterialConversion) badges.push('Convert');
