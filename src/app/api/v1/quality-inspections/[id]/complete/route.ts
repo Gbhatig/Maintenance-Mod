@@ -10,10 +10,11 @@ export const dynamic = 'force-dynamic';
 /** POST /api/v1/quality-inspections/[id]/complete */
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
+  const { id } = await params;
   try {
     const body = await request.json();
     const { accepted_qty, rejected_qty = 0, damaged_qty = 0, notes } = body || {};
@@ -27,7 +28,7 @@ export async function POST(
 
     const updated = await prisma.$transaction((tx) =>
       completeQualityInspection(tx, {
-        inspectionId: params.id,
+        inspectionId: id,
         acceptedQty: Number(accepted_qty),
         rejectedQty: Number(rejected_qty || 0),
         damagedQty: Number(damaged_qty || 0),

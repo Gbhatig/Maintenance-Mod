@@ -14,7 +14,9 @@ import {
 import {
   ERP_MODULES,
   PERMISSION_CAPABILITIES,
+  allFeatureFlags,
   emptyPermissionFlags,
+  isAdminRole,
   ROLE_TEMPLATE_DEFINITIONS,
   getRoleTemplateSpec,
   type ErpModuleKey,
@@ -22,6 +24,8 @@ import {
   type PermissionCapability,
 } from '@/lib/iam-constants';
 import { useCurrentUser } from '@/context/UserContext';
+import { FEATURE_CAPABILITIES } from '@/lib/access-policy';
+import { accountFlags } from '@/lib/access-levels';
 
 interface EmployeeIamDrawerProps {
   employeeUserId: string | null;
@@ -34,7 +38,7 @@ export default function EmployeeIamDrawer({
   onClose,
   onSaved,
 }: EmployeeIamDrawerProps) {
-  const { currentUser, updateUser } = useCurrentUser();
+  const { currentUser, updateUser, hasPermission } = useCurrentUser();
   const [reloadKey, setReloadKey] = useState(0);
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -62,23 +66,15 @@ export default function EmployeeIamDrawer({
         setProfile(user);
         setAuditLogs(user.auditLogs || []);
 
-        const spec = getRoleTemplateSpec(user.roleTemplate?.code || 'AUDITOR_READONLY');
-        let baseObj: Record<ErpModuleKey, ModulePermissionFlags> = spec.grants;
+        const code = user.roleTemplate?.code || 'AUDITOR_READONLY';
+        let stored: Partial<Record<ErpModuleKey, object>> = getRoleTemplateSpec(code).grants;
         try {
-          if (user.roleTemplate?.baselineGrants) {
-            baseObj = JSON.parse(user.roleTemplate.baselineGrants);
-          }
+          if (user.roleTemplate?.baselineGrants) stored = JSON.parse(user.roleTemplate.baselineGrants);
         } catch {
-          baseObj = spec.grants;
+          // Unreadable: use the built-in definition.
         }
-        setBaseline(baseObj);
-
-        const nextMatrix: Record<string, ModulePermissionFlags> = {};
-        for (const mod of ERP_MODULES) {
-          const found = (user.permissionGrants || []).find((g: any) => g.moduleKey === mod.key);
-          nextMatrix[mod.key] = emptyPermissionFlags(found || baseObj[mod.key] || {});
-        }
-        setMatrix(nextMatrix as Record<ErpModuleKey, ModulePermissionFlags>);
+        setBaseline(allFeatureFlags((key) => stored[key], code));
+        setMatrix(accountFlags(user));
       } catch (err: any) {
         if (active) setFeedback({ message: err.message, type: 'error' });
       } finally {
@@ -98,24 +94,17 @@ export default function EmployeeIamDrawer({
   const toggleFlag = (moduleKey: ErpModuleKey, cap: PermissionCapability) => {
     setMatrix((prev) => {
       const current = prev[moduleKey] || emptyPermissionFlags();
+      const on = !current[cap];
+      const next = { ...current, [cap]: on };
       if (cap === 'canAccess') {
-        const nextVal = !current.canAccess;
-        const allToggled = { ...current };
-        for (const c of PERMISSION_CAPABILITIES) {
-          allToggled[c.key] = nextVal;
-        }
-        return {
-          ...prev,
-          [moduleKey]: allToggled,
-        };
+        // The main switch: everything this feature offers, or nothing.
+        FEATURE_CAPABILITIES[moduleKey].forEach((c) => (next[c] = on));
+      } else if (on) {
+        // No other permission works without these two.
+        next.canAccess = true;
+        next.canRead = true;
       }
-      return {
-        ...prev,
-        [moduleKey]: {
-          ...current,
-          [cap]: !current[cap],
-        },
-      };
+      return { ...prev, [moduleKey]: next };
     });
   };
 
@@ -126,7 +115,7 @@ export default function EmployeeIamDrawer({
   };
 
   const isModuleOverridden = (moduleKey: ErpModuleKey): boolean =>
-    PERMISSION_CAPABILITIES.some((c) => isCellOverridden(moduleKey, c.key));
+    Array.from(FEATURE_CAPABILITIES[moduleKey]).some((c) => isCellOverridden(moduleKey, c));
 
   const handleResetToDefault = () => {
     const reset: Record<string, ModulePermissionFlags> = {};
@@ -206,6 +195,19 @@ export default function EmployeeIamDrawer({
   };
 
   const isSelf = !!profile && profile.id === currentUser.employeeUserId;
+  // No role code means sign-in is switched off (local development).
+  const isSuper = !currentUser.roleTemplateCode || currentUser.roleTemplateCode === 'SUPER_ADMIN';
+  const roleCode = profile?.roleTemplate?.code;
+  const canManage = !isSelf && hasPermission('ACCESS_CONTROL', 'canWrite') && (isSuper || !isAdminRole(roleCode));
+  const canEditMatrix = canManage && roleCode !== 'SUPER_ADMIN';
+  const lockNote =
+    roleCode === 'SUPER_ADMIN'
+      ? 'Super Administrators always have full access. To limit this person, change their role first.'
+      : isSelf
+        ? 'You cannot change your own access.'
+        : !canManage
+          ? 'You can view this account but not change it.'
+          : null;
 
   const handlePreviewAsUser = () => {
     if (!profile) return;
@@ -225,7 +227,7 @@ export default function EmployeeIamDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end">
+    <div data-modal-size-managed="true" className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end">
       <div className="bg-white w-full max-w-5xl h-full shadow-2xl border-l border-slate-200 flex flex-col animate-in slide-in-from-right duration-150">
         {/* Header */}
         <div className="px-6 py-4 bg-gradient-to-r from-[#2E3A87] to-[#1E63C4] text-white flex items-center justify-between">
@@ -296,7 +298,7 @@ export default function EmployeeIamDrawer({
             <button
               type="button"
               onClick={handleResetToDefault}
-              disabled={!profile}
+              disabled={!canEditMatrix}
               className="px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded font-semibold flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -306,7 +308,7 @@ export default function EmployeeIamDrawer({
         </div>
 
         {/* Account */}
-        {profile && !isSelf && (
+        {profile && canManage && (
           <div className="px-6 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs">
             <label className="flex items-center gap-2 font-semibold text-slate-700">
               Role
@@ -316,7 +318,7 @@ export default function EmployeeIamDrawer({
                 disabled={saving}
                 className="px-2 py-1.5 border border-slate-300 rounded bg-white"
               >
-                {ROLE_TEMPLATE_DEFINITIONS.map((r) => (
+                {ROLE_TEMPLATE_DEFINITIONS.filter((r) => isSuper || !isAdminRole(r.code)).map((r) => (
                   <option key={r.code} value={r.code}>
                     {r.name}
                   </option>
@@ -346,6 +348,10 @@ export default function EmployeeIamDrawer({
               </span>
             )}
           </div>
+        )}
+
+        {profile && lockNote && (
+          <p className="px-6 py-2.5 border-b border-slate-200 bg-amber-50 text-xs text-amber-900">{lockNote}</p>
         )}
 
         {/* Feedback */}
@@ -407,6 +413,9 @@ export default function EmployeeIamDrawer({
                           <div className="text-[10px] text-slate-400">{mod.category}</div>
                         </td>
                         {PERMISSION_CAPABILITIES.map((cap) => {
+                          if (!FEATURE_CAPABILITIES[mod.key].has(cap.key)) {
+                            return <td key={cap.key} className="p-2 border-r border-slate-100 text-center text-slate-300">–</td>;
+                          }
                           const checked = Boolean(matrix[mod.key]?.[cap.key]);
                           const cellOverridden = isCellOverridden(mod.key, cap.key);
                           return (
@@ -419,6 +428,7 @@ export default function EmployeeIamDrawer({
                               <input
                                 type="checkbox"
                                 checked={checked}
+                                disabled={!canEditMatrix}
                                 onChange={() => toggleFlag(mod.key, cap.key)}
                                 aria-label={`${mod.label} ${cap.shortLabel}`}
                                 className="w-4 h-4 accent-[#2E3A87] cursor-pointer"
@@ -473,7 +483,7 @@ export default function EmployeeIamDrawer({
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving || loading || !profile}
+            disabled={saving || loading || !canEditMatrix}
             className="px-5 py-2 bg-[#2E3A87] hover:bg-[#232d69] disabled:opacity-50 text-white rounded text-xs font-bold flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />

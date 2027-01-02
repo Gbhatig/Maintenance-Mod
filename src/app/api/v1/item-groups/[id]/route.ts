@@ -4,13 +4,13 @@ import { prisma } from '@/lib/prisma';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const group = await prisma.itemGroup.findFirst({
-      where: { id: params.id, isDeleted: false },
+      where: { id: (await params).id, isDeleted: false },
       include: {
         _count: {
           select: { items: { where: { isDeleted: false } } },
@@ -66,7 +66,7 @@ export async function GET(
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
@@ -90,7 +90,7 @@ export async function PUT(
     } = body;
 
     const existing = await prisma.itemGroup.findFirst({
-      where: { id: params.id, isDeleted: false },
+      where: { id: (await params).id, isDeleted: false },
     });
 
     if (!existing) {
@@ -103,7 +103,7 @@ export async function PUT(
     // Check code uniqueness if code is changing
     if (code && code.trim().toUpperCase() !== existing.code) {
       const dup = await prisma.itemGroup.findFirst({
-        where: { code: code.trim().toUpperCase(), isDeleted: false, NOT: { id: params.id } },
+        where: { code: code.trim().toUpperCase(), isDeleted: false, NOT: { id: (await params).id } },
       });
       if (dup) {
         return NextResponse.json(
@@ -114,7 +114,7 @@ export async function PUT(
     }
 
     const updated = await prisma.itemGroup.update({
-      where: { id: params.id },
+      where: { id: (await params).id },
       data: {
         ...(name && { name: name.trim() }),
         ...(code && { code: code.trim().toUpperCase() }),
@@ -144,13 +144,13 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const existing = await prisma.itemGroup.findFirst({
-      where: { id: params.id, isDeleted: false },
+      where: { id: (await params).id, isDeleted: false },
       include: { _count: { select: { items: { where: { isDeleted: false } } } } },
     });
 
@@ -169,7 +169,7 @@ export async function DELETE(
     }
 
     await prisma.itemGroup.update({
-      where: { id: params.id },
+      where: { id: (await params).id },
       data: { isDeleted: true },
     });
 

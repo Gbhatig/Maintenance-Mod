@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorize } from '@/lib/access';
+import { authorize, refuseRemovingEmployee } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 
 /** Someone who has left must not be able to sign in. */
@@ -8,12 +8,12 @@ const disableLogin = (employeeId: string) =>
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json();
     const {
       name,
@@ -54,6 +54,11 @@ export async function PUT(
         },
         { status: 400 }
       );
+    }
+
+    if (status !== 'ACTIVE') {
+      const refused = await refuseRemovingEmployee(request, id);
+      if (refused) return refused;
     }
 
     // Delete existing junction relations
@@ -98,12 +103,14 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
+    const refused = await refuseRemovingEmployee(request, id);
+    if (refused) return refused;
     await prisma.employee.update({
       where: { id },
       data: { isDeleted: true },

@@ -5,16 +5,16 @@ import { errorResponse, HttpError } from '@/lib/route-helpers';
 import { assertRoutePermission } from '@/lib/request-user';
 
 /** POST /api/v1/vendor-returns/[id]/returned — APPROVED -> RETURNED (goods physically sent). No stock effect: stock left at approval. */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const existingForAuth = await prisma.vendorReturn.findUnique({ where: { id }, select: { siteId: true } });
     if (existingForAuth?.siteId) {
       await assertRoutePermission(request, prisma, {
         siteId: existingForAuth.siteId,
-        moduleKey: 'CUTTING_PLANS',
+        moduleKey: 'VENDOR_RETURNS',
         capability: 'canProcessVendorReturn',
       });
     }

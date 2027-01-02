@@ -1,24 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorize, requireAdmin } from '@/lib/access';
+import { authorize, requirePermission } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { VehicleLifeService } from '@/lib/vehicle-life-service';
 import { getRequestUser, actorName } from '@/lib/request-user';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
     const logs = await prisma.vehicleHourLog.findMany({
-      where: { vehicleId: params.id },
+      where: { vehicleId: (await params).id },
       orderBy: { readingDatetime: 'desc' },
       take: 200,
     });
 
     const vehicle = await prisma.vehicle.findUnique({
-      where: { id: params.id },
+      where: { id: (await params).id },
       select: { id: true, vehicleNumber: true, currentMeterReading: true, meterUnit: true },
     });
 
@@ -44,7 +44,7 @@ export async function GET(
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
@@ -65,9 +65,9 @@ export async function POST(
       );
     }
 
-    // Corrections to the meter need an administrator.
+    // Corrections to the meter need more than entering a reading.
     if (is_adjustment) {
-      const refused = await requireAdmin(request);
+      const refused = await requirePermission(request, 'VEHICLE_LIFE', 'canDelete');
       if (refused) return refused;
     }
 
@@ -76,7 +76,7 @@ export async function POST(
     const verifiedBy = is_adjustment ? user?.name || 'Manager' : undefined;
 
     const result = await VehicleLifeService.submitMeterReading({
-      vehicleId: params.id,
+      vehicleId: (await params).id,
       meterReading: Number(meter_reading),
       readingDatetime: reading_datetime,
       isAdjustment: Boolean(is_adjustment),

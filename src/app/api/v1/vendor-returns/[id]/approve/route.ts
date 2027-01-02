@@ -14,11 +14,11 @@ const VALID_STAGES = ['RM', 'WIP', 'FG', 'REJECTED'];
  * the given warehouse (stage defaults from the item type; use "REJECTED" for goods
  * that failed inspection). All in one transaction.
  */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const { warehouse_id, stage: requestedStage, approved_by } = body;
 
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
       await assertRoutePermission(request, tx, {
         siteId: warehouse.siteId,
-        moduleKey: 'CUTTING_PLANS',
+        moduleKey: 'VENDOR_RETURNS',
         capability: 'canProcessVendorReturn',
       });
       const stockPermCtx = resolvePermissionContext(request, {

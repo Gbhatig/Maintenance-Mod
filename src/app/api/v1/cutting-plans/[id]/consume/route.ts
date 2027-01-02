@@ -15,11 +15,11 @@ import { errorResponse, HttpError } from '@/lib/route-helpers';
  *   reusable_offcut  part of that returned to stock (defaults to the plan's value)
  *   waste            scrap, recorded on the plan only (it is part of consumed, not extra)
  */
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const { warehouse_id } = body;
 

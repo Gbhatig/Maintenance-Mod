@@ -7,12 +7,12 @@ import { emitNotification } from '@/lib/notification-service';
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const approvedBy = actorName(request, body.approved_by);
     const siteId = body.site_id;
@@ -54,7 +54,7 @@ export async function POST(
 
     await assertRoutePermission(request, prisma, {
       siteId: indent.siteId || '',
-      moduleKey: 'PURCHASE_ORDERS',
+      moduleKey: 'PURCHASE_INDENTS',
       capability: 'canApprovePO',
     });
 

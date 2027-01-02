@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authorize, withoutPassword } from '@/lib/access';
+import { authorize, refuseManaging, withoutPassword } from '@/lib/access';
 import { prisma } from '@/lib/prisma';
 import { createAndProvisionEmployee } from '@/lib/employee-provisioning-service';
 import { actorName } from '@/lib/request-user';
@@ -90,6 +90,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const refused = await refuseManaging(request, { siteId: site_id, roleCode: role_template_code });
+    if (refused) return refused;
 
     const result = await createAndProvisionEmployee(prisma, {
       name: name.trim(),

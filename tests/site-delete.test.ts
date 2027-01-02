@@ -6,7 +6,7 @@ import { db } from './helpers/prisma-mock';
 import { DELETE as deleteSite } from '../src/app/api/v1/sites/[id]/route';
 
 const del = (url: string) => new NextRequest(`http://localhost${url}`, { method: 'DELETE' });
-const ctx = (id: string) => ({ params: { id } });
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 let sitesStore: Map<string, any>;
 let employeeSitesStore: any[];

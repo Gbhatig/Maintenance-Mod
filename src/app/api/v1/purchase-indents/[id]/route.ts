@@ -7,12 +7,12 @@ import { prisma } from '@/lib/prisma';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
       include: {
@@ -162,12 +162,12 @@ export async function GET(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
 
     const indent = await prisma.purchaseIndent.findUnique({
       where: { id },
@@ -218,12 +218,12 @@ export async function DELETE(
 
 export async function PATCH(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const body = await request.json();
     const { status, approved_by, requested_by, remarks, site_id } = body;
 
@@ -268,7 +268,7 @@ export async function PATCH(
       if (!mine) {
         await assertRoutePermission(request, prisma, {
           siteId: indent.siteId || '',
-          moduleKey: 'PURCHASE_ORDERS',
+          moduleKey: 'PURCHASE_INDENTS',
           capability: 'canApprovePO',
         });
       }

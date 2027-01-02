@@ -19,12 +19,12 @@ class ApprovalError extends Error {
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
   try {
-    const { id } = params;
+    const { id } = await params;
     const actor = actorName(request);
 
     // Stock change, ledger row and status change all happen in ONE transaction:
@@ -70,7 +70,7 @@ export async function POST(
         : null;
       const permissionContext = resolvePermissionContext(request, {
         siteId: whForPerm?.siteId || found.item?.siteId || '',
-        moduleKey: 'INVENTORY_LIVE',
+        moduleKey: 'STOCK_TRANSACTIONS',
         capability: 'canPostStockMovement',
       });
 

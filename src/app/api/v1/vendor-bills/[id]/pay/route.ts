@@ -9,17 +9,18 @@ export const dynamic = 'force-dynamic';
 /** POST /api/v1/vendor-bills/[id]/pay */
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
+  const { id } = await params;
   try {
     const body = await request.json();
     const { amount, payment_mode, reference_no, notes } = body || {};
 
     const result = await prisma.$transaction((tx) =>
       recordVendorPayment(tx, {
-        billId: params.id,
+        billId: id,
         amount: Number(amount),
         paymentMode: payment_mode || 'NEFT',
         referenceNo: reference_no || null,

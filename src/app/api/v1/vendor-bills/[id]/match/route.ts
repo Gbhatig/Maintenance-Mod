@@ -10,17 +10,18 @@ export const dynamic = 'force-dynamic';
 /** POST /api/v1/vendor-bills/[id]/match */
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const denied = await authorize(request);
   if (denied) return denied;
+  const { id } = await params;
   try {
     const body = await request.json().catch(() => ({}));
     const { price_tolerance_pct, force_approve, override_reason } = body || {};
 
     const updated = await prisma.$transaction((tx) =>
       runThreeWayMatch(tx, {
-        billId: params.id,
+        billId: id,
         actor: actorName(request),
         actorRole: request.headers.get('x-user-role') || null,
         priceTolerancePct: price_tolerance_pct !== undefined ? Number(price_tolerance_pct) : undefined,

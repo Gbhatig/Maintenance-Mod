@@ -1,14 +1,20 @@
-import type { ErpModuleKey, PermissionCapability } from './iam-constants';
+import { ERP_MODULES, type ErpModuleKey, type PermissionCapability } from './iam-constants';
 
 /**
  * Who may do what: ONE rule per API action. Anything not listed here is refused.
  * tests/access-policy.test.ts fails when a route is added without a rule.
  *
  *  'SIGNED_IN'  any active account (lists that every screen needs)
- *  'ADMIN'      Plant Administrator only
- *  [module, capability]  the permission needed, as set on the employee's permission matrix
+ *  'SUPER_ADMIN'  Super Administrator only; cannot be given to anyone else
+ *  [feature, capability]  the permission needed, as set for the employee on the Access Control screen
+ *  { anyOf }    any one of several permissions
  */
-export type AccessRule = 'SIGNED_IN' | 'ADMIN' | [ErpModuleKey, PermissionCapability];
+type Permission = [ErpModuleKey, PermissionCapability];
+export type AccessRule = 'SIGNED_IN' | 'SUPER_ADMIN' | Permission | { anyOf: Permission[] };
+
+/** The permissions that satisfy a rule. */
+export const permissionsOf = (rule: AccessRule): Permission[] =>
+  typeof rule === 'string' ? [] : Array.isArray(rule) ? [rule] : rule.anyOf;
 
 const read = (m: ErpModuleKey): AccessRule => [m, 'canRead'];
 const write = (m: ErpModuleKey): AccessRule => [m, 'canWrite'];
@@ -16,7 +22,10 @@ const remove = (m: ErpModuleKey): AccessRule => [m, 'canDelete'];
 const bulk = (m: ErpModuleKey): AccessRule => [m, 'canBulkCsvImportExport'];
 const stock: AccessRule = ['INVENTORY_LIVE', 'canPostStockMovement'];
 const approvePo: AccessRule = ['PURCHASE_ORDERS', 'canApprovePO'];
-const vendorReturn: AccessRule = ['CUTTING_PLANS', 'canProcessVendorReturn'];
+/** The list of logins: for the Employees screen and for the Access Control screen. */
+const viewLogins: AccessRule = { anyOf: [['MASTERS_EMPLOYEES', 'canRead'], ['ACCESS_CONTROL', 'canRead']] };
+const approveIndent: AccessRule = ['PURCHASE_INDENTS', 'canApprovePO'];
+const vendorReturn: AccessRule = ['VENDOR_RETURNS', 'canProcessVendorReturn'];
 
 export const ACCESS_POLICY: Record<string, AccessRule> = {
   // ── Items ──
@@ -53,21 +62,21 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'PUT warehouses/[id]': write('MASTERS_SITES'),
   'DELETE warehouses/[id]': remove('MASTERS_SITES'),
   'GET machines/tree': 'SIGNED_IN',
-  'POST machines': write('MASTERS_SITES'),
-  'PUT machines/[id]': write('MASTERS_SITES'),
-  'DELETE machines/[id]': remove('MASTERS_SITES'),
-  'POST machines/[id]/parameters': write('MASTERS_SITES'),
-  'POST machines/[id]/production-params': write('MASTERS_SITES'),
+  'POST machines': write('MACHINES'),
+  'PUT machines/[id]': write('MACHINES'),
+  'DELETE machines/[id]': remove('MACHINES'),
+  'POST machines/[id]/parameters': write('MACHINES'),
+  'POST machines/[id]/production-params': write('MACHINES'),
   'GET shifts': 'SIGNED_IN',
-  'POST shifts': write('MASTERS_SITES'),
-  'PUT shifts/[id]': write('MASTERS_SITES'),
-  'DELETE shifts/[id]': remove('MASTERS_SITES'),
+  'POST shifts': write('SHIFTS_CALENDAR'),
+  'PUT shifts/[id]': write('SHIFTS_CALENDAR'),
+  'DELETE shifts/[id]': remove('SHIFTS_CALENDAR'),
   'GET plant-holidays': 'SIGNED_IN',
-  'POST plant-holidays': write('MASTERS_SITES'),
-  'PUT plant-holidays/[id]': write('MASTERS_SITES'),
-  'DELETE plant-holidays/[id]': remove('MASTERS_SITES'),
+  'POST plant-holidays': write('SHIFTS_CALENDAR'),
+  'PUT plant-holidays/[id]': write('SHIFTS_CALENDAR'),
+  'DELETE plant-holidays/[id]': remove('SHIFTS_CALENDAR'),
   'GET plant-schedules': 'SIGNED_IN',
-  'POST plant-schedules': write('MASTERS_SITES'),
+  'POST plant-schedules': write('SHIFTS_CALENDAR'),
 
   // ── Employees and accounts ──
   'GET employees': 'SIGNED_IN', // names only, unless allowed to view the Employees module
@@ -75,33 +84,33 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'POST employees/bulk': bulk('MASTERS_EMPLOYEES'),
   'PUT employees/[id]': write('MASTERS_EMPLOYEES'),
   'DELETE employees/[id]': remove('MASTERS_EMPLOYEES'),
-  'GET employees/[id]/leaves': read('MASTERS_EMPLOYEES'),
-  'GET leaves': read('MASTERS_EMPLOYEES'),
-  'POST leaves': write('MASTERS_EMPLOYEES'),
-  'PUT leaves/[id]': write('MASTERS_EMPLOYEES'),
-  'DELETE leaves/[id]': remove('MASTERS_EMPLOYEES'),
-  'GET attendance-punches': read('MASTERS_EMPLOYEES'),
-  'POST attendance-punches': 'ADMIN',
-  'GET biometric-devices': 'ADMIN', // shows serial numbers, which are all a terminal needs to send punches
-  'POST biometric-devices': 'ADMIN',
-  'PATCH biometric-devices': 'ADMIN',
+  'GET employees/[id]/leaves': read('LEAVE_ATTENDANCE'),
+  'GET leaves': read('LEAVE_ATTENDANCE'),
+  'POST leaves': write('LEAVE_ATTENDANCE'),
+  'PUT leaves/[id]': write('LEAVE_ATTENDANCE'),
+  'DELETE leaves/[id]': remove('LEAVE_ATTENDANCE'),
+  'GET attendance-punches': read('LEAVE_ATTENDANCE'),
+  'POST attendance-punches': write('LEAVE_ATTENDANCE'),
+  'GET biometric-devices': read('BIOMETRIC_DEVICES'), // shows serial numbers, which are all a terminal needs to send punches
+  'POST biometric-devices': write('BIOMETRIC_DEVICES'),
+  'PATCH biometric-devices': write('BIOMETRIC_DEVICES'),
   'GET departments': 'SIGNED_IN',
   'GET roles': 'SIGNED_IN',
   'GET iam/roles': 'SIGNED_IN',
-  'GET iam/employees': read('MASTERS_EMPLOYEES'),
-  'POST iam/employees': 'ADMIN',
-  'PATCH iam/employees/[id]': 'ADMIN',
-  'POST iam/employees/[id]/reset-password': 'ADMIN',
-  'GET iam/employees/[id]/permissions': read('MASTERS_EMPLOYEES'),
-  'PUT iam/employees/[id]/permissions': 'ADMIN',
+  'GET iam/employees': viewLogins,
+  'POST iam/employees': write('ACCESS_CONTROL'),
+  'PATCH iam/employees/[id]': write('ACCESS_CONTROL'),
+  'POST iam/employees/[id]/reset-password': write('ACCESS_CONTROL'),
+  'GET iam/employees/[id]/permissions': viewLogins,
+  'PUT iam/employees/[id]/permissions': write('ACCESS_CONTROL'),
 
   // ── Purchasing ──
-  'GET purchase-indents': read('PURCHASE_ORDERS'),
-  'POST purchase-indents': write('PURCHASE_ORDERS'),
-  'GET purchase-indents/[id]': read('PURCHASE_ORDERS'),
-  'PATCH purchase-indents/[id]': write('PURCHASE_ORDERS'),
-  'DELETE purchase-indents/[id]': remove('PURCHASE_ORDERS'),
-  'POST purchase-indents/[id]/approve': approvePo,
+  'GET purchase-indents': read('PURCHASE_INDENTS'),
+  'POST purchase-indents': write('PURCHASE_INDENTS'),
+  'GET purchase-indents/[id]': read('PURCHASE_INDENTS'),
+  'PATCH purchase-indents/[id]': write('PURCHASE_INDENTS'),
+  'DELETE purchase-indents/[id]': remove('PURCHASE_INDENTS'),
+  'POST purchase-indents/[id]/approve': approveIndent,
   'POST purchase-indents/[id]/convert-to-po': write('PURCHASE_ORDERS'),
   'GET purchase-orders': read('PURCHASE_ORDERS'),
   'POST purchase-orders': write('PURCHASE_ORDERS'),
@@ -114,32 +123,32 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'POST purchase-orders/[id]/approve': approvePo,
   'POST purchase-orders/[id]/receive': write('PURCHASE_ORDERS'),
   'POST purchase-orders/[id]/close': write('PURCHASE_ORDERS'),
-  'GET vendor-bills': read('PURCHASE_ORDERS'),
-  'POST vendor-bills': write('PURCHASE_ORDERS'),
-  'POST vendor-bills/[id]/match': approvePo,
-  'POST vendor-bills/[id]/pay': 'ADMIN',
+  'GET vendor-bills': read('VENDOR_BILLS'),
+  'POST vendor-bills': write('VENDOR_BILLS'),
+  'POST vendor-bills/[id]/match': ['VENDOR_BILLS', 'canApprovePO'],
+  'POST vendor-bills/[id]/pay': write('VENDOR_PAYMENTS'),
   'GET approvals': read('PURCHASE_ORDERS'),
-  'POST approvals': 'ADMIN',
+  'POST approvals': write('APPROVAL_RULES'),
   'GET revisions': read('PURCHASE_ORDERS'),
 
   // ── Stock ──
-  'GET dashboard': read('INVENTORY_LIVE'),
+  'GET dashboard': read('DASHBOARD'),
   'GET live-inventory': read('INVENTORY_LIVE'),
   'POST live-inventory': stock,
   'DELETE live-inventory': remove('INVENTORY_LIVE'),
   'PUT live-inventory/[id]': stock,
   'DELETE live-inventory/[id]': remove('INVENTORY_LIVE'),
   'POST live-inventory/bulk-adjust': stock,
-  'GET transactions': read('INVENTORY_LIVE'),
-  'POST transactions': write('INVENTORY_LIVE'),
-  'POST transactions/[id]/iqc': write('INVENTORY_LIVE'),
-  'POST transactions/[id]/approve': stock,
+  'GET transactions': read('STOCK_TRANSACTIONS'),
+  'POST transactions': write('STOCK_TRANSACTIONS'),
+  'POST transactions/[id]/iqc': write('STOCK_TRANSACTIONS'),
+  'POST transactions/[id]/approve': ['STOCK_TRANSACTIONS', 'canPostStockMovement'],
   'GET stock/ledger': read('INVENTORY_LIVE'),
   'GET stock/reconcile': read('INVENTORY_LIVE'),
   'GET stock/adjustments': read('INVENTORY_LIVE'),
   'POST stock/adjustments': stock,
-  'GET stock/transfers': read('INVENTORY_LIVE'),
-  'POST stock/transfers': stock,
+  'GET stock/transfers': read('STOCK_TRANSFERS'),
+  'POST stock/transfers': ['STOCK_TRANSFERS', 'canPostStockMovement'],
   'GET stock/reservations': read('INVENTORY_LIVE'),
   'POST stock/reservations': stock,
   'POST stock/reservations/[id]/release': stock,
@@ -148,23 +157,23 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'POST stock/reorder': write('INVENTORY_LIVE'),
   'GET workshops': 'SIGNED_IN',
   'POST workshops': write('INVENTORY_LIVE'),
-  'GET quality-inspections': read('INVENTORY_LIVE'),
-  'POST quality-inspections': stock,
-  'POST quality-inspections/[id]/complete': stock,
-  'GET quality-issues': read('INVENTORY_LIVE'),
-  'POST quality-issues': write('INVENTORY_LIVE'),
-  'DELETE quality-issues': remove('INVENTORY_LIVE'),
-  'PUT quality-issues/[id]': write('INVENTORY_LIVE'),
-  'DELETE quality-issues/[id]': remove('INVENTORY_LIVE'),
+  'GET quality-inspections': read('QUALITY'),
+  'POST quality-inspections': ['QUALITY', 'canPostStockMovement'],
+  'POST quality-inspections/[id]/complete': ['QUALITY', 'canPostStockMovement'],
+  'GET quality-issues': read('QUALITY'),
+  'POST quality-issues': write('QUALITY'),
+  'DELETE quality-issues': remove('QUALITY'),
+  'PUT quality-issues/[id]': write('QUALITY'),
+  'DELETE quality-issues/[id]': remove('QUALITY'),
 
   // ── Cutting, conversions, vendor returns ──
   'GET cutting-plans': read('CUTTING_PLANS'),
   'POST cutting-plans': write('CUTTING_PLANS'),
   'POST cutting-plans/[id]/consume': ['CUTTING_PLANS', 'canExecuteCuttingPlan'],
-  'GET material-conversions': read('CUTTING_PLANS'),
-  'POST material-conversions': ['CUTTING_PLANS', 'canRunMaterialConversion'],
-  'POST material-conversions/[id]/post': ['CUTTING_PLANS', 'canRunMaterialConversion'],
-  'GET vendor-returns': read('CUTTING_PLANS'),
+  'GET material-conversions': read('MATERIAL_CONVERSIONS'),
+  'POST material-conversions': ['MATERIAL_CONVERSIONS', 'canRunMaterialConversion'],
+  'POST material-conversions/[id]/post': ['MATERIAL_CONVERSIONS', 'canRunMaterialConversion'],
+  'GET vendor-returns': read('VENDOR_RETURNS'),
   'POST vendor-returns': vendorReturn,
   'POST vendor-returns/[id]/approve': vendorReturn,
   'POST vendor-returns/[id]/reject': vendorReturn,
@@ -181,44 +190,53 @@ export const ACCESS_POLICY: Record<string, AccessRule> = {
   'POST work-orders/[id]/consume-parts': write('MAINTENANCE'),
   'POST work-orders/[id]/approve': write('MAINTENANCE'),
   'POST work-orders/[id]/close': write('MAINTENANCE'),
-  'POST sites/[id]/maintenance/downtimes': write('MAINTENANCE'),
+  'POST sites/[id]/maintenance/downtimes': write('DOWNTIME'),
   'POST sites/[id]/maintenance/work-orders/[woId]/transition': write('MAINTENANCE'),
   'POST sites/[id]/maintenance/work-orders/[woId]/consume-parts': write('MAINTENANCE'),
   'POST sites/[id]/maintenance/work-orders/[woId]/approve': write('MAINTENANCE'),
-  'GET downtime-events': read('MAINTENANCE'),
-  'POST downtime-events': write('MAINTENANCE'),
+  'GET downtime-events': read('DOWNTIME'),
+  'POST downtime-events': write('DOWNTIME'),
   'GET pm-schedules': read('MAINTENANCE'),
   'POST pm-schedules': write('MAINTENANCE'),
   'GET pm-templates': read('MAINTENANCE'),
   'POST pm-templates': write('MAINTENANCE'),
-  'GET vehicles': read('MAINTENANCE'),
-  'POST vehicles': write('MAINTENANCE'),
-  'GET vehicles/[id]/installed-items': read('MAINTENANCE'),
-  'GET vehicles/[id]/hour-readings': read('MAINTENANCE'),
-  'POST vehicles/[id]/hour-readings': write('MAINTENANCE'), // corrections: admin only, see route
-  'GET installations': read('MAINTENANCE'),
-  'POST installations': write('MAINTENANCE'),
-  'GET installations/[id]': read('MAINTENANCE'),
-  'POST installations/[id]/failures': write('MAINTENANCE'),
-  'POST installations/[id]/remove': write('MAINTENANCE'),
-  'POST installations/[id]/replace': write('MAINTENANCE'),
-  'POST inventory/issues/[id]/install': write('MAINTENANCE'),
+  'GET vehicles': read('VEHICLE_LIFE'),
+  'POST vehicles': write('VEHICLE_LIFE'),
+  'GET vehicles/[id]/installed-items': read('VEHICLE_LIFE'),
+  'GET vehicles/[id]/hour-readings': read('VEHICLE_LIFE'),
+  'POST vehicles/[id]/hour-readings': write('VEHICLE_LIFE'), // corrections also need canDelete, see route
+  'GET installations': read('VEHICLE_LIFE'),
+  'POST installations': write('VEHICLE_LIFE'),
+  'GET installations/[id]': read('VEHICLE_LIFE'),
+  'POST installations/[id]/failures': write('VEHICLE_LIFE'),
+  'POST installations/[id]/remove': write('VEHICLE_LIFE'),
+  'POST installations/[id]/replace': write('VEHICLE_LIFE'),
+  'POST inventory/issues/[id]/install': write('VEHICLE_LIFE'),
 
   // ── Reports ──
   'GET reports/deadstock': read('INVENTORY_LIVE'),
-  'GET reports/po-ageing': read('PURCHASE_ORDERS'),
-  'GET reports/monthly-bills': read('PURCHASE_ORDERS'),
-  'GET reports/vendor-price-comparison': read('PURCHASE_ORDERS'),
-  'GET reports/maintenance-kpis': read('MAINTENANCE'),
-  'GET reports/item-reliability': read('MAINTENANCE'),
-  'GET reports/premature-failures': read('MAINTENANCE'),
-  'GET reports/vehicle-item-life-dashboard': read('MAINTENANCE'),
+  'GET reports/po-ageing': read('PURCHASE_REPORTS'),
+  'GET reports/monthly-bills': read('PURCHASE_REPORTS'),
+  'GET reports/vendor-price-comparison': read('PURCHASE_REPORTS'),
+  'GET reports/maintenance-kpis': read('MAINTENANCE_REPORTS'),
+  'GET reports/item-reliability': read('MAINTENANCE_REPORTS'),
+  'GET reports/premature-failures': read('MAINTENANCE_REPORTS'),
+  'GET reports/vehicle-item-life-dashboard': read('MAINTENANCE_REPORTS'),
 
   // ── Other ──
   'GET notifications': 'SIGNED_IN',
   'PATCH notifications': 'SIGNED_IN',
-  'POST system/format': 'ADMIN',
+  'POST system/format': 'SUPER_ADMIN', // wipes the whole database
 };
+
+/** The permissions that make a difference for each feature. The rest are not offered on screen. */
+export const FEATURE_CAPABILITIES = Object.fromEntries(
+  ERP_MODULES.map(({ key }) => [key, new Set<PermissionCapability>(['canAccess', 'canRead'])])
+) as Record<ErpModuleKey, Set<PermissionCapability>>;
+for (const rule of Object.values(ACCESS_POLICY)) {
+  for (const [feature, capability] of permissionsOf(rule)) FEATURE_CAPABILITIES[feature].add(capability);
+}
+FEATURE_CAPABILITIES.VEHICLE_LIFE.add('canDelete'); // meter corrections, checked inside the route
 
 const COMPILED = Object.entries(ACCESS_POLICY)
   .map(([key, rule]) => {
